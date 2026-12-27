@@ -53,7 +53,8 @@ jobs:
         include:
           # Arch itself has no version for ARM.
           - { runner: ubuntu-latest, image: "archlinux:latest", way: package }
-          - { runner: ubuntu-latest, image: "ubuntu:24.04", way: appimage }
+          # Ubuntu 26.04 lets an AppImage mount itself, but not inside a container.
+          - { runner: ubuntu-24.04, image: "ubuntu:24.04", way: appimage }
           - { runner: ubuntu-latest, image: "debian:12", way: home }
           - { runner: ubuntu-24.04-arm, image: "ubuntu:24.04", way: appimage }
           - { runner: ubuntu-24.04-arm, image: "debian:12", way: home }

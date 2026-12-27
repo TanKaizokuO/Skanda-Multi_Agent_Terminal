@@ -122,7 +122,7 @@ export class CoreLink {
     const { binary, socket } = this.options
     if (socket) return Promise.resolve((this.path = socket))
     return new Promise((resolve, reject) => {
-      // The first run after an install can be slow: macOS looks through the program before.
+      // Generous, for a slow or busy computer: without the answer the window has no core.
       execFile(binary!, ['--print-socket'], { timeout: 30000, windowsHide: true }, (error, stdout) => {
         const path = stdout?.trim()
         if (error || !path) reject(new Error(error?.message ?? 'the core did not name its socket'))
