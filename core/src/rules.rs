@@ -225,6 +225,26 @@ pub fn stores_command(command: &str) -> bool {
     !command.starts_with(' ') && !command.trim().is_empty()
 }
 
+/// Where the first of several commands on a line ends: at `&&`, `;` or a new
+/// line outside quotes.
+fn command_end(line: &str) -> Option<usize> {
+    let mut quote = None;
+    let mut chars = line.char_indices();
+    while let Some((at, c)) = chars.next() {
+        match (quote, c) {
+            (Some(open), c) if c == open => quote = None,
+            (None, '\'' | '"') => quote = Some(c),
+            (None | Some('"'), '\\') => {
+                chars.next();
+            }
+            (None, ';' | '\n') => return Some(at),
+            (None, '&') if line[at..].starts_with("&&") => return Some(at),
+            _ => {}
+        }
+    }
+    None
+}
+
 /// The title a command gives a plain shell, if any. `cd app && make` goes by
 /// what follows the `cd`.
 pub fn command_title(command: &str) -> Option<String> {
@@ -234,10 +254,7 @@ pub fn command_title(command: &str) -> Option<String> {
     }
     let mut rest = command;
     loop {
-        let end = [rest.find("&&"), rest.find([';', '\n'])]
-            .into_iter()
-            .flatten()
-            .min();
+        let end = command_end(rest);
         let first = &rest[..end.unwrap_or(rest.len())];
         match first.split_whitespace().next().unwrap_or_default() {
             // An agent goes by its name, whatever it was started with.
@@ -374,6 +391,11 @@ mod tests {
         assert_eq!(command_title("clear;codex").as_deref(), Some("Codex"));
         assert_eq!(command_title("cd a && make").as_deref(), Some("make"));
         assert_eq!(command_title("cd a && ls;"), None);
+        for folder in [r"'a;b ''c'''", r#""a && claude""#, r"a\;claude"] {
+            assert_eq!(command_title(&format!("cd {folder}")), None);
+            let title = command_title(&format!("cd {folder}; claude"));
+            assert_eq!(title.as_deref(), Some("Claude Code"), "{folder}");
+        }
         let quoted = "echo 'x && claude'";
         assert_eq!(command_title(quoted).as_deref(), Some(quoted));
         assert_eq!(command_title("claude-x").as_deref(), Some("claude-x"));
