@@ -28,7 +28,8 @@ docker run --rm --security-opt seccomp=unconfined --shm-size 512m "${extra[@]}" 
         dnf install -yq xorg-x11-server-Xvfb xdotool ImageMagick procps-ng util-linux
         [ "$WAY" = package ] || dnf install -yq fuse3 gtk3 nss alsa-lib mesa-libgbm
       elif command -v zypper; then
-        zypper -n install xorg-x11-server-Xvfb xdotool ImageMagick procps util-linux shadow gawk
+        # Unlike every desktop, this image has no font at all, and then no text is drawn.
+        zypper -n install xorg-x11-server-Xvfb xdotool ImageMagick procps util-linux shadow gawk dejavu-fonts
         [ "$WAY" = package ] || zypper -n install fuse3 libgtk-3-0 mozilla-nss libasound2 libgbm1
       else
         pacman -Syu --noconfirm --needed xorg-server-xvfb xdotool imagemagick procps-ng
