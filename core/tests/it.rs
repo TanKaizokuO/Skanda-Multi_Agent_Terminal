@@ -926,7 +926,10 @@ done
     std::fs::write(&file, script).unwrap();
     std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
     let rc = format!("PATH='{bin}':$PATH\n");
-    std::fs::write(format!("{}/.bashrc", dir.home()), rc).unwrap();
+    // The second one is for macOS, where a terminal starts a login shell.
+    for name in [".bashrc", ".bash_profile"] {
+        std::fs::write(format!("{}/{name}", dir.home()), &rc).unwrap();
+    }
 }
 
 #[cfg(unix)]
@@ -1015,6 +1018,9 @@ fn every_shell_starts_claude_with_our_settings() {
             let file = format!("{bin}/claude");
             std::fs::write(&file, "#!/bin/sh\necho \"first:$1 last:$3 $4\"\n").unwrap();
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            // See the test of the user's Zsh files.
+            let env = "skip_global_compinit=1\n";
+            std::fs::write(format!("{}/.zshenv", dir.home()), env).unwrap();
             std::fs::write(format!("{}/.zshrc", dir.home()), "").unwrap();
         }
         let mut command = common::command(&dir, &shell);
@@ -1027,8 +1033,9 @@ fn every_shell_starts_claude_with_our_settings() {
         w.prompts(chat, 1);
         w.input(chat, "claude 'fix it' now\r");
         w.saw(chat, "first:--settings last:fix it now");
-        w.input(chat, "claude --settings=x 1 2\r");
-        w.saw(chat, "first:--settings=x last:2");
+        // The user's own stay as they are.
+        w.input(chat, "claude --settings x 1 2\r");
+        w.saw(chat, "first:--settings last:1 2");
     }
 }
 

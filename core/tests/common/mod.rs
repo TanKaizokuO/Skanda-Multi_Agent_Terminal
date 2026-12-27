@@ -334,7 +334,11 @@ impl Window {
                 Ok(0) => return false,
                 Ok(n) => self.pending.extend_from_slice(&buf[..n]),
                 Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => return false,
-                Err(e) => panic!("read: {e}"),
+                Err(e) => {
+                    let shown = self.output.values().map(|o| String::from_utf8_lossy(o));
+                    let shown: Vec<_> = shown.collect();
+                    panic!("read: {e}\nchats: {:?}\nshown: {shown:?}", self.chats)
+                }
             }
         }
     }
