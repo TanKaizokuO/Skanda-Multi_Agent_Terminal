@@ -47,7 +47,9 @@ docker run --rm --security-opt seccomp=unconfined --shm-size 512m "${extra[@]}" 
       home) su tester -c "SKANDA_HOME_ONLY=1 sh /install.sh"
         grep -E "^(Name|Exec|Icon)=" /home/tester/.local/share/applications/skanda.desktop
         echo /home/tester/.local/bin/skanda > /tmp/start ;;
-      appimage) ls /pkg/*-"$(uname -m | sed s/aarch64/arm64/)".AppImage | tail -1 > /tmp/start ;;
+      # A download is not executable, so it is made so first, as the README says.
+      appimage) install -m 755 "$(ls /pkg/*-"$(uname -m | sed s/aarch64/arm64/)".AppImage | tail -1)" /home/tester/skanda.AppImage
+        echo /home/tester/skanda.AppImage > /tmp/start ;;
     esac
     cat > /tmp/drive.sh <<"EOF"
 export DISPLAY=:7 HOME=/home/tester SHELL=/bin/bash XDG_RUNTIME_DIR=/tmp/run

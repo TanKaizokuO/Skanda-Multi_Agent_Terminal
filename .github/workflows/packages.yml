@@ -1,9 +1,11 @@
 name: Packages
 
 # Builds every package and opens the app from it on each system. Runs when something
-# about packaging changes, and by hand before a release: the "packages" file of a run
-# holds all that a release needs.
+# about packaging changes, and for a release: pushing the tag v1.2.3 ends in a draft
+# release with the very files that were tested here.
 on:
+  push:
+    tags: ["v*"]
   pull_request:
     branches: [main]
     paths:
@@ -139,3 +141,27 @@ jobs:
           path: dist
           compression-level: 0
           if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: dist
+      - name: Make a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd dist
+          # The files carry the version of the source, which must be the one of the tag.
+          [ "$(ls skanda-* | wc -l)" = "$(ls "skanda-${TAG#v}-"* | wc -l)" ]
+          sha256sum -c SHA256SUMS.txt
+          gh release create "$TAG" --draft --verify-tag --title "Skanda ${TAG#v}" --notes "" ./*
