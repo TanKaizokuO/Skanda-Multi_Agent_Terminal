@@ -39,9 +39,19 @@ console.log('needs macOS', run('defaults', 'read', join(app, 'Contents/Info'), '
 run('codesign', '--verify', '--deep', '--strict', app)
 
 // As from the Finder: no terminal, and none of this script's environment.
+// macOS looks through a program the first time it runs, so this start is the slowest one.
+const began = Date.now()
+const after = () => `${((Date.now() - began) / 1000).toFixed(1)} s`
+const asking = () => pids(`^${join(app, 'Contents/Resources/core')} --print-socket`)
+const socket = join(run('getconf', 'DARWIN_USER_TEMP_DIR'), `skanda-${process.getuid()}`, 'core.sock')
 run('open', app)
-await until(() => core().length, 'the core')
-await sleep(5000)
+await until(() => pids(`^${program}`).length, 'the app')
+console.log('the app runs after', after())
+await until(() => asking().length || existsSync(socket), 'the first run of the core')
+console.log('the core is asked for its address after', after())
+await until(() => existsSync(socket), 'the core')
+console.log('the core listens after', after())
+await sleep(3000)
 assert.ok(pids(`^${program}`).length, 'the app closed by itself')
 picture('mac-first')
 run('osascript', '-e', 'quit app "Skanda"')

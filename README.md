@@ -40,7 +40,7 @@ All files are under [Releases](https://github.com/TanKaizokuO/Skanda-Multi_Agent
 
 | Your system | Intel and AMD | ARM | Install |
 |---|---|---|---|
-| macOS | [`.dmg`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-x64.dmg) | [`.dmg`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-arm64.dmg) (Apple M chips) | Open it and drag Skanda to Applications, then see below |
+| macOS 13 or newer | [`.dmg`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-x64.dmg) | [`.dmg`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-arm64.dmg) (Apple M chips) | Open it and drag Skanda to Applications, then see below |
 | Debian, Ubuntu, Mint | [`.deb`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-amd64.deb) | [`.deb`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-arm64.deb) | `sudo apt install ./skanda-*.deb` |
 | Fedora | [`.rpm`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-x86_64.rpm) | [`.rpm`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-aarch64.rpm) | `sudo dnf install ./skanda-*.rpm` |
 | openSUSE | [`.rpm`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-x86_64.rpm) | [`.rpm`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-aarch64.rpm) | `sudo zypper install --allow-unsigned-rpm ./skanda-*.rpm` |
@@ -149,8 +149,9 @@ This is an early version.
 
 | | |
 |---|---|
-| **Linux** | Packages tested on Debian 12, Ubuntu 24.04, Fedora and Arch |
-| **macOS and Windows** | The part that runs the shells is tested, but nobody has opened the window there yet |
+| **Linux** | Intel and AMD packages tested on Debian 12, Ubuntu 24.04, Fedora, openSUSE, Rocky Linux 9 and Arch; ARM packages on Debian 12, Ubuntu 24.04, Fedora and openSUSE |
+| **macOS** | Needs macOS 13 or newer. Tested on an Apple and an Intel Mac |
+| **Windows** | The part that runs the shells is tested, but nobody has opened the window there yet |
 | **Not built yet** | Old chats held outside Skanda in the history, and resuming agents other than Claude Code |
 
 ## Run from source
