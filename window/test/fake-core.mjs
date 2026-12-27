@@ -53,7 +53,7 @@ const emit = (event, data) => {
 const within = (p, root) => p === root || p.startsWith(root === '/' ? '/' : root + '/')
 const listing = (cwd) => state.pinned.filter((p) => within(cwd, p)).sort((a, b) => b.length - a.length)[0] ?? cwd
 const view = (c) => ({
-  id: c.id, key: c.key, title: c.title, titleSet: c.titleSet, folder: c.agent ? c.home : listing(c.cwd), cwd: c.cwd,
+  id: c.id, order: c.order, key: c.key, title: c.title, titleSet: c.titleSet, folder: c.agent ? c.home : listing(c.cwd), cwd: c.cwd,
   agent: c.agent, status: c.status, untouched: c.untouched, copy: c.copy, createdAt: c.createdAt, lastUsedAt: c.lastUsedAt,
 })
 const fullState = () => ({ mainFolder: state.mainFolder, pinned: state.pinned, chats: [...chats.values()].map(view), home: homedir() })
@@ -86,7 +86,7 @@ const prompt = (c) => print(c, `\x1b[36m${c.cwd.replace(homedir(), '~')}\x1b[0m 
 
 function open(cwd, extra = {}) {
   const c = {
-    id: ++lastId, key: randomUUID(), title: 'Shell', titleSet: false, cwd: folderThere(cwd), home: cwd, agent: null,
+    id: ++lastId, order: lastId, key: randomUUID(), title: 'Shell', titleSet: false, cwd: folderThere(cwd), home: cwd, agent: null,
     status: 'shell', untouched: true, copy: null, createdAt: Date.now(), lastUsedAt: Date.now(),
     buffer: Buffer.alloc(0), line: '', viewers: new Set(), size: [80, 24], ...extra,
   }
@@ -215,6 +215,15 @@ const methods = {
     Object.assign(c, { title: p.title.trim(), titleSet: true })
     changed(c)
     return view(c)
+  },
+  'chat.reorder': (p) => {
+    const moving = p.chats.map(need)
+    const places = moving.map((c) => c.order).sort((a, b) => a - b)
+    moving.forEach((c, i) => {
+      c.order = places[i]
+      changed(c)
+    })
+    return {}
   },
   'chat.close': (p) => {
     close(need(p.chat))

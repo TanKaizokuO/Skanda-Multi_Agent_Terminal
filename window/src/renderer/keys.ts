@@ -1,5 +1,6 @@
 /** The keys of docs/LOOK.md. Every other key reaches the shell. */
-import { closeChat, closeOverlays, copySelection, newChat, pasteClipboard, step, toggleSidebar } from './actions'
+import { closeChat, closeOverlays, copySelection, newChat, pasteClipboard, select, step, toggleSidebar } from './actions'
+import { mates } from './groups'
 import { get, set } from './store'
 
 export const mac = window.app.platform === 'darwin'
@@ -30,6 +31,12 @@ function shortcut(event: KeyboardEvent): (() => void) | null {
   if (event.key === 'Escape') return dialog || menu || details ? closeOverlays : null
   if (connection.state !== 'connected' || !core?.mainFolder) return null
   if (event.ctrlKey && event.key === 'Tab') return dialog ? null : () => step(event.shiftKey ? -1 : 1)
+  // A tab by its number. Without such a tab the key goes to the shell, where Ctrl+6 and others mean something.
+  const digit = /^Digit([1-9])$/.exec(event.code)?.[1]
+  if (digit && !event.altKey && !event.shiftKey && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) {
+    const tab = mates(core, current)[Number(digit) - 1]
+    return tab && !dialog ? () => select(tab.id) : null
+  }
   const held = mac
     ? event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
     : event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey

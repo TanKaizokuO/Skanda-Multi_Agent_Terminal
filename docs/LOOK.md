@@ -11,13 +11,14 @@ Chosen by the owner on 2026-12-27. Reference: `mock/looks/glass.html`, dark them
 - Fonts: Inter and JetBrains Mono, bundled with their licences.
 
 ## Keys
-The mock used browser-safe keys. The real app must not take keys that shells use (Ctrl+K, Alt+B, Alt+N).
+The mock used browser-safe keys. The real app must not take keys that shells use (Ctrl+K, Alt+B, Alt+N). Ctrl with a number is taken only while there is a tab with that number.
 
 | Action | Linux, Windows | macOS |
 |---|---|---|
 | New chat | Ctrl+Shift+N | Cmd+N |
 | Switcher | Ctrl+Shift+K | Cmd+K |
-| Next / previous chat | Ctrl+Tab / Ctrl+Shift+Tab | same |
+| Next / previous tab (chats of this folder) | Ctrl+Tab / Ctrl+Shift+Tab | same |
+| Tab 1 to 9 | Ctrl+1 to Ctrl+9 | Cmd+1 to Cmd+9 |
 | Hide sidebar | Ctrl+Shift+B | Cmd+B |
 | Close chat | Ctrl+Shift+W | Cmd+W |
 | Copy / paste | Ctrl+Shift+C / V | Cmd+C / V |

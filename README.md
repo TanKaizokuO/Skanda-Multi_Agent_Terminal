@@ -104,7 +104,8 @@ Skanda follows your system's dark or light setting. The button at the top right 
 |---|---|
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>N</kbd> | New chat |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>K</kbd> | Quick switcher |
-| <kbd>Ctrl</kbd> <kbd>Tab</kbd> | Next chat; add <kbd>Shift</kbd> for the one before |
+| <kbd>Ctrl</kbd> <kbd>Tab</kbd> | Next chat in this folder; add <kbd>Shift</kbd> for the one before |
+| <kbd>Ctrl</kbd> <kbd>1</kbd> to <kbd>9</kbd> | A chat in this folder by the number of its tab |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>B</kbd> | Hide or show the sidebar |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>W</kbd> | Close the chat and move it to the history |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>C</kbd> / <kbd>V</kbd> | Copy and paste in the terminal |

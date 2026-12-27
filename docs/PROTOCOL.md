@@ -15,7 +15,7 @@ JSON is a request `{id, method, params}`, a response `{id, result}` or `{id, err
 
 ## Types
 ```ts
-type Chat = { id: number; key: string /* stable uuid */; title: string; titleSet: boolean;
+type Chat = { id: number; order: number /* place in the list; the id until moved */; key: string /* stable uuid */; title: string; titleSet: boolean;
   folder: string /* where it is listed */; cwd: string; agent: string | null;
   status: 'shell' | 'working' | 'needs_you' | 'idle' | 'finished' | 'exited';
   untouched: boolean; copy: null | { filesChanged: number; ready: boolean }; createdAt: number; lastUsedAt: number }
@@ -36,6 +36,7 @@ Paths are absolute. Times are Unix milliseconds.
 | `chat.detach` | `{chat}` | |
 | `chat.resize` | `{chat, cols, rows}` | |
 | `chat.rename` | `{chat, title}` | `Chat` |
+| `chat.reorder` | `{chats}` | ; these chats, in this order, share out the places they had |
 | `chat.close` | `{chat}` | |
 | `folder.pin` / `folder.unpin` | `{path}` | `{pinned}` |
 | `folder.reorder` | `{pinned}` | `{pinned}` |

@@ -308,6 +308,32 @@ fn closing_chats_leaves_no_threads_or_files_behind() {
 }
 
 #[test]
+fn reordering_moves_only_the_named_chats() {
+    let dir = Dir::new();
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let (a, b) = (dir.folder("a"), dir.folder("b"));
+    let (one, other, two, three) = (w.chat(&a), w.chat(&b), w.chat(&a), w.chat(&a));
+    w.ok("chat.reorder", json!({"chats": [three, one, two]}));
+    let state = w.ok("state.get", json!({}));
+    let mut chats = state["chats"].as_array().unwrap().clone();
+    chats.sort_by_key(|c| c["order"].as_u64());
+    let ids: Vec<u64> = chats.iter().map(|c| c["id"].as_u64().unwrap()).collect();
+    assert_eq!(ids, [three, other, one, two]);
+    for (bad, code) in [
+        (json!([one, one]), "invalid_params"),
+        (json!("x"), "invalid_params"),
+        (json!([one, 999]), "not_found"),
+    ] {
+        assert_eq!(
+            w.call("chat.reorder", json!({"chats": bad})),
+            Err(code.into())
+        );
+    }
+    assert_eq!(w.ok("state.get", json!({})), state);
+}
+
+#[test]
 fn pins_and_open_chats_survive_a_restart() {
     let dir = Dir::new();
     let (a, b) = (dir.folder("a"), dir.folder("b"));

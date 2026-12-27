@@ -4,9 +4,11 @@ import { baseName } from './paths'
 
 export type Group = { path: string; pinned: boolean; label: string; chats: Chat[] }
 
+const place = (chat: Chat): number => chat.order ?? chat.id
+
 export function groups(state: State): Group[] {
   const map = new Map<string, Chat[]>(state.pinned.map((path) => [path, []]))
-  for (const chat of [...state.chats].sort((a, b) => a.id - b.id)) {
+  for (const chat of [...state.chats].sort((a, b) => place(a) - place(b))) {
     const list = map.get(chat.folder)
     if (list) list.push(chat)
     else map.set(chat.folder, [chat])
@@ -25,19 +27,45 @@ function label(path: string, listed: string[], home: string): string {
 /** The chats from top to bottom. */
 export const ordered = (state: State): Chat[] => groups(state).flatMap((g) => g.chats)
 
+/** The chats listed in the same folder as `id`, itself included: the tabs. */
+export function mates(state: State, id: number | null): Chat[] {
+  const folder = state.chats.find((c) => c.id === id)?.folder
+  return ordered(state).filter((c) => c.folder === folder)
+}
+
+/**
+ * A number for each chat that shares its name with another in its folder. The oldest
+ * is 1 wherever it stands, so that moving a tab does not rename it.
+ */
+export function numbers(state: State): Map<number, number> {
+  const same = new Map<string, number[]>()
+  for (const { id, folder, title } of [...state.chats].sort((a, b) => a.id - b.id)) {
+    const key = `${folder}\0${title}`
+    same.set(key, [...(same.get(key) ?? []), id])
+  }
+  return new Map([...same.values()].filter((ids) => ids.length > 1).flatMap((ids) => ids.map((id, i) => [id, i + 1] as const)))
+}
+
+/** `chats` with `from` moved next to `to`. The places stay; the chats trade them. */
+export function reordered(chats: Chat[], from: number, to: number): Chat[] {
+  const next = moved(chats.map((c) => c.id), from, to)
+  const places = chats.map(place).sort((a, b) => a - b)
+  return next.map((id, i) => ({ ...chats.find((c) => c.id === id)!, order: places[i]! }))
+}
+
 /** The chat to show when `id` goes: a neighbour in its folder, else one above or below. */
 export function neighbour(state: State, id: number): number | null {
   const all = ordered(state)
   const at = all.findIndex((c) => c.id === id)
   if (at < 0) return all[0]?.id ?? null
-  const mates = all.filter((c) => c.folder === all[at]!.folder)
-  const m = mates.findIndex((c) => c.id === id)
-  const next = mates[m + 1] ?? mates[m - 1] ?? all[at + 1] ?? all[at - 1]
+  const near = mates(state, id)
+  const m = near.findIndex((c) => c.id === id)
+  const next = near[m + 1] ?? near[m - 1] ?? all[at + 1] ?? all[at - 1]
   return next?.id ?? null
 }
 
-/** `pinned` with `from` moved next to `to`: after it when moving down, before it when moving up. */
-export function moved(pinned: string[], from: string, to: string): string[] {
+/** The list with `from` moved next to `to`: after it when moving down, before it when moving up. */
+export function moved<T>(pinned: T[], from: T, to: T): T[] {
   const a = pinned.indexOf(from)
   const b = pinned.indexOf(to)
   if (a < 0 || b < 0 || a === b) return pinned

@@ -9,6 +9,7 @@ const side: Check = (v) => Number.isInteger(v) && (v as number) >= 1 && (v as nu
 const path: Check = (v) => typeof v === 'string' && v.length <= 4096 && !v.includes('\0') && isAbsolute(v)
 const title: Check = (v) => typeof v === 'string' && v.trim().length > 0 && v.length <= 400 && !/[\0-\x1f\x7f]/.test(v)
 const text: Check = (v) => typeof v === 'string' && v.length <= 1000
+const ids: Check = (v) => Array.isArray(v) && v.length <= 1000 && v.every(id)
 const paths: Check = (v) => Array.isArray(v) && v.length <= 1000 && v.every(path)
 const limit: Check = (v) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 1000
 const optional =
@@ -28,6 +29,7 @@ const SHAPES: Record<Method, Record<string, Check>> = {
   'chat.detach': chat,
   'chat.resize': { ...chat, ...size },
   'chat.rename': { ...chat, title },
+  'chat.reorder': { chats: ids },
   'chat.close': chat,
   'folder.pin': { path },
   'folder.unpin': { path },

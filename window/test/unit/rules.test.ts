@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { notice } from '../../src/main/attention'
 import { checkRequest } from '../../src/main/validate'
-import { groups, moved, neighbour } from '../../src/renderer/groups'
+import { groups, mates, moved, neighbour, numbers, reordered } from '../../src/renderer/groups'
 import { cleanPaste, pastedLines } from '../../src/renderer/paste'
 import { age, baseName, tilde, within } from '../../src/renderer/paths'
 import { DARK, LIGHT } from '../../src/renderer/theme'
@@ -43,6 +43,29 @@ describe('sidebar layout', () => {
   })
 })
 
+describe('tabs', () => {
+  const named = (id: number, folder: string, title: string, order = id) => chat(id, folder, { title, order })
+  const chats = [named(1, '/a', 'Claude'), named(2, '/b', 'Claude'), named(3, '/a', 'Shell'), named(4, '/a', 'Claude')]
+  const tabs = { ...state, pinned: [], chats }
+
+  it('are the chats of the same folder only', () => {
+    expect(mates(tabs, 3).map((c) => c.id)).toEqual([1, 3, 4])
+    expect(mates(tabs, 2).map((c) => c.id)).toEqual([2])
+    expect(mates(tabs, null)).toEqual([])
+  })
+  it('number equal names within a folder, and keep the number when moved', () => {
+    expect([...numbers(tabs)]).toEqual([[1, 1], [4, 2]])
+    const next = reordered(mates(tabs, 1), 4, 1)
+    expect(next.map((c) => [c.id, c.order])).toEqual([[4, 1], [1, 3], [3, 4]])
+    const after = { ...tabs, chats: [chats[1]!, ...next] }
+    expect(mates(after, 1).map((c) => c.id)).toEqual([4, 1, 3])
+    expect(numbers(after).get(4)).toBe(2)
+  })
+  it('fall back to the age of a chat when the core gives no order', () => {
+    expect(mates({ ...tabs, chats: [chat(9, '/a'), chat(5, '/a')] }, 9).map((c) => c.id)).toEqual([5, 9])
+  })
+})
+
 describe('text', () => {
   it('handles paths', () => {
     expect(within('/a/b', '/a')).toBe(true)
@@ -77,6 +100,7 @@ describe('what the page may ask for', () => {
     expect(checkRequest('toString', {})).toBeNull()
     expect(checkRequest('chat.create', { cols: 0, rows: 24 })).toBeNull()
     expect(checkRequest('folder.pin', { path: 'relative' })).toBeNull()
+    expect(checkRequest('chat.reorder', { chats: [1, 'x'] })).toBeNull()
     expect(checkRequest('chat.rename', { chat: 1, title: 'a\x1b]0;x' })).toBeNull()
   })
 })

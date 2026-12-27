@@ -3,6 +3,8 @@ export type Status = 'shell' | 'working' | 'needs_you' | 'idle' | 'finished' | '
 
 export type Chat = {
   id: number
+  /** Its place in the list. Missing from a core older than the tabs, which may still be running. */
+  order?: number
   key: string
   title: string
   titleSet: boolean
@@ -43,6 +45,7 @@ export type Requests = {
   'chat.detach': [{ chat: number }, unknown]
   'chat.resize': [{ chat: number; cols: number; rows: number }, unknown]
   'chat.rename': [{ chat: number; title: string }, Chat]
+  'chat.reorder': [{ chats: number[] }, unknown]
   'chat.close': [{ chat: number }, unknown]
   'folder.pin': [{ path: string }, { pinned: string[] }]
   'folder.unpin': [{ path: string }, { pinned: string[] }]

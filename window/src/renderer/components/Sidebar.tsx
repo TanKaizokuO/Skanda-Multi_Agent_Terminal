@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Chat } from '../../shared/protocol'
 import { closeChat, movePin, newChat, openFolder, select, terminals, togglePin } from '../actions'
-import { groups, type Group } from '../groups'
+import { groups, numbers, type Group } from '../groups'
 import { KEYS } from '../keys'
 import { tilde, baseName, within } from '../paths'
 import { get, set, useView } from '../store'
@@ -16,12 +16,13 @@ export function Sidebar() {
   const core = useView((v) => v.core)
   const current = useView((v) => v.current)
   const list = useMemo(() => (core ? groups(core) : []), [core])
+  const same = useMemo(() => (core ? numbers(core) : new Map<number, number>()), [core])
   const scroller = useGlide()
   if (!core) return null
   const pinned = list.filter((g) => g.pinned)
   const others = list.filter((g) => !g.pinned)
   const main = core.mainFolder ?? core.home
-  const folder = (g: Group) => <Folder key={g.path} group={g} current={current} home={core.home} />
+  const folder = (g: Group) => <Folder key={g.path} group={g} current={current} home={core.home} same={same} />
   return (
     <>
       <nav
@@ -52,7 +53,7 @@ export function Sidebar() {
 /** The folder being dragged; a drag only ever starts and ends in this list. */
 let dragging: string | null = null
 
-function Folder({ group, current, home }: { group: Group; current: number | null; home: string }) {
+function Folder({ group, current, home, same }: { group: Group; current: number | null; home: string; same: Map<number, number> }) {
   const [over, setOver] = useState(false)
   const menu = (event: React.MouseEvent) => {
     event.preventDefault()
@@ -119,15 +120,16 @@ function Folder({ group, current, home }: { group: Group; current: number | null
         </button>
       </div>
       {group.chats.map((chat) => (
-        <Row key={chat.id} chat={chat} folder={group.path} selected={chat.id === current} home={home} />
+        <Row key={chat.id} chat={chat} folder={group.path} selected={chat.id === current} home={home} number={same.get(chat.id)} />
       ))}
     </div>
   )
 }
 
-function Row({ chat, folder, selected, home }: { chat: Chat; folder: string; selected: boolean; home: string }) {
+function Row({ chat, folder, selected, home, number }: { chat: Chat; folder: string; selected: boolean; home: string; number: number | undefined }) {
   const renaming = useView((v) => v.renaming?.where === 'side' && v.renaming.chat === chat.id)
   const label = statusLabel(chat)
+  const name = number ? `${chat.title} ${number}` : chat.title
   const asks = chat.status === 'needs_you' || !!chat.copy?.ready
   const inner = chat.cwd === folder ? null : within(chat.cwd, folder) ? baseName(chat.cwd, home) : tilde(chat.cwd, home)
   const menu = (event: React.MouseEvent) => {
@@ -156,16 +158,17 @@ function Row({ chat, folder, selected, home }: { chat: Chat; folder: string; sel
           type="button"
           className="open"
           aria-current={selected || undefined}
-          title={label ? `${chat.title} (${label})` : chat.title}
+          title={label ? `${name} (${label})` : name}
           onClick={() => select(chat.id)}
           onDoubleClick={() => set({ renaming: { chat: chat.id, where: 'side' } })}
         >
           <Mark chat={chat} />
           <span className="nm">{chat.title}</span>
+          {number && <span className="num">{number}</span>}
           {inner && <span className="in">{inner}</span>}
         </button>
       )}
-      <button type="button" className="iconbtn" title="Close chat" aria-label={`Close ${chat.title}`} onClick={() => closeChat(chat.id)}>
+      <button type="button" className="iconbtn" title="Close chat" aria-label={`Close ${name}`} onClick={() => closeChat(chat.id)}>
         <Icon name="x" />
       </button>
     </div>

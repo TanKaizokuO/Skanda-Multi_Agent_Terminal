@@ -8,11 +8,12 @@ A calm, terminal-first desktop app for solo developers who use CLI coding agents
 Use "folder", "chat", "separate copy". Never show "project", "worktree" or a branch name in the interface (a details popover may).
 
 ## Behaviour
-1. Two areas: sidebar and one terminal, with one slim line above it. No split panes, tabs, file tree, editor or browser.
+1. Two areas: sidebar and one terminal, with one slim line above it. That line holds the tabs: the open chats of the folder on screen, never those of other folders. No split panes, file tree, editor or browser.
 2. New chat = plain shell at the main folder (chosen at first launch). Any CLI agent is started by typing its command.
 3. Sidebar order: New chat, pinned folders (user order), other folders with an open chat, History drop-down.
 4. Clicking a folder name opens a new chat there. If that folder already has an untouched shell (no command entered), that one is shown instead.
 5. A chat is listed under the nearest listed folder that contains it; pinned folders win. An inner folder's name is shown in small text.
+   Chats with the same name in one folder are numbered, the oldest first. Dragging a tab changes the order in the sidebar too.
 6. A plain shell belongs to its current folder. Once an agent has done work, the chat stays with the first folder an agent worked in. An agent started at the main folder that moves itself belongs to the folder it moved to.
 7. History follows the chat on screen and covers its folder and everything inside. Sessions from outside this app are a separate group. Clicking an entry opens it live, and the agent resumes.
 8. Closing a chat moves it to History; an untouched shell disappears. Agent chats are kept fully; plain shells keep only folder, time and commands, never output.

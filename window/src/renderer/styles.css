@@ -109,6 +109,7 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 .row.sel { z-index: 1; background-color: var(--sel); background-image: linear-gradient(180deg, var(--on), transparent); border-color: var(--edge); border-top-color: var(--rim); box-shadow: var(--s2); }
 .row .open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 7px; border-radius: 8px; color: var(--muted); }
 .row .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.num { flex: none; margin-left: -3px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .row.sel .open, .row:hover .open { color: var(--text); }
 .row.sel .nm { font-weight: 600; }
 .row.asks .nm { color: var(--text); font-weight: 500; }
@@ -159,7 +160,23 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 #topline.ready::before, #topline.ready::after { opacity: 1; }
 #topline.ready::after { background: linear-gradient(90deg, transparent 30%, var(--sage)); }
 #topline.needs::after { opacity: 1; background: linear-gradient(90deg, var(--amber-fill), transparent 55%); }
-#topline .name { font-weight: 600; font-size: 15px; letter-spacing: -.003em; overflow: hidden; text-overflow: ellipsis; min-width: 90px; flex: 0 1 auto; }
+#topline .name { font-weight: 600; letter-spacing: -.003em; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+/* The chats of this folder. One alone is a plain title. */
+.tabs { display: flex; align-items: center; gap: 3px; min-width: 0; flex: 0 1 auto; margin-left: -10px; overflow-x: auto; scrollbar-width: none; user-select: none; }
+.tab { position: relative; display: flex; align-items: center; min-width: 142px; max-width: 230px; height: 32px; flex: 0 1 auto; border: 1px solid transparent; border-radius: 9px; color: var(--muted); }
+.tab .open { display: flex; align-items: center; gap: 7px; min-width: 0; height: 100%; padding: 0 4px 0 11px; border-radius: 8px; }
+.tab .nm { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.tab:hover { background: var(--hover); color: var(--text); }
+.tab.sel { background: var(--on); border-color: var(--edge); color: var(--text); }
+.tabs.one .name { font-size: 15px; }
+.tabs.one .tab { min-width: 0; max-width: 420px; background: none; border-color: transparent; }
+.tab.asks .nm { color: var(--text); font-weight: 500; }
+/* Always takes its room, so that no tab changes its width under the pointer. */
+.tab .iconbtn { width: 20px; height: 20px; margin-right: 4px; opacity: 0; }
+.tab:hover .iconbtn, .tab:focus-within .iconbtn { opacity: 1; }
+.tab.before { box-shadow: -2px 0 0 var(--amber-fill); }
+.tab.after { box-shadow: 2px 0 0 var(--amber-fill); }
+.newtab { margin-left: 1px; }
 #topline .path { font: 12px/1.5 var(--mono); color: var(--quiet); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 6 auto; position: relative; top: 1px; }
 .copytag { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--edge2); border-radius: 20px; padding: 2px 11px 2px 9px; font-size: 12.5px; font-weight: 500; color: var(--muted); flex: none; }
 .copytag:hover, .copytag[aria-expanded='true'] { background: var(--press); color: var(--text); }
@@ -255,7 +272,6 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 }
 @container topline (max-width: 600px) {
   .copytag { display: none; }
-  #topline .name { min-width: 0; }
 }
 @container topline (max-width: 420px) {
   .review .count { display: none; }

@@ -3,14 +3,13 @@ import { KEYS } from '../keys'
 import { baseName, tilde } from '../paths'
 import { set, useView } from '../store'
 import { Icon } from './Icon'
-import { Rename } from './Rename'
+import { Tabs } from './Tabs'
 
 export function TopLine() {
   const chat = useView((v) => v.core?.chats.find((c) => c.id === v.current))
   const home = useView((v) => v.core?.home ?? '')
   const hidden = useView((v) => v.sidebarHidden)
   const details = useView((v) => v.details)
-  const renaming = useView((v) => v.renaming?.where === 'top' && v.renaming.chat === v.current)
   const copy = chat?.copy
   const state = chat?.status === 'needs_you' ? 'needs' : copy?.ready ? 'ready' : ''
   return (
@@ -22,15 +21,7 @@ export function TopLine() {
       )}
       {chat && (
         <>
-          {renaming ? (
-            <span className="name">
-              <Rename chat={chat.id} title={chat.title} />
-            </span>
-          ) : (
-            <span className="name" title="Double-click to rename" onDoubleClick={() => set({ renaming: { chat: chat.id, where: 'top' } })}>
-              {chat.title}
-            </span>
-          )}
+          <Tabs />
           <span className="path" title={chat.cwd}>
             {tilde(chat.cwd, home)}
           </span>

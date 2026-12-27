@@ -1,7 +1,7 @@
 /** Everything the user can do, and what the window does with what the core says. */
 import type { AppEvent, Connection, Theme } from '../shared/bridge'
 import type { Chat, Method, Requests, State } from '../shared/protocol'
-import { moved, neighbour, ordered } from './groups'
+import { mates, moved, neighbour, reordered } from './groups'
 import { cleanPaste, pastedLines } from './paste'
 import { get, set } from './store'
 import { Terminals } from './terminals'
@@ -148,6 +148,9 @@ export const newChat = async (): Promise<void> => {
   if (get().core?.mainFolder) await show(await call('chat.create', terminals.size()))
 }
 
+/** Another chat beside the one on screen, even when that one is still untouched. */
+export const newTab = async (folder: string): Promise<void> => show(await call('chat.create', { folder, ...terminals.size() }))
+
 export const openFolder = async (path: string): Promise<void> =>
   show(await call('folder.open', { path, ...terminals.size() }))
 
@@ -182,10 +185,23 @@ export function movePin(from: string, to: string): void {
   void call('folder.reorder', { pinned: next }).then((ok) => void (ok ?? loadState()))
 }
 
+/** Moves a tab to where another one of its folder is. */
+export function moveChat(from: number, to: number): void {
+  const core = get().core
+  if (!core || from === to) return
+  const tabs = mates(core, from)
+  if (!tabs.some((c) => c.id === to)) return
+  const next = reordered(tabs, from, to)
+  // Shown at once; the core's answer is the same order, or puts it back.
+  set({ core: { ...core, chats: core.chats.map((c) => next.find((n) => n.id === c.id) ?? c) } })
+  void call('chat.reorder', { chats: next.map((c) => c.id) }).then((ok) => void (ok ?? loadState()))
+}
+
+/** The next or previous tab of the folder on screen. */
 export function step(by: 1 | -1): void {
   const { core, current } = get()
   if (!core) return
-  const all = ordered(core)
+  const all = mates(core, current)
   if (!all.length) return
   const at = all.findIndex((c) => c.id === current)
   select(all[(at + by + all.length) % all.length]!.id)

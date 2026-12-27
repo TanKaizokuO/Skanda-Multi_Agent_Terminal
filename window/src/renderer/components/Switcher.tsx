@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { HistoryItem } from '../../shared/protocol'
 import { closeOverlays, openFolder, openHistory, select } from '../actions'
-import { ordered } from '../groups'
+import { numbers, ordered } from '../groups'
 import { get, useView } from '../store'
 import { Icon, type IconName } from './Icon'
 import { Scrim } from './Overlays'
@@ -28,9 +28,10 @@ export function Switcher() {
 
   const all = useMemo<Item[]>(() => {
     const { home, mainFolder, pinned, chats } = core
+    const same = numbers(core)
     const folders = new Set([mainFolder ?? home, ...pinned, ...chats.map((c) => c.folder), ...old.map((h) => h.folder)])
     return [
-      ...ordered(core).map((c) => ({ kind: 'Chat' as const, key: `c${c.id}`, name: c.title, sub: tilde(c.cwd, home), open: () => select(c.id) })),
+      ...ordered(core).map((c) => ({ kind: 'Chat' as const, key: `c${c.id}`, name: same.has(c.id) ? `${c.title} ${same.get(c.id)}` : c.title, sub: tilde(c.cwd, home), open: () => select(c.id) })),
       ...[...folders].map((f) => ({ kind: 'Folder' as const, key: f, name: baseName(f, home), sub: tilde(f, home), open: () => void openFolder(f) })),
       ...old.map((h) => ({ kind: 'History' as const, key: h.key, name: h.title, sub: `${tilde(h.folder, home)} · ${age(h.closedAt)}`, open: () => void openHistory(h.key) })),
     ]

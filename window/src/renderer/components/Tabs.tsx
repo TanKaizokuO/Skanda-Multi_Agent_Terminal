@@ -1,0 +1,127 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { Chat } from '../../shared/protocol'
+import { closeChat, moveChat, newTab, select, terminals } from '../actions'
+import { mates, numbers } from '../groups'
+import { baseName } from '../paths'
+import { set, useView } from '../store'
+import { Icon } from './Icon'
+import { Mark, statusLabel, statusOf } from './Mark'
+import { Rename } from './Rename'
+
+/** The tab being dragged; a drag only ever starts and ends in this line. */
+let dragging: number | null = null
+
+/** The chats of the folder on screen, in the order of the sidebar. */
+export function Tabs() {
+  const core = useView((v) => v.core)!
+  const current = useView((v) => v.current)
+  const tabs = useMemo(() => mates(core, current), [core, current])
+  const same = useMemo(() => numbers(core), [core])
+  const line = useRef<HTMLElement>(null)
+  useEffect(() => {
+    line.current?.querySelector('.sel')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [current, tabs.length])
+  const folder = tabs[0]?.folder
+  if (!folder) return null
+  const name = baseName(folder, core.home)
+  return (
+    <>
+      <nav
+        ref={line}
+        className={`tabs${tabs.length === 1 ? ' one' : ''}`}
+        aria-label={`Chats in ${name}`}
+        // A plain wheel moves along the line when it does not fit.
+        onWheel={(e) => {
+          if (!e.deltaX) e.currentTarget.scrollLeft += e.deltaY
+        }}
+        // Clicking around the tabs leaves the keyboard with the shell.
+        onClick={(e) => !(e.target instanceof HTMLInputElement) && terminals.focus()}
+      >
+        {tabs.map((chat, at) => (
+          <Tab key={chat.id} chat={chat} at={at} tabs={tabs} selected={chat.id === current} number={same.get(chat.id)} />
+        ))}
+      </nav>
+      <button type="button" className="iconbtn newtab" title={`New chat in ${name}`} aria-label={`New chat in ${name}`} onClick={() => void newTab(folder)}>
+        <Icon name="plus" />
+      </button>
+    </>
+  )
+}
+
+function Tab({ chat, at, tabs, selected, number }: { chat: Chat; at: number; tabs: Chat[]; selected: boolean; number: number | undefined }) {
+  const renaming = useView((v) => v.renaming?.where === 'top' && v.renaming.chat === chat.id)
+  const [over, setOver] = useState<'before' | 'after' | null>(null)
+  const label = statusLabel(chat)
+  const name = number ? `${chat.title} ${number}` : chat.title
+  const asks = chat.status === 'needs_you' || !!chat.copy?.ready
+  const rename = () => set({ renaming: { chat: chat.id, where: 'top' } })
+  const [left, right] = [tabs[at - 1], tabs[at + 1]]
+  return (
+    <div
+      className={`tab${selected ? ' sel' : ''}${asks ? ' asks' : ''}${over ? ` ${over}` : ''}`}
+      data-chat={chat.id}
+      draggable={!renaming && tabs.length > 1}
+      onContextMenu={(event) => {
+        event.preventDefault()
+        set({
+          details: false,
+          menu: {
+            x: event.clientX,
+            y: event.clientY,
+            items: [
+              { label: 'Rename', run: rename },
+              ...(left ? [{ label: 'Move left', run: () => moveChat(chat.id, left.id) }] : []),
+              ...(right ? [{ label: 'Move right', run: () => moveChat(chat.id, right.id) }] : []),
+              { label: 'Close chat', run: () => closeChat(chat.id) },
+            ],
+          },
+        })
+      }}
+      onDragStart={(e) => {
+        dragging = chat.id
+        e.dataTransfer.effectAllowed = 'move'
+        e.dataTransfer.setData('text/plain', chat.title)
+      }}
+      onDragEnd={() => {
+        dragging = null
+      }}
+      onDragOver={(e) => {
+        const from = tabs.findIndex((c) => c.id === dragging)
+        if (from < 0 || from === at) return
+        e.preventDefault()
+        setOver(from < at ? 'after' : 'before')
+      }}
+      onDragLeave={() => setOver(null)}
+      onDrop={(e) => {
+        e.preventDefault()
+        setOver(null)
+        if (dragging !== null) moveChat(dragging, chat.id)
+        dragging = null
+      }}
+    >
+      {renaming ? (
+        <span className="open name">
+          <Rename chat={chat.id} title={chat.title} />
+        </span>
+      ) : (
+        <button
+          type="button"
+          className="open"
+          aria-current={selected || undefined}
+          title={`${label ? `${name} (${label})` : name}\nDouble-click to rename`}
+          onClick={() => select(chat.id)}
+          onDoubleClick={rename}
+        >
+          {statusOf(chat) && <Mark chat={chat} />}
+          <span className={selected ? 'nm name' : 'nm'}>{chat.title}</span>
+          {number && <span className="num">{number}</span>}
+        </button>
+      )}
+      {!renaming && (
+        <button type="button" className="iconbtn" title="Close chat" aria-label={`Close ${name}`} onClick={() => closeChat(chat.id)}>
+          <Icon name="x" />
+        </button>
+      )}
+    </div>
+  )
+}

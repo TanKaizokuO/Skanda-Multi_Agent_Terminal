@@ -25,6 +25,7 @@ const COMMAND_LIMIT: usize = 8 << 10;
 #[serde(rename_all = "camelCase")]
 struct Info {
     id: u32,
+    order: u32,
     key: String,
     title: String,
     title_set: bool,
@@ -42,6 +43,8 @@ struct Chat {
     /// `folder` here is the current folder of the shell.
     record: Record,
     listed: String,
+    /// Its place among the open chats: its id until the user moves it.
+    order: u32,
     touched: bool,
     exited: bool,
     /// The shell integration has reported from this shell.
@@ -64,6 +67,7 @@ impl Chat {
     fn info(&self, id: u32) -> Info {
         Info {
             id,
+            order: self.order,
             key: self.record.key.clone(),
             title: self.record.title.clone(),
             title_set: self.record.title_set,
@@ -265,6 +269,7 @@ impl State {
         self.last_chat = id;
         let chat = Chat {
             listed: record.folder.clone(),
+            order: id,
             record,
             touched,
             exited: false,
@@ -479,6 +484,24 @@ impl State {
                 chat.record.title_set = true;
                 self.save(id);
                 self.info(id)
+            }
+            "chat.reorder" => {
+                let ids: Vec<u32> = serde_json::from_value(p["chats"].clone())
+                    .map_err(|_| Error::invalid("chats must be a list of chat ids"))?;
+                if ids.iter().collect::<BTreeSet<_>>().len() != ids.len() {
+                    return Err(Error::invalid("chats must name each chat once"));
+                }
+                // The named chats share out the places they already have, so
+                // that no other chat moves.
+                let mut places = Vec::with_capacity(ids.len());
+                for &id in &ids {
+                    places.push(self.chat(id)?.order);
+                }
+                places.sort_unstable();
+                for (&id, place) in ids.iter().zip(places) {
+                    self.chat(id)?.order = place;
+                }
+                Ok(json!({}))
             }
             "chat.close" => {
                 let id = chat_id(p)?;

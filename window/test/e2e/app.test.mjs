@@ -190,6 +190,50 @@ test('keys the app does not use reach the shell', async () => {
   await page.keyboard.press('Control+C')
 })
 
+test('tabs show the chats of this folder: switch, add, move and close', async () => {
+  const tab = (id) => page.locator(`#topline .tab[data-chat="${id}"]`)
+  const tabs = () => page.locator('#topline .tab').evaluateAll((all) => all.map((e) => Number(e.dataset.chat)))
+  const text = (selector) => page.locator(selector).evaluateAll((all) => all.map((e) => e.textContent))
+  const start = await current()
+  const listed = async () => (await chats()).filter((c) => c.folder === folder('Nakama')).sort((a, b) => a.order - b.order).map((c) => c.id)
+  const before = await listed()
+  assert.ok(before.length >= 2 && before.length < (await chats()).length, 'other folders have chats too')
+  assert.deepEqual(await tabs(), before)
+
+  await tab(before[0]).locator('.open').click()
+  assert.equal(await current(), before[0])
+
+  // Even beside an untouched shell, + makes another one, and the two are told apart.
+  await page.getByRole('button', { name: 'New chat in Nakama' }).click()
+  await waitFor(async () => (await tabs()).length === before.length + 1, 'a new tab')
+  const added = (await tabs()).at(-1)
+  await page.waitForFunction((id) => window.__test.view().current === id, added)
+  assert.ok((await text('#topline .tab .open')).includes('Shell2'))
+  assert.ok((await text('#side .row .open')).some((t) => t.startsWith('Shell2')))
+
+  await tab(added).dragTo(tab(before[0]))
+  const moved = [added, ...before]
+  await waitFor(async () => (await listed()).join() === moved.join(), 'the new order in the core')
+  assert.deepEqual(await tabs(), moved)
+  assert.equal(await tab(added).locator('.num').textContent(), '2', 'a moved tab keeps its number')
+
+  await page.locator('#terms').click()
+  await page.keyboard.press('Control+2')
+  await page.waitForFunction((id) => window.__test.view().current === id, moved[1])
+  await page.keyboard.press('Control+9')
+  assert.equal(await current(), moved[1])
+  // Round the folder and back, never out of it.
+  for (let i = 1; i <= moved.length; i++) {
+    await page.keyboard.press('Control+Tab')
+    await page.waitForFunction((id) => window.__test.view().current === id, moved[(1 + i) % moved.length])
+  }
+
+  await tab(added).hover()
+  await tab(added).getByRole('button', { name: 'Close Shell 2' }).click()
+  await waitFor(async () => (await tabs()).join() === before.join(), 'the tab to go')
+  await tab(start).locator('.open').click()
+})
+
 test('switching with Ctrl+Tab, resizing and hiding the sidebar', async () => {
   const first = await current()
   await page.keyboard.press('Control+Tab')
