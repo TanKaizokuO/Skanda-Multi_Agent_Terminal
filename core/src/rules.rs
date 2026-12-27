@@ -1,0 +1,485 @@
+//! The rules of SPEC.md 3 to 8. No I/O here.
+
+/// Whose path rules apply. All three are built everywhere, so that each is
+/// tested on every system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Paths {
+    Unix,
+    /// Ignores case, as the usual macOS volume does.
+    Mac,
+    /// Drive letters and UNC, both slashes, ignores case.
+    Windows,
+}
+
+/// The rules of the system this core runs on.
+pub const PATHS: Paths = if cfg!(windows) {
+    Paths::Windows
+} else if cfg!(target_os = "macos") {
+    Paths::Mac
+} else {
+    Paths::Unix
+};
+
+fn is_slash(c: char) -> bool {
+    c == '\\' || c == '/'
+}
+
+/// `server\share\rest` as a root and what follows it.
+fn unc(path: &str) -> Option<(String, &str)> {
+    let (server, rest) = path.split_once(is_slash)?;
+    let (share, rest) = rest.split_once(is_slash).unwrap_or((rest, ""));
+    let named = !matches!(server, "" | "." | "?") && !share.is_empty();
+    named.then(|| (format!("\\\\{server}\\{share}"), rest))
+}
+
+/// The root of a Windows path (`C:\` or `\\server\share`) and what follows it.
+/// `None` when the path depends on a current drive or folder.
+fn windows_root(mut path: &str) -> Option<(String, &str)> {
+    // The long form that Windows itself gives out.
+    if let Some(rest) = path.strip_prefix(r"\\?\") {
+        if let Some(rest) = rest.strip_prefix(r"UNC\") {
+            return unc(rest);
+        }
+        path = rest;
+    } else if let Some(rest) = path.strip_prefix(is_slash) {
+        if let Some(rest) = rest.strip_prefix(is_slash) {
+            return unc(rest);
+        }
+        // `/C:/x`, the path of a file URL.
+        path = rest;
+    }
+    match path.as_bytes() {
+        [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic() => {
+            let root = format!("{}:\\", char::from(drive.to_ascii_uppercase()));
+            Some((root, &path[3..]))
+        }
+        _ => None,
+    }
+}
+
+impl Paths {
+    fn separator(self) -> char {
+        if self == Self::Windows { '\\' } else { '/' }
+    }
+
+    /// An absolute path as its root and its parts, `.` and `..` resolved.
+    fn split(self, path: &str) -> Option<(String, Vec<&str>)> {
+        let (root, rest) = match self {
+            Self::Windows => windows_root(path)?,
+            Self::Unix | Self::Mac => ("/".into(), path.strip_prefix('/')?),
+        };
+        let mut parts = Vec::new();
+        for part in rest.split(|c| c == '/' || c == self.separator()) {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    parts.pop();
+                }
+                part => parts.push(part),
+            }
+        }
+        Some((root, parts))
+    }
+
+    fn same_name(self, a: &str, b: &str) -> bool {
+        let lower = |s: &str| s.chars().flat_map(char::to_lowercase).collect::<String>();
+        a == b || (self != Self::Unix && lower(a) == lower(b))
+    }
+
+    /// Is `path` the folder `root` or inside it? Compares whole path components.
+    pub fn within(self, path: &str, root: &str) -> bool {
+        let (Some((disk, parts)), Some((of, above))) = (self.split(path), self.split(root)) else {
+            return false;
+        };
+        self.same_name(&disk, &of)
+            && parts.len() >= above.len()
+            && above.iter().zip(&parts).all(|(a, b)| self.same_name(a, b))
+    }
+
+    /// Do two paths name the same folder, going by the text alone?
+    pub fn same(self, a: &str, b: &str) -> bool {
+        self.within(a, b) && self.within(b, a)
+    }
+
+    /// An absolute path without `.`, `..` or a trailing separator. Symlinks are kept.
+    pub fn normalize(self, path: &str) -> Option<String> {
+        if path.len() > 4096 || path.contains('\0') {
+            return None;
+        }
+        let (mut out, parts) = self.split(path)?;
+        if !parts.is_empty() {
+            let separator = self.separator();
+            if !out.ends_with(separator) {
+                out.push(separator);
+            }
+            out.push_str(&parts.join(&separator.to_string()));
+        }
+        Some(out)
+    }
+
+    /// The sidebar folder a chat in `folder` is listed under. Pinned folders win,
+    /// then the outermost folder of another open chat. The main folder and the
+    /// folders above it never swallow what is inside them.
+    pub fn listing(
+        self,
+        folder: &str,
+        main: Option<&str>,
+        pinned: &[String],
+        open: &[&str],
+    ) -> String {
+        let is_main = |p: &str| main.is_some_and(|m| self.same(p, m));
+        if let Some(main) = main.filter(|_| is_main(folder)) {
+            return main.to_owned();
+        }
+        let pin = pinned
+            .iter()
+            .filter(|p| !is_main(p) && self.within(folder, p))
+            .max_by_key(|p| p.len());
+        if let Some(pin) = pin {
+            return pin.clone();
+        }
+        open.iter()
+            .filter(|o| self.within(folder, o) && !main.is_some_and(|m| self.within(m, o)))
+            .min_by_key(|o| o.len())
+            .map_or_else(|| folder.to_owned(), |o| (*o).to_owned())
+    }
+
+    /// The shell to show instead of opening another one in `folder`:
+    /// `(id, cwd, touched, exited)`.
+    pub fn reusable<'a>(
+        self,
+        chats: impl IntoIterator<Item = (u32, &'a str, bool, bool)>,
+        folder: &str,
+    ) -> Option<u32> {
+        chats
+            .into_iter()
+            .find(|&(_, cwd, touched, exited)| !touched && !exited && self.same(cwd, folder))
+            .map(|(id, ..)| id)
+    }
+
+    /// `path` with the home folder written as `~`, with `/` between its parts.
+    pub fn tilde(self, path: &str, home: &str) -> String {
+        match (self.split(path), self.split(home)) {
+            (Some((_, parts)), Some((_, above))) if self.within(path, home) => {
+                let rest = &parts[above.len()..];
+                if rest.is_empty() {
+                    "~".into()
+                } else {
+                    format!("~/{}", rest.join("/"))
+                }
+            }
+            _ => path.to_owned(),
+        }
+    }
+
+    /// Does a history entry belong to the view of `scope`, filtered by `query`?
+    pub fn in_history(
+        self,
+        folder: &str,
+        title: &str,
+        scope: &str,
+        query: &str,
+        home: &str,
+    ) -> bool {
+        let plain = |s: String| {
+            let s = s.to_lowercase();
+            if self == Self::Windows {
+                s.replace('\\', "/")
+            } else {
+                s
+            }
+        };
+        self.within(folder, scope)
+            && (query.is_empty()
+                || plain(format!("{title} {}", self.tilde(folder, home)))
+                    .contains(&plain(query.to_owned())))
+    }
+}
+
+/// The shell of a new chat on Windows: PowerShell 7, else Windows PowerShell,
+/// else cmd.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn windows_shell(
+    env: impl Fn(&str) -> Option<String>,
+    exists: impl Fn(&str) -> bool,
+) -> String {
+    let path = env("PATH").unwrap_or_default();
+    let on_path = path
+        .split(';')
+        .map(|dir| dir.trim_matches('"'))
+        .filter(|dir| windows_root(dir).is_some())
+        .map(|dir| format!("{}\\pwsh.exe", dir.trim_end_matches(['\\', '/'])));
+    let installed = env("ProgramFiles").map(|d| format!("{d}\\PowerShell\\7\\pwsh.exe"));
+    let system = env("SystemRoot")
+        .map(|d| format!("{d}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"));
+    on_path
+        .chain(installed)
+        .chain(system)
+        .find(|shell| exists(shell))
+        .or_else(|| env("ComSpec"))
+        .unwrap_or_else(|| "cmd.exe".into())
+}
+
+/// Commands that start with a space are private.
+pub fn stores_command(command: &str) -> bool {
+    !command.starts_with(' ') && !command.trim().is_empty()
+}
+
+/// The title a command gives a plain shell, if any.
+pub fn command_title(command: &str) -> Option<String> {
+    const PLAIN: [&str; 8] = [
+        "cd", "ls", "pwd", "clear", "help", "exit", "claude", "codex",
+    ];
+    if !stores_command(command) || PLAIN.contains(&command.split_whitespace().next()?) {
+        return None;
+    }
+    let line: String = command
+        .trim()
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(30)
+        .collect();
+    Some(line.trim_end().to_owned())
+}
+
+/// What happens to a chat whose shell has ended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ExitAction {
+    /// Close it, as if the user had.
+    Close,
+    /// Keep it as `exited` so that the output can still be read.
+    Keep,
+}
+
+/// A shell that ends by itself (`exit`, Ctrl-D) closes its chat. A killed
+/// shell, or one that failed before any command, stays visible.
+pub fn on_exit(signalled: bool, code: u32, touched: bool) -> ExitAction {
+    if signalled || (!touched && code != 0) {
+        ExitAction::Keep
+    } else {
+        ExitAction::Close
+    }
+}
+
+/// Is `new` the same set of folders as `old`, in any order?
+pub fn is_reorder(new: &[String], old: &[String]) -> bool {
+    let sorted = |v: &[String]| {
+        let mut v = v.to_vec();
+        v.sort();
+        v
+    };
+    sorted(new) == sorted(old)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Paths::{Mac, Unix, Windows};
+
+    fn pins(p: &[&str]) -> Vec<String> {
+        p.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn boundaries() {
+        assert!(Unix.within("/a/b", "/a/b"));
+        assert!(Unix.within("/a/b/c", "/a/b"));
+        assert!(!Unix.within("/a/bc", "/a/b"));
+        assert!(!Unix.within("/a", "/a/b"));
+        assert!(Unix.within("/a", "/"));
+    }
+
+    #[test]
+    fn normalizing() {
+        assert_eq!(Unix.normalize("/a/./b/../c/").as_deref(), Some("/a/c"));
+        assert_eq!(Unix.normalize("/..").as_deref(), Some("/"));
+        assert_eq!(Unix.normalize("a/b"), None);
+        assert_eq!(Unix.normalize(""), None);
+        assert_eq!(Unix.normalize("/a\0"), None);
+    }
+
+    #[test]
+    fn listed_under_pins_and_outer_folders() {
+        let main = Some("/h/p");
+        let pinned = pins(&["/h/p/app", "/h/p/app/back"]);
+        let open = ["/h/p/app/back/src", "/h/p/flow", "/h/p/flow/api"];
+        let list = |f| Unix.listing(f, main, &pinned, &open);
+        assert_eq!(list("/h/p/app/back/src"), "/h/p/app/back", "nearest pin");
+        assert_eq!(list("/h/p/app/mobile"), "/h/p/app");
+        assert_eq!(list("/h/p/flow/api"), "/h/p/flow", "outer chat folder");
+        assert_eq!(list("/h/p/flowers"), "/h/p/flowers");
+        assert_eq!(list("/h/p"), "/h/p");
+        assert_eq!(list("/h/p/new"), "/h/p/new", "main does not swallow");
+        let open = ["/h", "/h/p", "/h/p/new"];
+        assert_eq!(Unix.listing("/h/p/new", main, &[], &open), "/h/p/new");
+        assert_eq!(Unix.listing("/h/p", main, &pins(&["/h"]), &open), "/h/p");
+    }
+
+    #[test]
+    fn untouched_shells_are_reused() {
+        let chats = [
+            (1, "/a", true, false),
+            (2, "/a", false, true),
+            (3, "/a/b", false, false),
+        ];
+        assert_eq!(Unix.reusable(chats, "/a"), None);
+        assert_eq!(Unix.reusable(chats, "/a/b"), Some(3));
+    }
+
+    #[test]
+    fn history_scope_and_query() {
+        let hit = |f, scope, q| Unix.in_history(f, "Fix Sync", scope, q, "/h");
+        assert!(hit("/h/a/b", "/h/a/b", ""));
+        assert!(hit("/h/a/b/c", "/h/a/b", ""));
+        assert!(!hit("/h/a/bc", "/h/a/b", ""));
+        assert!(!hit("/h/a", "/h/a/b", ""));
+        assert!(hit("/h/a", "/h", "fix s"));
+        assert!(hit("/h/a", "/h", "~/A"));
+        assert!(!hit("/h/a", "/h", "zzz"));
+        assert_eq!(Unix.tilde("/h", "/h"), "~");
+        assert_eq!(Unix.tilde("/hx", "/h"), "/hx");
+    }
+
+    #[test]
+    fn commands_and_titles() {
+        assert!(stores_command("make"));
+        assert!(!stores_command(" secret"));
+        assert!(!stores_command(""));
+        assert_eq!(command_title("cargo test").as_deref(), Some("cargo test"));
+        assert_eq!(command_title("cd /tmp"), None);
+        assert_eq!(command_title(" make"), None);
+        assert_eq!(command_title(&"é".repeat(40)).unwrap().chars().count(), 30);
+        assert_eq!(command_title("a\nb").as_deref(), Some("a b"));
+    }
+
+    #[test]
+    fn exits() {
+        assert_eq!(on_exit(false, 0, false), ExitAction::Close);
+        assert_eq!(on_exit(false, 1, true), ExitAction::Close);
+        assert_eq!(on_exit(false, 1, false), ExitAction::Keep);
+        assert_eq!(on_exit(true, 1, true), ExitAction::Keep);
+    }
+
+    #[test]
+    fn reorder_must_keep_the_set() {
+        let old = pins(&["/a", "/b"]);
+        assert!(is_reorder(&pins(&["/b", "/a"]), &old));
+        assert!(!is_reorder(&pins(&["/a"]), &old));
+        assert!(!is_reorder(&pins(&["/a", "/a"]), &old));
+    }
+
+    #[test]
+    fn windows_paths() {
+        let n = |p| Windows.normalize(p);
+        assert_eq!(n(r"c:\a\.\b\..\c\").as_deref(), Some(r"C:\a\c"));
+        assert_eq!(n("C:/a//b/").as_deref(), Some(r"C:\a\b"));
+        assert_eq!(n(r"C:\..").as_deref(), Some(r"C:\"));
+        assert_eq!(n("/C:/a%").as_deref(), Some(r"C:\a%"), "from a file URL");
+        assert_eq!(n(r"\\?\C:\a").as_deref(), Some(r"C:\a"));
+        assert_eq!(n("//server/share/a/..").as_deref(), Some(r"\\server\share"));
+        assert_eq!(n(r"\\server\share\a").as_deref(), Some(r"\\server\share\a"));
+        assert_eq!(
+            n(r"\\?\UNC\server\share\a").as_deref(),
+            Some(r"\\server\share\a")
+        );
+        for relative in [
+            "a",
+            r"a\b",
+            "C:",
+            "C:a",
+            r"\a",
+            "/home/x",
+            r"\\server",
+            r"\\.\pipe\x",
+            "",
+        ] {
+            assert_eq!(n(relative), None, "{relative}");
+        }
+
+        assert!(Windows.within(r"C:\A\b", r"c:\a"));
+        assert!(Windows.within(r"C:\a\b", "C:/a/B/"));
+        assert!(Windows.within(r"C:\a", r"C:\"));
+        assert!(Windows.within(r"C:\Ünï\x", r"c:\ünÏ"));
+        assert!(!Windows.within(r"C:\a\bc", r"C:\a\b"));
+        assert!(!Windows.within(r"D:\a", r"C:\a"));
+        assert!(Windows.within(r"\\Server\Share\a", r"\\server\share"));
+        assert!(!Windows.within(r"\\server\share2", r"\\server\share"));
+    }
+
+    #[test]
+    fn windows_folders() {
+        let main = Some(r"C:\Users\me\p");
+        let pinned = pins(&[r"C:\Users\me\p\App", r"C:\Users\me\p\App\back"]);
+        let open = [r"C:\Users\me\p\flow", r"C:\Users\me\p\FLOW\api"];
+        let list = |f| Windows.listing(f, main, &pinned, &open);
+        assert_eq!(
+            list(r"c:\users\me\p\app\BACK\src"),
+            pinned[1],
+            "nearest pin"
+        );
+        assert_eq!(list(r"C:\Users\me\p\app\mobile"), pinned[0]);
+        assert_eq!(
+            list(r"C:\Users\me\p\FLOW\api"),
+            open[0],
+            "outer chat folder"
+        );
+        assert_eq!(
+            list(r"C:\Users\me\P"),
+            r"C:\Users\me\p",
+            "the main folder's case"
+        );
+        assert_eq!(list(r"C:\Users\me\p\flowers"), r"C:\Users\me\p\flowers");
+        let chats = [(1, r"C:\A", false, false)];
+        assert_eq!(Windows.reusable(chats, r"c:\a"), Some(1));
+
+        let home = r"C:\Users\me";
+        let hit = |f, scope, q| Windows.in_history(f, "Fix Sync", scope, q, home);
+        assert!(hit(r"C:\Users\me\a\b", r"c:\users\ME\a", ""));
+        assert!(!hit(r"C:\Users\me\ab", r"C:\Users\me\a", ""));
+        assert!(hit(r"C:\Users\me\a\b", home, "~/a/b"));
+        assert!(hit(r"C:\Users\me\a\b", home, r"~\A\B"));
+        assert_eq!(Windows.tilde(r"c:\users\me", home), "~");
+        assert_eq!(Windows.tilde(r"C:\Users\meg", home), r"C:\Users\meg");
+    }
+
+    #[test]
+    fn mac_paths_ignore_case() {
+        let support = "/Users/me/Library/Application Support";
+        assert!(Mac.within("/users/ME/library/application support/x", support));
+        assert!(!Mac.within("/Users/me/Library/Application Supports", support));
+        assert!(!Unix.within("/users/me", "/Users/me"));
+        assert_eq!(
+            Mac.normalize("/Users/me/A/").as_deref(),
+            Some("/Users/me/A")
+        );
+        let pinned = pins(&["/Users/me/p/App"]);
+        let listed = Mac.listing("/Users/me/p/app/src", None, &pinned, &[]);
+        assert_eq!(listed, "/Users/me/p/App");
+        assert_eq!(Mac.tilde("/users/me/a", "/Users/me"), "~/a");
+    }
+
+    #[test]
+    fn windows_default_shell() {
+        let env = |name: &str| {
+            let value = match name {
+                "PATH" => r#"rel;"C:\Tools\";C:\Other"#,
+                "ProgramFiles" => r"C:\Program Files",
+                "SystemRoot" => r"C:\Windows",
+                "ComSpec" => r"C:\Windows\System32\cmd.exe",
+                _ => return None,
+            };
+            Some(value.to_owned())
+        };
+        let found = |there: &[&str]| windows_shell(env, |p| there.contains(&p));
+        let core = r"C:\Program Files\PowerShell\7\pwsh.exe";
+        let old = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe";
+        assert_eq!(
+            found(&[old, core, r"C:\Tools\pwsh.exe"]),
+            r"C:\Tools\pwsh.exe"
+        );
+        assert_eq!(found(&[old, core]), core);
+        assert_eq!(found(&[old]), old);
+        assert_eq!(found(&[]), r"C:\Windows\System32\cmd.exe");
+        assert_eq!(windows_shell(|_| None, |_| false), "cmd.exe");
+    }
+}

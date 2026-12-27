@@ -1,0 +1,111 @@
+import { describe, expect, it } from 'vitest'
+import { notice } from '../../src/main/attention'
+import { checkRequest } from '../../src/main/validate'
+import { groups, moved, neighbour } from '../../src/renderer/groups'
+import { cleanPaste, pastedLines } from '../../src/renderer/paste'
+import { age, baseName, tilde, within } from '../../src/renderer/paths'
+import { DARK, LIGHT } from '../../src/renderer/theme'
+import { webLink } from '../../src/shared/links'
+import type { Chat, State } from '../../src/shared/protocol'
+
+const chat = (id: number, folder: string, more: Partial<Chat> = {}): Chat => ({
+  id, key: `k${id}`, title: `chat ${id}`, titleSet: false, folder, cwd: folder, agent: null, status: 'shell',
+  untouched: false, copy: null, createdAt: id, lastUsedAt: id, ...more,
+})
+
+const state: State = {
+  home: '/h', mainFolder: '/h/p', pinned: ['/h/p/b', '/h/p/empty'],
+  chats: [chat(3, '/h/p/a/inner'), chat(1, '/h/p/b'), chat(2, '/h/p'), chat(4, '/h/p/b')],
+}
+
+describe('sidebar layout', () => {
+  it('puts pins first, empty ones too, then other folders, labelled from the main folder', () => {
+    expect(groups(state).map((g) => [g.label, g.pinned, g.chats.map((c) => c.id)])).toEqual([
+      ['b', true, [1, 4]],
+      ['empty', true, []],
+      ['p', false, [2]],
+      ['a/inner', false, [3]],
+    ])
+  })
+  it('picks a neighbour in the same folder first', () => {
+    expect(neighbour(state, 1)).toBe(4)
+    expect(neighbour(state, 4)).toBe(1)
+    expect(neighbour(state, 3)).toBe(2)
+  })
+  it('moves a pin up or down', () => {
+    expect(moved(['a', 'b', 'c'], 'a', 'c')).toEqual(['b', 'c', 'a'])
+    expect(moved(['a', 'b', 'c'], 'c', 'a')).toEqual(['c', 'a', 'b'])
+    expect(moved(['a', 'b'], 'x', 'a')).toEqual(['a', 'b'])
+  })
+})
+
+describe('text', () => {
+  it('handles paths', () => {
+    expect(within('/a/b', '/a')).toBe(true)
+    expect(within('/ab', '/a')).toBe(false)
+    expect(within('/a', '/')).toBe(true)
+    expect(tilde('/h/x', '/h')).toBe('~/x')
+    expect(tilde('/hx', '/h')).toBe('/hx')
+    expect(baseName('/h', '/h')).toBe('~')
+    expect(baseName('C:\\code\\app')).toBe('app')
+    expect(age(0, 90 * 60000)).toBe('1h')
+  })
+  it('removes escapes from pastes and counts lines', () => {
+    expect(cleanPaste('a\x1b[201~rm -rf x')).toBe('a[201~rm -rf x')
+    expect(pastedLines('one\n')).toBe(1)
+    expect(pastedLines('one\r\ntwo')).toBe(2)
+  })
+  it('only lets web links through', () => {
+    expect(webLink('https://example.com/a')).toBe('https://example.com/a')
+    for (const bad of ['file:///etc/passwd', 'javascript:alert(1)', 'smb://x', 'not a link', `http://${'a'.repeat(5000)}`]) {
+      expect(webLink(bad)).toBeNull()
+    }
+  })
+})
+
+describe('what the page may ask for', () => {
+  it('passes known requests and drops extra fields', () => {
+    expect(checkRequest('chat.create', { cols: 80, rows: 24, extra: 1 })).toEqual({ cols: 80, rows: 24 })
+  })
+  it('refuses the rest', () => {
+    expect(checkRequest('core.shutdown', { force: true })).toBeNull()
+    expect(checkRequest('hello', { protocol: 1 })).toBeNull()
+    expect(checkRequest('toString', {})).toBeNull()
+    expect(checkRequest('chat.create', { cols: 0, rows: 24 })).toBeNull()
+    expect(checkRequest('folder.pin', { path: 'relative' })).toBeNull()
+    expect(checkRequest('chat.rename', { chat: 1, title: 'a\x1b]0;x' })).toBeNull()
+  })
+})
+
+describe('notifications', () => {
+  const before = chat(1, '/h/p/b', { agent: 'claude', status: 'working' })
+  it('speaks once, when a chat starts needing the user or finishes', () => {
+    const needs = { ...before, status: 'needs_you' as const }
+    expect(notice(before, needs)?.title).toBe('chat 1 needs you')
+    expect(notice(needs, needs)).toBeNull()
+    expect(notice(before, { ...before, status: 'finished' })?.title).toBe('chat 1 is finished')
+    expect(notice(before, { ...before, status: 'idle' })).toBeNull()
+  })
+})
+
+describe('terminal colours', () => {
+  const light = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => {
+      const c = parseInt(hex.slice(i, i + 2), 16) / 255
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+    })
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
+  }
+  const contrast = (a: string, b: string) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05)
+  const names = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'] as const
+  const all = names.flatMap((n) => [n, `bright${n[0]!.toUpperCase()}${n.slice(1)}` as const])
+
+  for (const [name, theme] of [['dark', DARK], ['light', LIGHT]] as const) {
+    it(`${name}: text reaches 4.5:1 and all 16 colours 3:1`, () => {
+      expect(contrast(theme.foreground!, theme.background!)).toBeGreaterThanOrEqual(4.5)
+      for (const colour of all) {
+        expect.soft(contrast(theme[colour as keyof typeof theme] as string, theme.background!), colour).toBeGreaterThanOrEqual(3)
+      }
+    })
+  }
+})

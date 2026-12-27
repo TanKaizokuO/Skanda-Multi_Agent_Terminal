@@ -1,0 +1,190 @@
+/** The same basics against the real core and real shells. Skipped when the core is not built. */
+import assert from 'node:assert/strict'
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { after, afterEach, before, test } from 'node:test'
+import { appEnv, cleanUp, coreClient, launch, makeSandbox, onScreen, realCore, resize, screen, startDisplay, waitFor } from './harness.mjs'
+
+const skip = !existsSync(realCore) && 'core/target/release/core is not built'
+const shell = ['/usr/bin/zsh', '/bin/zsh', '/bin/bash'].find((s) => existsSync(s))
+let sb, display, env, app, page, errors
+
+before(async () => {
+  if (skip) return
+  sb = makeSandbox()
+  writeFileSync(join(sb.main, 'Nakama/notes.txt'), Array.from({ length: 500 }, (_, i) => `note line ${i + 1}`).join('\n') + '\n')
+  display = await startDisplay(sb)
+  env = appEnv(sb, display, { core: realCore, shell })
+  ;({ app, page, errors } = await launch(sb, env))
+  await resize(app, 1440, 900)
+})
+
+after(async () => {
+  if (skip) return
+  await app?.close().catch(() => {})
+  await cleanUp(sb)
+  display?.stop()
+})
+
+afterEach(async (t) => {
+  if (!skip && process.env.WINDOW_TEST_KEEP && !t.passed && page) console.log(JSON.stringify(await screen(page).catch(String)))
+})
+
+const run = async (command) => {
+  await page.keyboard.type(command)
+  await page.keyboard.press('Enter')
+}
+const gone = (text) => page.waitForFunction((t) => !window.__test.screen().includes(t), text)
+const size = () => page.evaluate(() => window.__test.size())
+let mark = 0
+/** What the shell itself believes the terminal's size to be. */
+async function shellSize() {
+  const tag = `size-${++mark}`
+  await run(`echo ${tag}:$(stty size | tr ' ' x):`)
+  await page.waitForFunction((t) => new RegExp(`^${t}:\\d+x\\d+:`, 'm').test(window.__test.screen()), tag)
+  const [, rows, cols] = (await screen(page)).match(new RegExp(`^${tag}:(\\d+)x(\\d+):`, 'm'))
+  return { cols: Number(cols), rows: Number(rows) }
+}
+/** The core's shells: its children. */
+function shellsOfCore() {
+  const pids = readdirSync('/proc').filter((n) => /^\d+$/.test(n))
+  const info = (pid) => {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+      return { pid: Number(pid), parent: Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]), args: readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0') }
+    } catch {
+      return null
+    }
+  }
+  const all = pids.map(info).filter(Boolean)
+  const core = all.find((p) => p.args[0] === realCore && p.args.includes(sb.socket))
+  return { core, shells: core ? all.filter((p) => p.parent === core.pid) : [] }
+}
+
+test('first launch and a first real shell', { skip }, async () => {
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+  }, sb.main)
+  await page.getByRole('button', { name: 'Choose folder…' }).click()
+  await page.getByRole('heading', { name: 'No open chats' }).waitFor()
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => /[%$#]\s*$/m.test(window.__test.screen()))
+  assert.equal(shellsOfCore().shells.length, 1)
+})
+
+test('cd moves the chat to the folder', { skip }, async () => {
+  await run('cd Nakama')
+  await page.locator('#side .fhead .fname', { hasText: 'Nakama' }).waitFor()
+  await page.locator('#topline .path', { hasText: '~/Code/projects/Nakama' }).waitFor()
+})
+
+test('colour, wide characters and emoji arrive intact', { skip }, async () => {
+  await run("printf '\\e[38;2;255;100;0mtrue\\e[0m 中文 🚀 end\\n'")
+  await onScreen(page, 'true 中文 🚀 end')
+  const colour = await page.evaluate(() => {
+    const buffer = window.__test.terminal().buffer.active
+    for (let y = 0; y < buffer.length; y++) {
+      const line = buffer.getLine(y)
+      if (line.translateToString(true).startsWith('true 中')) return { rgb: !!line.getCell(0).isFgRGB(), wide: line.getCell(5).getWidth() }
+    }
+  })
+  assert.deepEqual(colour, { rgb: true, wide: 2 })
+})
+
+test('the window and the shell agree on the size, before and after resizing', { skip }, async () => {
+  assert.deepEqual(await shellSize(), await size())
+  const before = await size()
+  await resize(app, 1000, 640)
+  await page.waitForFunction((c) => window.__test.size().cols < c, before.cols)
+  await page.waitForTimeout(250)
+  assert.deepEqual(await shellSize(), await size())
+  await resize(app, 1440, 900)
+  await page.waitForFunction((c) => window.__test.size().cols === c, before.cols)
+  await page.waitForTimeout(250)
+  assert.deepEqual(await shellSize(), await size())
+})
+
+test('a full-screen program: less, resized while open', { skip }, async () => {
+  await run('less notes.txt')
+  await onScreen(page, 'note line 1\n')
+  assert.equal(await page.evaluate(() => window.__test.terminal().buffer.active.type), 'alternate')
+  await page.keyboard.press('G')
+  await onScreen(page, 'note line 500')
+  const tall = (await size()).rows
+  await resize(app, 1100, 700)
+  await page.waitForFunction((r) => window.__test.size().rows < r, tall)
+  await page.waitForTimeout(300)
+  // less keeps its top line when the screen shrinks; every row must still be a note, in order.
+  const notes = async () => (await screen(page)).split('\n').slice(0, -1)
+  const inOrder = (lines) => assert.deepEqual(lines, lines.map((_, i) => `note line ${Number(lines[0].slice(10)) + i}`), 'no garbage after the resize')
+  inOrder(await notes())
+  await page.keyboard.press('g')
+  await onScreen(page, 'note line 1\n')
+  await page.keyboard.press('G')
+  await onScreen(page, 'note line 500')
+  const last = await notes()
+  inOrder(last)
+  assert.equal(last.at(-1), 'note line 500')
+  await page.keyboard.press('q')
+  await gone('note line 499')
+  await resize(app, 1440, 900)
+})
+
+test('a full-screen program: vim', { skip: skip || (!existsSync('/usr/bin/vim') && !existsSync('/usr/bin/vim.tiny') && 'vim is not installed') }, async () => {
+  await run('vim -u NONE -i NONE edit.txt')
+  await onScreen(page, '~')
+  await page.keyboard.type('ityped into vim')
+  await onScreen(page, 'typed into vim')
+  await page.keyboard.press('Escape')
+  await run(':wq')
+  await run('cat edit.txt')
+  await onScreen(page, 'typed into vim\n')
+  assert.equal(readFileSync(join(sb.main, 'Nakama/edit.txt'), 'utf8'), 'typed into vim\n')
+})
+
+test('closing and reopening the window leaves the shell alive', { skip }, async () => {
+  await run('clear; KEPT=still-$((40+2))')
+  await run('echo before-close')
+  await onScreen(page, 'before-close\n')
+  const before = shellsOfCore()
+  await app.close()
+  assert.deepEqual(shellsOfCore().shells.map((s) => s.pid), before.shells.map((s) => s.pid))
+  const again = await launch(sb, env)
+  ;({ app, page } = again)
+  errors.push(...again.errors)
+  await onScreen(page, 'before-close')
+  await run('echo $KEPT')
+  await onScreen(page, 'still-42')
+  assert.equal(shellsOfCore().core.pid, before.core.pid, 'the same core')
+})
+
+test('endless output can be interrupted and does not pile up', { skip }, async () => {
+  await run('yes')
+  await onScreen(page, 'y\ny\ny')
+  // At most the main process's 2 MiB of unacknowledged output plus one whole replay (4 MiB),
+  // which the core sends in one piece after dropping a slow stream.
+  let owed = 0
+  for (let i = 0; i < 20; i++) {
+    await page.waitForTimeout(100)
+    owed = Math.max(owed, await page.evaluate(() => window.__test.report().owed))
+  }
+  assert.ok(owed <= (2 + 4 + 1) << 20, `${owed} bytes waiting to be drawn`)
+  const pressed = Date.now()
+  await page.keyboard.press('Control+C')
+  await run('echo stopped-now')
+  await onScreen(page, 'stopped-now\n')
+  assert.ok(Date.now() - pressed < 3000, 'Ctrl+C was not felt')
+})
+
+test('leaving the shell removes the chat', { skip }, async () => {
+  await run('exit')
+  await page.getByRole('heading', { name: 'No open chats' }).waitFor()
+})
+
+test('no console errors, and the core stops when asked', { skip }, async () => {
+  assert.deepEqual(errors, [])
+  const core = await coreClient(sb.socket)
+  await core.request('core.shutdown', { force: true })
+  core.close()
+  await waitFor(() => !shellsOfCore().core, 'the core to leave')
+})

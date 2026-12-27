@@ -1,0 +1,27 @@
+const PATHS = {
+  plus: 'M7 2v10M2 7h10',
+  pin: 'M5 2h4l-.5 4 2 2.5h-7L5.5 6zM7 8.5V13',
+  x: 'M3.5 3.5l7 7M10.5 3.5l-7 7',
+  down: 'M3.5 5.5L7 9l3.5-3.5',
+  right: 'M5.5 3.5L9 7l-3.5 3.5',
+  search: 'M6 10a4 4 0 100-8 4 4 0 000 8zM9 9l3 3',
+  min: 'M3 10h8',
+  max: 'M3 3h8v8H3z',
+  restore: 'M3 5h6v6H3zM5 5V3h6v6H9',
+  sidebar: 'M2 2.5h10v9H2zM5.5 2.5v9',
+  folder: 'M1.8 4.1c0-.6.4-1 1-1h2.8l1.4 1.6h4.2c.6 0 1 .4 1 1v4.4c0 .6-.4 1-1 1H2.8c-.6 0-1-.4-1-1z',
+  copy: 'M4.7 4.7h7v7h-7zM2.3 9.3v-7h7',
+  chat: 'M2.5 3.5L6 7l-3.5 3.5M7.5 11h4',
+  clock: 'M7 1.8a5.2 5.2 0 100 10.4A5.2 5.2 0 007 1.8zM7 4.2V7l2 1.3',
+  theme: 'M7 2a5 5 0 100 10A5 5 0 007 2zM7 2v10M7 4.6h3.6M7 7h5M7 9.4h3.6',
+}
+
+export type IconName = keyof typeof PATHS
+
+export const Icon = ({ name }: { name: IconName }) => (
+  <span className="ic" aria-hidden="true">
+    <svg viewBox="0 0 14 14">
+      <path d={PATHS[name]} />
+    </svg>
+  </span>
+)

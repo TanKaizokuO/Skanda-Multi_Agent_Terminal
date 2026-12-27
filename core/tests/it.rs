@@ -1,0 +1,767 @@
+mod common;
+
+use common::*;
+use serde_json::{Value, json};
+
+fn size() -> Value {
+    json!({"cols": 80, "rows": 24})
+}
+
+fn open(window: &mut Window, path: &str) -> u64 {
+    let chat = window.ok("folder.open", json!({"path": path, "cols": 80, "rows": 24}));
+    chat["id"].as_u64().unwrap()
+}
+
+/// The number printed after `tag` by `SH.pid(tag)`.
+fn number_after(window: &mut Window, chat: u64, tag: &str) -> u64 {
+    let tag = &format!("{tag}-");
+    let find = |out: &[u8]| {
+        let out = screen(out);
+        let text = String::from_utf8_lossy(&out);
+        text.split(tag).skip(1).find_map(|rest| {
+            let (number, _) = rest.split_once('-')?;
+            number.parse::<u64>().ok()
+        })
+    };
+    window.until(tag, |w| w.output.get(&chat).and_then(|o| find(o)).is_some());
+    find(&window.output[&chat]).unwrap()
+}
+
+#[test]
+fn cd_changes_the_folder_and_counts_as_touching() {
+    let dir = Dir::new();
+    let (main, sub) = (dir.folder("p"), dir.folder("p/with space;and 'quote'"));
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    w.ok("settings.setMainFolder", json!({"path": main}));
+    let chat = w.ok("chat.create", size());
+    assert_eq!(chat["cwd"], json!(main), "the main folder is the default");
+    assert_eq!(chat["status"], "shell");
+    assert_eq!(chat["untouched"], true);
+    assert_eq!(
+        (&chat["agent"], &chat["copy"]),
+        (&Value::Null, &Value::Null)
+    );
+    let id = chat["id"].as_u64().unwrap();
+    w.attach(id);
+    let cd = if SH.0 {
+        "cd 'with space;and ''quote'''\r"
+    } else {
+        "cd with\\ space*\r"
+    };
+    w.input(id, cd);
+    w.field(id, "cwd", json!(sub));
+    w.field(id, "folder", json!(sub));
+    w.field(id, "untouched", json!(false));
+    assert_eq!(w.chats[&id]["title"], "Shell", "cd gives no title");
+}
+
+#[test]
+fn folder_open_reuses_the_untouched_shell() {
+    let dir = Dir::new();
+    let folder = dir.folder("a");
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let first = open(&mut w, &folder);
+    assert_eq!(open(&mut w, &format!("{folder}/")), first);
+    let created = w.chat(&folder);
+    assert_ne!(created, first, "chat.create always starts a shell");
+    let nothing = format!("{}\r", SH.nothing());
+    w.input(first, &nothing);
+    w.input(created, &nothing);
+    w.field(created, "untouched", json!(false));
+    w.field(first, "untouched", json!(false));
+    let third = open(&mut w, &folder);
+    assert!(third != first && third != created);
+    let state = w.ok("state.get", json!({}));
+    assert_eq!(state["chats"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn closing_keeps_touched_chats_and_history_is_scoped() {
+    let dir = Dir::new();
+    let (b, inner, bc) = (
+        dir.folder("a/b"),
+        dir.folder("a/b/inner"),
+        dir.folder("a/bc"),
+    );
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let untouched = w.chat(&b);
+    w.ok("chat.close", json!({"chat": untouched}));
+    assert!(w.history(&b).is_empty());
+    assert_eq!(
+        w.call("chat.close", json!({"chat": untouched})),
+        Err("not_found".into())
+    );
+
+    for folder in [&inner, &bc] {
+        let chat = w.chat(folder);
+        w.input(chat, "echo hello\r");
+        w.field(chat, "title", json!("echo hello"));
+        w.ok("chat.close", json!({"chat": chat}));
+    }
+    let items = w.history(&b);
+    assert_eq!(items.len(), 1, "a/bc is not inside a/b");
+    assert_eq!(items[0]["folder"], json!(inner));
+    assert_eq!(items[0]["title"], "echo hello");
+    assert_eq!(items[0]["outside"], false);
+    assert_eq!(w.history(&dir.folder("a")).len(), 2);
+    let found = w.ok(
+        "history.list",
+        json!({"folder": dir.home(), "query": "A/BC"}),
+    );
+    assert_eq!(found.as_array().unwrap().len(), 1);
+
+    let key = items[0]["key"].clone();
+    let again = w.ok("history.open", json!({"key": key, "cols": 80, "rows": 24}));
+    assert_eq!(
+        (&again["key"], &again["title"]),
+        (&key, &json!("echo hello"))
+    );
+    assert_eq!(again["cwd"], json!(inner));
+    assert!(w.history(&b).is_empty(), "open chats are not history");
+    w.ok("chat.close", json!({"chat": again["id"]}));
+    assert_eq!(w.history(&b).len(), 1, "closing it again keeps it");
+}
+
+#[test]
+fn reattaching_replays_the_screen_of_the_same_shell() {
+    let dir = Dir::new();
+    let folder = dir.folder("a");
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&folder);
+    w.input(chat, &format!("{}\r", SH.pid("mark")));
+    let pid = number_after(&mut w, chat, "mark");
+    drop(w);
+
+    let mut w = Window::new(&dir);
+    assert_eq!(w.ok("state.get", json!({}))["chats"][0]["id"], json!(chat));
+    w.attach(chat);
+    w.saw(chat, &format!("mark-{pid}-"));
+    assert!(
+        w.output[&chat].starts_with(b"\x1bc"),
+        "a replay resets the terminal"
+    );
+    w.input(chat, &format!("{}\r", SH.pid("again")));
+    assert_eq!(number_after(&mut w, chat, "again"), pid);
+}
+
+/// Windows has no signal for a new size: its console redraws on its own.
+#[cfg(windows)]
+#[test]
+fn attaching_applies_the_size() {
+    let dir = Dir::new();
+    let folder = dir.folder("a");
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&folder);
+    w.ok(
+        "chat.attach",
+        json!({"chat": chat, "cols": 101, "rows": 31}),
+    );
+    let size = "$s = $Host.UI.RawUI.WindowSize; \"size-$($s.Width)x$($s.Height)\"\r";
+    w.input(chat, size);
+    w.saw(chat, "size-101x31");
+}
+
+#[cfg(unix)]
+#[test]
+fn attaching_applies_the_size_and_redraws_full_screen_programs() {
+    let dir = Dir::new();
+    let folder = dir.folder("a");
+    // A program on the alternate screen that says when it is told to redraw.
+    // bash 3.2, the one of macOS, has no coproc.
+    std::fs::write(
+        format!("{folder}/full"),
+        "trap 'echo redraw-$((6*7))' WINCH\nprintf '\\033[?1049h'\n\
+         if ((BASH_VERSINFO[0] > 3)); then coproc cat; else sleep 60 & fi\n\
+         echo in-$((1+1))\nwait\n",
+    )
+    .unwrap();
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&folder);
+    w.ok(
+        "chat.attach",
+        json!({"chat": chat, "cols": 101, "rows": 31}),
+    );
+    w.input(chat, "stty size\r");
+    w.saw(chat, "31 101");
+    w.input(chat, "bash full\r");
+    w.saw(chat, "in-2");
+    w.output.clear();
+    w.ok(
+        "chat.attach",
+        json!({"chat": chat, "cols": 101, "rows": 31}),
+    );
+    w.saw(chat, "redraw-42");
+}
+
+#[test]
+fn a_symlinked_folder_keeps_its_name() {
+    let dir = Dir::new();
+    let real = dir.folder("real");
+    let link = std::path::Path::new(&dir.home()).join("link");
+    let link = link.to_str().unwrap().to_owned();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    // A junction, which needs no special right.
+    #[cfg(windows)]
+    {
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J", &link, &real])
+            .output()
+            .unwrap();
+        assert!(made.status.success());
+    }
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&link);
+    if SH.0 {
+        w.input(chat, "echo \"$(1+1)-$PWD\"\r");
+        w.saw(chat, &format!("2-{link}"));
+    } else {
+        w.input(chat, "echo $((1+1))-$PWD\r");
+        w.saw(chat, &format!("2-{link}\r"));
+    }
+    w.field(chat, "cwd", json!(link));
+}
+
+/// Threads (`task`) or open files (`fd`) of a process.
+#[cfg(target_os = "linux")]
+fn resources(pid: u32, what: &str) -> usize {
+    let dir = format!("/proc/{pid}/{what}");
+    std::fs::read_dir(dir).unwrap().count()
+}
+
+/// Threads (`task`) or open files (`fd`) of a process.
+#[cfg(target_os = "macos")]
+fn resources(pid: u32, what: &str) -> usize {
+    // For `lsof`, numbered files only: not the program and its libraries.
+    let (program, options): (_, &[&str]) = if what == "task" {
+        ("ps", &["-M"])
+    } else {
+        ("lsof", &["-a", "-d", "0-1023", "-p"])
+    };
+    let mut list = std::process::Command::new(program);
+    let out = list.args(options).arg(pid.to_string()).output().unwrap();
+    // One line each, below a heading.
+    String::from_utf8_lossy(&out.stdout).lines().count() - 1
+}
+
+/// Windows' own thread pools and handle counts move by themselves, so there
+/// the shells are what is checked.
+#[cfg(windows)]
+#[test]
+fn closing_chats_leaves_no_shells_behind() {
+    let dir = Dir::new();
+    let folder = dir.folder("a");
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    for n in 0..5 {
+        let chat = w.chat(&folder);
+        w.input(chat, &format!("{}\r", SH.pid(&format!("up{n}"))));
+        let pid = number_after(&mut w, chat, &format!("up{n}"));
+        w.ok("chat.close", json!({"chat": chat}));
+        gone(pid);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn closing_chats_leaves_no_threads_or_files_behind() {
+    let dir = Dir::new();
+    let folder = dir.folder("a");
+    let core = Core::start(&dir, &shell());
+    let pid = core.0.id();
+    let count = |what: &str| resources(pid, what);
+    let mut w = Window::new(&dir);
+    // At rest: the main thread and this window's two, and on macOS the one
+    // that keeps the socket from being cleaned away. The connection that
+    // checked the core was listening may still be on its way out.
+    let until = std::time::Instant::now() + LIMIT;
+    let at_rest = if cfg!(target_os = "macos") { 4 } else { 3 };
+    while count("task") != at_rest {
+        assert!(std::time::Instant::now() < until, "core not at rest");
+        w.ok("state.get", json!({}));
+    }
+    let before = (count("task"), count("fd"));
+    for n in 0..15 {
+        let chat = w.chat(&folder);
+        w.input(chat, &format!("echo up{n}-$((1+1))\r"));
+        w.saw(chat, &format!("up{n}-2"));
+        w.ok("chat.close", json!({"chat": chat}));
+    }
+    // The threads of a closed chat end on their own; asking the core for its
+    // state meanwhile is a real wait on it, with a limit.
+    let until = std::time::Instant::now() + LIMIT;
+    while (count("task"), count("fd")) != before {
+        let now = (count("task"), count("fd"));
+        assert!(
+            std::time::Instant::now() < until,
+            "{before:?} became {now:?}"
+        );
+        w.ok("state.get", json!({}));
+    }
+}
+
+#[test]
+fn pins_and_open_chats_survive_a_restart() {
+    let dir = Dir::new();
+    let (a, b) = (dir.folder("a"), dir.folder("b"));
+    let mut core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    w.ok("settings.setMainFolder", json!({"path": dir.home()}));
+    w.ok("folder.pin", json!({"path": a}));
+    w.ok("folder.pin", json!({"path": b}));
+    let bad = w.call("folder.reorder", json!({"pinned": [b]}));
+    assert_eq!(bad, Err("invalid_params".into()));
+    w.ok("folder.reorder", json!({"pinned": [b, a]}));
+    let used = w.chat(&a);
+    w.input(used, &format!("{}\r", SH.nothing()));
+    w.field(used, "untouched", json!(false));
+    w.chat(&b);
+    w.ok("core.shutdown", json!({"force": false}));
+    assert!(core.wait().success());
+    // A named pipe is gone with its process; a socket file has to be removed.
+    #[cfg(unix)]
+    assert!(!dir.socket().exists());
+
+    let core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let state = w.ok("state.get", json!({}));
+    assert_eq!(state["pinned"], json!([b, a]));
+    assert_eq!(state["mainFolder"], json!(dir.home()));
+    assert_eq!(state["chats"], json!([]));
+    assert_eq!(w.history(&dir.home()).len(), 1);
+    assert_eq!(
+        w.ok("folder.unpin", json!({"path": b}))["pinned"],
+        json!([a])
+    );
+
+    // Killed outright: the chat is recovered at the next start, over a stale socket.
+    let chat = w.chat(&b);
+    w.input(chat, &format!("{}\r", SH.nothing()));
+    w.field(chat, "untouched", json!(false));
+    drop(core);
+    #[cfg(unix)]
+    assert!(dir.socket().exists());
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    assert_eq!(w.history(&b).len(), 1);
+    assert_eq!(w.ok("state.get", json!({}))["pinned"], json!([a]));
+}
+
+#[test]
+fn a_window_that_never_reads_blocks_nobody() {
+    let dir = Dir::new();
+    let folder = dir.folder("a");
+    let _core = Core::start(&dir, &shell());
+    let mut good = Window::new(&dir);
+    let mut stuck = Window::new(&dir);
+    let flood = good.ok(
+        "chat.create",
+        json!({"folder": folder, "cols": 80, "rows": 24}),
+    )["id"]
+        .as_u64()
+        .unwrap();
+    stuck.send(
+        "chat.attach",
+        json!({"chat": flood, "cols": 80, "rows": 24}),
+    );
+    let other = good.chat(&folder);
+    // A real flood, unattached by the good window, then enough time for the
+    // stuck window's queue to overflow many times.
+    // Long lines on Windows, so that a slow PowerShell still fills the queue.
+    good.input(
+        flood,
+        if SH.0 {
+            "$s = 'x' * 10000; for (;;) { [Console]::WriteLine($s) }\r"
+        } else {
+            "yes flood\r"
+        },
+    );
+    let started = std::time::Instant::now();
+    let mut slowest = std::time::Duration::ZERO;
+    let mut n = 0;
+    // A Windows console passes a flood on much more slowly.
+    let time = std::time::Duration::from_secs(if SH.0 { 15 } else { 3 });
+    while started.elapsed() < time {
+        let at = std::time::Instant::now();
+        good.ok("state.get", json!({}));
+        good.input(other, &format!("{}\r", SH.sum(&format!("n{n}"), 1, 1)));
+        good.saw(other, &format!("n{n}-2"));
+        slowest = slowest.max(at.elapsed());
+        good.output.clear();
+        n += 1;
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    println!("{n} round trips beside the flood, slowest {slowest:?}");
+    // Shared build machines and Windows consoles are slower than a desktop.
+    let limit = if cfg!(target_os = "linux") { 500 } else { 2000 };
+    assert!(
+        slowest < std::time::Duration::from_millis(limit),
+        "{slowest:?}"
+    );
+    // Once it reads again, the stuck window is brought up to date by a replay.
+    stuck.until("a fresh replay", |w| {
+        w.output.get(&flood).is_some_and(|o| {
+            o.windows(2)
+                .enumerate()
+                .any(|(i, x)| i > 0 && x == b"\x1bc")
+        })
+    });
+    good.ok("chat.close", json!({"chat": flood}));
+}
+
+#[test]
+fn exit_closes_the_chat_and_private_commands_are_not_stored() {
+    let dir = Dir::new();
+    let folder = dir.folder("a");
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&folder);
+    w.input(chat, "echo kept-command\r");
+    w.field(chat, "title", json!("echo kept-command"));
+    let secret = if SH.0 {
+        " echo \"zzsecret$(40+2)\"\r"
+    } else {
+        " echo zzsecret$((40+2))\r"
+    };
+    w.input(chat, secret);
+    w.saw(chat, "zzsecret42");
+    w.input(chat, "exit\r");
+    w.until("chat.removed", |w| !w.chats.contains_key(&chat));
+    let items = w.history(&folder);
+    assert_eq!(items[0]["title"], "echo kept-command");
+    let mut stored = Vec::new();
+    for entry in std::fs::read_dir(dir.data()).unwrap() {
+        let path = entry.unwrap().path();
+        // The lock is empty, and Windows lets nobody else read it.
+        if path.is_file() && path.extension() != Some("lock".as_ref()) {
+            stored.extend(std::fs::read(path).unwrap());
+        }
+    }
+    assert!(contains(&stored, "echo kept-command"));
+    assert!(!contains(&stored, "zzsecret"));
+}
+
+#[test]
+fn a_half_typed_command_is_not_run_by_closing() {
+    let dir = Dir::new();
+    let folder = dir.folder("a");
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&folder);
+    w.input(chat, &format!("{}\r", SH.pid("ready")));
+    let pid = number_after(&mut w, chat, "ready");
+    let half = if SH.0 {
+        "ni ran-anyway"
+    } else {
+        "touch ran-anyway"
+    };
+    w.input(chat, half);
+    w.saw(chat, "ran-anyway");
+    w.ok("chat.close", json!({"chat": chat}));
+    gone(pid);
+    assert!(!std::path::Path::new(&folder).join("ran-anyway").exists());
+}
+
+#[test]
+fn an_empty_line_is_not_a_command() {
+    let dir = Dir::new();
+    let folder = dir.folder("a");
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&folder);
+    w.prompts(chat, 1);
+    for _ in 0..2 {
+        w.output.clear();
+        w.input(chat, "\r");
+        w.prompts(chat, 1);
+        let state = w.ok("state.get", json!({}));
+        assert_eq!(state["chats"][0]["untouched"], true);
+    }
+    w.input(chat, &format!("{}\r", SH.sum("after", 1, 1)));
+    w.field(chat, "untouched", json!(false));
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+#[test]
+fn a_folder_written_in_another_case_is_the_same_folder() {
+    let dir = Dir::new();
+    let folder = dir.folder("Case");
+    let other = folder.replace("Case", "cASE");
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    w.ok("folder.pin", json!({"path": folder}));
+    let pinned = w.ok("folder.pin", json!({"path": other}));
+    assert_eq!(pinned["pinned"], json!([folder]));
+    let first = open(&mut w, &folder);
+    assert_eq!(open(&mut w, &other), first);
+    let pinned = w.ok("folder.unpin", json!({"path": other}));
+    assert_eq!(pinned["pinned"], json!([]));
+}
+
+/// cmd reports its folder through its prompt, and no commands.
+#[cfg(windows)]
+#[test]
+fn cmd_is_followed_by_its_prompt() {
+    let dir = Dir::new();
+    let (a, b) = (dir.folder("a"), dir.folder("b"));
+    let _core = Core::start(&dir, "cmd.exe");
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&a);
+    w.input(chat, "cd ..\\b\r");
+    w.field(chat, "cwd", json!(b));
+    assert_eq!(w.chats[&chat]["untouched"], false);
+}
+
+#[cfg(windows)]
+#[test]
+fn git_bash_loads_the_integration() {
+    let bash = r"C:\Program Files\Git\bin\bash.exe";
+    // Only where Git for Windows is installed.
+    if !std::path::Path::new(bash).exists() {
+        return;
+    }
+    let dir = Dir::new();
+    let a = dir.folder("a");
+    dir.folder("b");
+    let _core = Core::start(&dir, bash);
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&a);
+    w.input(chat, "cd ../b\r");
+    // By its end: Git Bash may name a temporary folder in its short form.
+    w.until("the folder", |w| {
+        w.chats
+            .get(&chat)
+            .and_then(|c| c["cwd"].as_str())
+            .is_some_and(|cwd| cwd.ends_with(r"\home\b"))
+    });
+    w.input(chat, "echo from-git-bash\r");
+    w.field(chat, "title", json!("echo from-git-bash"));
+}
+
+/// The window asks for the name, so every start of the core must agree on it.
+#[cfg(windows)]
+#[test]
+fn the_default_pipe_keeps_its_name_and_differs_between_users() {
+    let (one, other) = (Dir::new(), Dir::new());
+    let print = |dir: &Dir| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_core"))
+            .arg("--print-socket")
+            .env("LOCALAPPDATA", dir.folder("local"))
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let name = print(&one);
+    assert!(name.starts_with(r"\\.\pipe\skanda-"), "{name}");
+    assert_eq!(print(&one), name);
+    assert_ne!(print(&other), name);
+}
+
+#[cfg(windows)]
+#[test]
+fn closing_a_chat_ends_what_its_shell_started() {
+    let dir = Dir::new();
+    let folder = dir.folder("a");
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&folder);
+    let start = "$p = Start-Process ping -PassThru -WindowStyle Hidden \
+        -ArgumentList '-n','60','127.0.0.1'; \"child-$($p.Id)-\"\r";
+    w.input(chat, start);
+    let child = number_after(&mut w, chat, "child");
+    assert!(alive(child));
+    w.ok("chat.close", json!({"chat": chat}));
+    gone(child);
+}
+
+/// bash before 4.4 has no `PS0` and is followed by a `DEBUG` trap, so this also
+/// types what such a trap does not see. `CORE_TEST_SHELL` picks the bash.
+#[cfg(unix)]
+#[test]
+fn bash_keeps_the_users_hooks() {
+    let dir = Dir::new();
+    let folder = dir.folder("a");
+    let rc = "PROMPT_COMMAND='last=$?'\n\
+        trap '[[ $BASH_COMMAND == \"echo hooks\"* ]] && ran=yes' DEBUG\n\
+        PS1='$(echo ready)$ '\n";
+    // The one a login shell reads, and the one others read.
+    for file in [".bash_profile", ".bashrc"] {
+        std::fs::write(format!("{}/{file}", dir.home()), rc).unwrap();
+    }
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&folder);
+    w.input(chat, "false\r");
+    w.input(chat, "echo hooks-$last-$ran\r");
+    w.saw(chat, "hooks-1-yes");
+    w.field(chat, "title", json!("echo hooks-$last-$ran"));
+    for line in ["(true; true)", "f() { :; }", "echo one; echo two | cat"] {
+        w.input(chat, &format!("{line}\r"));
+        w.field(chat, "title", json!(line));
+    }
+}
+
+/// Windows cannot ask a process for its folder, so only cmd, PowerShell and
+/// bash, which report it, are followed there.
+#[cfg(unix)]
+#[test]
+fn a_shell_without_integration_is_still_followed() {
+    let dir = Dir::new();
+    let (a, b) = (dir.folder("a"), dir.folder("b"));
+    let _core = Core::start(&dir, "/bin/sh");
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&a);
+    w.input(chat, "cd ../b\r");
+    w.field(chat, "cwd", json!(b));
+    assert_eq!(w.chats[&chat]["untouched"], false);
+}
+
+/// There is no zsh on Windows.
+#[cfg(unix)]
+#[test]
+fn zsh_loads_the_users_files_and_reports() {
+    let installed = ["/usr/bin/zsh", "/bin/zsh"];
+    let Some(zsh) = installed
+        .into_iter()
+        .find(|p| std::path::Path::new(p).exists())
+    else {
+        return;
+    };
+    let dir = Dir::new();
+    let (a, b) = (dir.folder("a"), dir.folder("b"));
+    let home = std::path::PathBuf::from(dir.home());
+    for (file, text) in [
+        // Ubuntu's own zshrc would otherwise ask about folders that others may
+        // write to, as on GitHub's machines, and wait for an answer.
+        (".zshenv", "FROM_ENV=env\nskip_global_compinit=1"),
+        (".zprofile", "FROM_PROFILE=profile"),
+        (
+            ".zshrc",
+            "setopt hist_ignore_space\nFROM_RC=rc\nmine() { : }\nprecmd_functions+=(mine)\nPROMPT='custom> '",
+        ),
+        (".zlogin", "FROM_LOGIN=login"),
+    ] {
+        std::fs::write(home.join(file), format!("{text}\n")).unwrap();
+    }
+    let _core = Core::start(&dir, zsh);
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&a);
+    w.saw(chat, "custom> ");
+    w.input(
+        chat,
+        "echo \"$FROM_ENV $FROM_RC ${ZDOTDIR-nozdot} [$TA_NONCE$TA_ZDOTDIR]\"\r",
+    );
+    w.saw(chat, "env rc nozdot []");
+    w.input(chat, "cd ../b\r");
+    w.field(chat, "cwd", json!(b));
+    w.input(chat, "echo from-zsh\r");
+    w.field(chat, "title", json!("echo from-zsh"));
+    w.input(chat, " echo private-$((40+2))\r");
+    w.saw(chat, "private-42");
+    w.input(chat, "cd ../a\r");
+    w.field(chat, "cwd", json!(a));
+    assert_eq!(w.chats[&chat]["title"], "echo from-zsh");
+}
+
+#[test]
+fn rules_of_the_connection() {
+    let dir = Dir::new();
+    let folder = dir.folder("a");
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::raw(&dir.socket());
+    assert_eq!(w.call("state.get", json!({})), Err("hello_required".into()));
+    let wrong = w.call("hello", json!({"protocol": 2}));
+    assert_eq!(wrong, Err("unsupported_protocol".into()));
+    w.ok("hello", json!({"protocol": 1}));
+    assert_eq!(w.call("nope", json!({})), Err("unknown_method".into()));
+    for params in [
+        json!({"folder": folder, "cols": 0, "rows": 24}),
+        json!({"folder": folder, "cols": 80, "rows": 1001}),
+        json!({"folder": "relative", "cols": 80, "rows": 24}),
+        json!({"folder": 3, "cols": 80, "rows": 24}),
+    ] {
+        assert_eq!(w.call("chat.create", params), Err("invalid_params".into()));
+    }
+    let nowhere = if cfg!(windows) {
+        r"C:\nonexistent-folder"
+    } else {
+        "/nonexistent"
+    };
+    let missing = json!({"folder": nowhere, "cols": 80, "rows": 24});
+    assert_eq!(w.call("chat.create", missing), Err("not_found".into()));
+    let chat = w.chat(&folder);
+    let renamed = w.ok("chat.rename", json!({"chat": chat, "title": " Mine "}));
+    assert_eq!(
+        (&renamed["title"], &renamed["titleSet"]),
+        (&json!("Mine"), &json!(true))
+    );
+    for method in ["copy.keep", "copy.discard"] {
+        assert_eq!(
+            w.call(method, json!({"chat": chat})),
+            Err("not_ready".into())
+        );
+    }
+
+    // Each bad frame closes only its own connection.
+    use std::io::Write;
+    for bad in [
+        u32::MAX.to_le_bytes().to_vec(),
+        frame(7, b""),
+        frame(0, b"{"),
+        frame(0, b"[1]"),
+    ] {
+        let mut other = Window::raw(&dir.socket());
+        other.stream.write_all(&bad).unwrap();
+        assert!(!other.step(), "{bad:?} should close the connection");
+    }
+    w.ok("state.get", json!({}));
+}
+
+#[test]
+fn one_core_per_data_folder_and_private_files() {
+    let dir = Dir::new();
+    let _core = Core::start(&dir, &shell());
+    let second = command(&dir, &shell()).output().unwrap();
+    assert!(second.status.success());
+    assert!(String::from_utf8_lossy(&second.stderr).contains("already running"));
+
+    // Another data folder must not take over a live socket.
+    let other = Dir::new();
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_core"));
+    cmd.arg("--socket")
+        .arg(dir.socket())
+        .arg("--data-dir")
+        .arg(other.data());
+    let third = cmd.output().unwrap();
+    assert!(!third.status.success());
+    assert!(String::from_utf8_lossy(&third.stderr).contains("using this socket"));
+    Window::new(&dir).ok("state.get", json!({}));
+
+    // On Windows the access lists of the profile folder and of the pipe do this.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: std::path::PathBuf| {
+            std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+        };
+        assert_eq!(mode(dir.data()), 0o700);
+        assert_eq!(mode(dir.socket().parent().unwrap().into()), 0o700);
+        assert_eq!(mode(dir.socket()), 0o600);
+        assert_eq!(mode(dir.data().join("core.db")), 0o600);
+        assert_eq!(mode(dir.data().join("core.db-wal")), 0o600);
+    }
+
+    let printed = command(&dir, &shell())
+        .arg("--print-socket")
+        .output()
+        .unwrap();
+    let printed = String::from_utf8(printed.stdout).unwrap();
+    assert_eq!(printed.trim_end(), dir.socket().to_str().unwrap());
+}

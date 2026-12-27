@@ -1,0 +1,336 @@
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  ipcMain,
+  Menu,
+  MessageChannelMain,
+  nativeTheme,
+  net,
+  Notification,
+  protocol,
+  shell,
+  type IpcMainEvent,
+  type IpcMainInvokeEvent,
+  type MessagePortMain,
+} from 'electron'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join, resolve, sep } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import type { AppEvent, Connection, Theme, ToCore } from '../shared/bridge'
+import { webLink } from '../shared/links'
+import type { Chat, CoreEvent, State } from '../shared/protocol'
+import { agentAtWork, notice } from './attention'
+import { CoreError, CoreLink } from './core'
+import { checkRequest } from './validate'
+
+/** Output sent to the page and not yet drawn, above which the core is held back. */
+const HIGH_WATER = 2 << 20
+const LOW_WATER = 512 << 10
+
+const root = app.getAppPath()
+const testing = !app.isPackaged && process.env.WINDOW_TEST === '1'
+const devUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
+const pageUrl = devUrl ?? 'app://page/index.html'
+
+app.setName('skanda')
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } },
+])
+
+/** What tests read instead of the desktop: nothing is shown or opened while testing. */
+const recorded = { notifications: [] as { title: string; body: string }[], links: [] as string[] }
+if (testing) Object.assign(globalThis, { recorded })
+
+let window: BrowserWindow | null = null
+let port: MessagePortMain | null = null
+let unacked = 0
+let closeAllowed = false
+const chats = new Map<number, Chat>()
+
+function coreBinary(): string | null {
+  const name = process.platform === 'win32' ? 'core.exe' : 'core'
+  if (process.env.CORE_BIN) return resolve(process.env.CORE_BIN)
+  if (app.isPackaged) return join(process.resourcesPath, name)
+  const built = ['release', 'debug'].map((kind) => join(root, '..', 'core', 'target', kind, name))
+  return built.find((path) => existsSync(path)) ?? built[0]!
+}
+
+const send = (event: AppEvent): void => {
+  if (window && !window.isDestroyed()) window.webContents.send('app-event', event)
+}
+
+let link: CoreLink
+
+function makeLink(): CoreLink {
+  return new CoreLink({
+    binary: coreBinary(),
+    socket: process.env.CORE_SOCKET,
+    dataDir: process.env.CORE_DATA_DIR,
+    logFile: join(app.getPath('userData'), 'core.log'),
+    onOutput(chat, bytes) {
+      if (!port) return
+      // A copy of exactly these bytes: a view would drag its whole read buffer along.
+      port.postMessage([chat, new Uint8Array(bytes)])
+      unacked += bytes.length
+      if (unacked > HIGH_WATER) link.setPaused(true)
+    },
+    onEvent: coreEvent,
+    onStatus(status: Connection) {
+      if (status.state === 'connected') void readChats()
+      else chats.clear()
+      send({ event: 'app.connection', data: status })
+    },
+  })
+}
+
+async function readChats(): Promise<void> {
+  try {
+    const state = (await link.request('state.get', {})) as State
+    for (const chat of state.chats) chats.set(chat.id, chat)
+  } catch {
+    // The connection dropped again; the next one asks again.
+  }
+}
+
+function coreEvent(event: CoreEvent): void {
+  if (event.event === 'chat.updated') {
+    const { chat } = event.data
+    const text = notice(chats.get(chat.id), chat)
+    chats.set(chat.id, chat)
+    if (text && window && !window.isFocused()) notify(text, chat.id)
+  } else if (event.event === 'chat.removed') chats.delete(event.data.chat)
+  send(event)
+}
+
+function notify(text: { title: string; body: string }, chat: number): void {
+  if (testing) {
+    recorded.notifications.push(text)
+    return
+  }
+  if (!Notification.isSupported()) return
+  const note = new Notification(text)
+  note.on('click', () => {
+    window?.show()
+    window?.focus()
+    send({ event: 'app.showChat', data: { chat } })
+  })
+  note.show()
+}
+
+/** A fresh private channel for terminal bytes, one per loaded page. */
+function openPort(target: BrowserWindow): void {
+  port?.close()
+  const { port1, port2 } = new MessageChannelMain()
+  port = port1
+  unacked = 0
+  link.setPaused(false)
+  port1.on('message', ({ data }) => {
+    const message = data as ToCore
+    if (Array.isArray(message)) {
+      const [chat, bytes] = message
+      if (Number.isInteger(chat) && chat >= 0 && chat <= 0xffffffff && bytes instanceof Uint8Array && bytes.length <= 1 << 20) {
+        link.input(chat, bytes)
+      }
+    } else if (message && Number.isFinite(message.ack) && message.ack > 0) {
+      unacked = Math.max(0, unacked - message.ack)
+      if (unacked < LOW_WATER) link.setPaused(false)
+    }
+  })
+  port1.start()
+  target.webContents.postMessage('data-port', null, [port2])
+}
+
+const prefsFile = () => join(app.getPath('userData'), 'prefs.json')
+const isTheme = (v: unknown): v is Theme => v === 'system' || v === 'light' || v === 'dark'
+
+function loadTheme(): Theme {
+  try {
+    const theme = (JSON.parse(readFileSync(prefsFile(), 'utf8')) as { theme?: unknown }).theme
+    return isTheme(theme) ? theme : 'system'
+  } catch {
+    return 'system'
+  }
+}
+
+const trusted = (event: IpcMainEvent | IpcMainInvokeEvent): boolean =>
+  window !== null && event.senderFrame === window.webContents.mainFrame && event.senderFrame.url.startsWith(pageUrl)
+
+function on(channel: string, handle: (...args: unknown[]) => void): void {
+  ipcMain.on(channel, (event, ...args) => {
+    if (trusted(event)) handle(...args)
+  })
+}
+
+function invoke(channel: string, handle: (...args: unknown[]) => unknown): void {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (!trusted(event)) throw new Error('refused')
+    return handle(...args)
+  })
+}
+
+function registerIpc(): void {
+  invoke('ready', () => {
+    openPort(window!)
+    return { connection: link.status, theme: nativeTheme.themeSource, maximized: window!.isMaximized() }
+  })
+  invoke('request', async (method, params) => {
+    const clean = checkRequest(method, params)
+    if (!clean) return { ok: false, code: 'invalid_params', message: 'That request is not allowed.' }
+    try {
+      return { ok: true, result: await link.request(method as string, clean) }
+    } catch (error) {
+      const code = error instanceof CoreError ? error.code : 'internal'
+      return { ok: false, code, message: (error as Error).message }
+    }
+  })
+  invoke('choose-folder', async () => {
+    const picked = await dialog.showOpenDialog(window!, {
+      title: 'Choose your main folder',
+      defaultPath: homedir(),
+      properties: ['openDirectory', 'createDirectory'],
+    })
+    return picked.canceled ? null : (picked.filePaths[0] ?? null)
+  })
+  invoke('read-clipboard', () => clipboard.readText())
+  on('write-clipboard', (text) => {
+    if (typeof text === 'string' && text.length <= 16 << 20) clipboard.writeText(text)
+  })
+  on('open-link', (url) => {
+    const safe = webLink(url)
+    if (!safe) return
+    if (testing) recorded.links.push(safe)
+    else void shell.openExternal(safe)
+  })
+  on('window', (action) => {
+    if (action === 'minimize') window?.minimize()
+    else if (action === 'maximize') window?.isMaximized() ? window.unmaximize() : window?.maximize()
+    else if (action === 'close') window?.close()
+  })
+  on('close-answer', (answer) => void closeAnswer(answer))
+  on('set-theme', (theme) => {
+    if (!isTheme(theme)) return
+    nativeTheme.themeSource = theme
+    try {
+      writeFileSync(prefsFile(), JSON.stringify({ theme }))
+    } catch {
+      // The choice then lasts until the window closes.
+    }
+  })
+  on('retry', () => link.retry())
+}
+
+async function closeAnswer(answer: unknown): Promise<void> {
+  if (answer === 'stop') {
+    const stopping = link.request('core.shutdown', { force: true })
+    // The core leaves after answering; do not start another one.
+    link.stop()
+    await Promise.race([stopping.catch(() => {}), new Promise((done) => setTimeout(done, 1500))])
+  } else if (answer !== 'keep') return
+  closeAllowed = true
+  window?.close()
+}
+
+function createWindow(): void {
+  const mac = process.platform === 'darwin'
+  closeAllowed = false
+  window = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 720,
+    minHeight: 460,
+    show: false,
+    title: 'Skanda',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#151c25' : '#e9ecea',
+    ...(mac ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 14, y: 13 } } : { frame: false }),
+    webPreferences: {
+      preload: join(root, 'out/preload/index.cjs'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      // Output is drawn at the same pace in a hidden window, so the core is not held back.
+      backgroundThrottling: false,
+      spellcheck: false,
+      additionalArguments: testing ? ['--window-testing'] : [],
+    },
+  })
+  const win = window
+  win.once('ready-to-show', () => win.show())
+  win.on('maximize', () => send({ event: 'app.maximized', data: { maximized: true } }))
+  win.on('unmaximize', () => send({ event: 'app.maximized', data: { maximized: false } }))
+  win.on('close', (event) => {
+    // A page that has crashed cannot ask; the shells are safe in the core either way.
+    if (closeAllowed || win.webContents.isCrashed() || ![...chats.values()].some(agentAtWork)) return
+    event.preventDefault()
+    send({ event: 'app.confirmClose', data: {} })
+  })
+  win.on('closed', () => {
+    window = null
+    port?.close()
+    port = null
+    link.setPaused(false)
+  })
+  void win.loadURL(pageUrl)
+}
+
+function lockDown(): void {
+  app.on('web-contents-created', (_, contents) => {
+    contents.on('will-navigate', (event) => event.preventDefault())
+    contents.on('will-attach-webview', (event) => event.preventDefault())
+    contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    contents.session.setPermissionRequestHandler((_wc, _permission, done) => done(false))
+    contents.session.setPermissionCheckHandler(() => false)
+  })
+}
+
+/** No menu keys may take keys from the shell. macOS needs a little menu to work at all. */
+function setMenu(): void {
+  if (process.platform !== 'darwin') return Menu.setApplicationMenu(null)
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      { role: 'appMenu' },
+      { label: 'Edit', submenu: [{ role: 'undo' }, { role: 'redo' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
+      { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }] },
+    ]),
+  )
+}
+
+function servePage(): void {
+  const folder = join(root, 'out/renderer')
+  protocol.handle('app', (request) => {
+    const url = new URL(request.url)
+    const file = resolve(folder, '.' + decodeURIComponent(url.pathname))
+    if (url.host !== 'page' || !file.startsWith(folder + sep)) return new Response(null, { status: 404 })
+    return net.fetch(pathToFileURL(file).href)
+  })
+}
+
+lockDown()
+// A second start only brings the open window forward. Each profile folder has its own lock.
+const first = app.requestSingleInstanceLock()
+if (!first) app.quit()
+app.on('second-instance', () => {
+  if (!window) return createWindow()
+  if (window.isMinimized()) window.restore()
+  window.focus()
+})
+
+app.whenReady().then(() => {
+  if (!first) return
+  nativeTheme.themeSource = loadTheme()
+  setMenu()
+  servePage()
+  link = makeLink()
+  registerIpc()
+  link.start()
+  createWindow()
+  app.on('activate', () => {
+    if (!window) createWindow()
+  })
+})
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit()
+})
+app.on('will-quit', () => link?.stop())

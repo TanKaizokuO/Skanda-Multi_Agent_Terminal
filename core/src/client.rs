@@ -1,0 +1,231 @@
+//! One connected window: a bounded queue out, and a thread for each direction.
+
+use crate::hub::Hub;
+use crate::os::Conn;
+use crate::proto::{Decoder, Frame};
+use std::collections::{BTreeSet, VecDeque};
+use std::io::{Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
+
+/// Terminal output waiting for one window, beyond which a chat's stream is
+/// dropped and replayed later.
+const OUTPUT_LIMIT: usize = 8 << 20;
+/// Responses and events waiting, beyond which the window is given up on.
+const CONTROL_LIMIT: usize = 16 << 20;
+
+#[derive(Default)]
+struct Queue {
+    /// Whole frames; output frames name their chat.
+    items: VecDeque<(Option<u32>, Arc<Vec<u8>>)>,
+    output: usize,
+    control: usize,
+    lagging: BTreeSet<u32>,
+    sending: bool,
+    closed: bool,
+}
+
+impl Queue {
+    fn drop_chat(&mut self, chat: u32) {
+        let output = &mut self.output;
+        self.items.retain(|(of, frame)| {
+            let keep = *of != Some(chat);
+            if !keep {
+                *output -= frame.len();
+            }
+            keep
+        });
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Next {
+    Frame(Arc<Vec<u8>>),
+    /// The queue ran empty and these chats need a fresh replay.
+    Resync(Vec<u32>),
+    Closed,
+}
+
+pub struct Client {
+    pub id: u64,
+    pub greeted: AtomicBool,
+    queue: Mutex<Queue>,
+    changed: Condvar,
+    close: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Client {
+    pub fn new(id: u64, close: Box<dyn Fn() + Send + Sync>) -> Self {
+        Self {
+            id,
+            greeted: AtomicBool::new(false),
+            queue: Mutex::default(),
+            changed: Condvar::new(),
+            close,
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Queue> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn push_control(&self, frame: Vec<u8>) {
+        let mut q = self.lock();
+        q.control += frame.len();
+        if q.control > CONTROL_LIMIT {
+            drop(q);
+            return self.shut();
+        }
+        q.items.push_back((None, Arc::new(frame)));
+        self.changed.notify_all();
+    }
+
+    pub fn push_output(&self, chat: u32, frame: Arc<Vec<u8>>) {
+        let mut q = self.lock();
+        if q.lagging.contains(&chat) {
+            return;
+        }
+        if q.output + frame.len() > OUTPUT_LIMIT {
+            q.drop_chat(chat);
+            q.lagging.insert(chat);
+        } else {
+            q.output += frame.len();
+            q.items.push_back((Some(chat), frame));
+        }
+        self.changed.notify_all();
+    }
+
+    /// Replaces whatever is queued for the chat.
+    pub fn push_replay(&self, chat: u32, frame: Vec<u8>) {
+        let mut q = self.lock();
+        q.lagging.remove(&chat);
+        q.drop_chat(chat);
+        q.output += frame.len();
+        q.items.push_back((Some(chat), Arc::new(frame)));
+        self.changed.notify_all();
+    }
+
+    pub fn discard(&self, chat: u32) {
+        let mut q = self.lock();
+        q.lagging.remove(&chat);
+        q.drop_chat(chat);
+    }
+
+    fn next(&self) -> Next {
+        let mut q = self.lock();
+        q.sending = false;
+        self.changed.notify_all();
+        loop {
+            if q.closed {
+                return Next::Closed;
+            }
+            if let Some((chat, frame)) = q.items.pop_front() {
+                match chat {
+                    Some(_) => q.output -= frame.len(),
+                    None => q.control -= frame.len(),
+                }
+                q.sending = true;
+                return Next::Frame(frame);
+            }
+            if !q.lagging.is_empty() {
+                return Next::Resync(std::mem::take(&mut q.lagging).into_iter().collect());
+            }
+            q = self.changed.wait(q).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// Waits until everything queued has been written.
+    pub fn flush(&self, timeout: Duration) {
+        let q = self.lock();
+        let _ = self.changed.wait_timeout_while(q, timeout, |q| {
+            !q.closed && (q.sending || !q.items.is_empty())
+        });
+    }
+
+    fn shut(&self) {
+        let mut q = self.lock();
+        q.closed = true;
+        q.items.clear();
+        self.changed.notify_all();
+        drop(q);
+        (self.close)();
+    }
+}
+
+fn write_loop(hub: &Hub, client: &Client, mut to: Box<dyn Write + Send>) {
+    loop {
+        match client.next() {
+            Next::Frame(frame) => {
+                if to.write_all(&frame).is_err() {
+                    break;
+                }
+            }
+            Next::Resync(chats) => hub.resync(client, &chats),
+            Next::Closed => break,
+        }
+    }
+    client.shut();
+}
+
+/// Reads until the window goes away or sends something that is not a frame.
+fn read_loop(hub: &Arc<Hub>, client: &Arc<Client>, mut from: Box<dyn Read + Send>) {
+    let mut decoder = Decoder::default();
+    let mut buf = vec![0; 64 << 10];
+    loop {
+        match from.read(&mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => decoder.push(&buf[..n]),
+        }
+        loop {
+            match decoder.next() {
+                Ok(None) => break,
+                Ok(Some(Frame::Json(request))) => {
+                    if !hub.request(client, &request) {
+                        return;
+                    }
+                }
+                Ok(Some(Frame::Input { chat, data })) => {
+                    if client.greeted.load(Ordering::Relaxed) {
+                        hub.input(chat, data);
+                    }
+                }
+                Err(_) => return,
+            }
+        }
+    }
+}
+
+pub fn serve(hub: &Arc<Hub>, conn: Conn) {
+    let client = hub.add_client(conn.close);
+    let (writing_hub, writing) = (hub.clone(), client.clone());
+    let write = conn.write;
+    thread::spawn(move || write_loop(&writing_hub, &writing, write));
+    let hub = hub.clone();
+    let read = conn.read;
+    thread::spawn(move || {
+        read_loop(&hub, &client, read);
+        hub.remove_client(client.id);
+        client.shut();
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overflow_drops_one_stream_and_asks_for_a_replay() {
+        let client = Client::new(1, Box::new(|| {}));
+        client.push_control(vec![1]);
+        client.push_output(2, Arc::new(vec![2; 10]));
+        for _ in 0..OUTPUT_LIMIT / (1 << 20) + 2 {
+            client.push_output(1, Arc::new(vec![0; 1 << 20]));
+        }
+        assert_eq!(client.next(), Next::Frame(Arc::new(vec![1])));
+        assert_eq!(client.next(), Next::Frame(Arc::new(vec![2; 10])));
+        assert_eq!(client.next(), Next::Resync(vec![1]));
+        assert_eq!(client.lock().output, 0);
+    }
+}

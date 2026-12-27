@@ -1,0 +1,480 @@
+/** The built app against the fake core, in a headless compositor. Steps run in order on one window. */
+import assert from 'node:assert/strict'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { after, before, test } from 'node:test'
+import { appEnv, cleanUp, coreClient, launch, makeSandbox, onScreen, resize, screen, startDisplay, waitFor } from './harness.mjs'
+
+let sb, display, env, app, page, errors, core
+
+before(async () => {
+  sb = makeSandbox()
+  display = await startDisplay(sb)
+  env = appEnv(sb, display)
+  ;({ app, page, errors } = await launch(sb, env))
+  await resize(app, 1440, 900)
+  core = await coreClient(sb.socket)
+})
+
+after(async () => {
+  core?.close()
+  await app?.close().catch(() => {})
+  await cleanUp(sb)
+  display?.stop()
+})
+
+const folder = (name) => join(sb.main, name)
+const row = (name) => page.locator('#side .row', { has: page.locator('.nm', { hasText: name }) })
+const head = (path) => page.locator(`#side .fhead[data-folder="${path}"]`)
+const chats = () => core.request('test.chats')
+const calls = () => core.request('test.calls')
+const current = () => page.evaluate(() => window.__test.view().current)
+const run = async (command) => {
+  await page.keyboard.type(command)
+  await page.keyboard.press('Enter')
+}
+const newChat = async () => {
+  const before = await current()
+  await page.locator('.newchat').click()
+  await page.waitForFunction((b) => window.__test.view().current !== b, before)
+  await onScreen(page, '$')
+}
+const recorded = () => app.evaluate(() => globalThis.recorded)
+const headOrder = () => page.locator('#side .group.pinned .fhead').evaluateAll((all) => all.map((e) => e.dataset.folder))
+
+test('first launch asks for a main folder with a native chooser', async () => {
+  await page.locator('#first h1', { hasText: 'Choose your main folder' }).waitFor()
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] })
+  }, sb.main)
+  await page.getByRole('button', { name: 'Choose folder…' }).click()
+  await page.getByRole('heading', { name: 'No open chats' }).waitFor()
+  assert.equal((await core.request('state.get')).mainFolder, sb.main)
+})
+
+test('the empty state opens a shell with Enter, and typing reaches it', async () => {
+  await page.keyboard.press('Enter')
+  await onScreen(page, '$')
+  await run('hello there')
+  await onScreen(page, 'hello: ran')
+  await row('hello there').waitFor()
+  assert.equal((await page.evaluate(() => window.__test.report())).webgl, true)
+})
+
+test('a new chat from the button and from the keys', async () => {
+  await newChat()
+  await run('second')
+  await onScreen(page, 'second: ran')
+  await page.keyboard.press('Control+Shift+N')
+  await waitFor(async () => (await chats()).length === 3, 'a third chat')
+  await onScreen(page, '$')
+  await run('third')
+  await onScreen(page, 'third: ran')
+})
+
+test('cd moves the chat to its folder and shows the inner folder', async () => {
+  await run(`cd ${folder('Nakama')}`)
+  await head(folder('Nakama')).waitFor()
+  await page.locator('#topline .path', { hasText: 'Nakama' }).waitFor()
+})
+
+test('clicking a folder name opens a chat there', async () => {
+  const count = (await chats()).length
+  await head(folder('Nakama')).locator('.fname').click()
+  await waitFor(async () => (await chats()).length === count + 1, 'a chat in the folder')
+  await page.locator('#topline .path', { hasText: 'Nakama' }).waitFor()
+  assert.ok((await calls()).some((c) => c.method === 'folder.open' && c.params.path === folder('Nakama')))
+})
+
+test('pin and unpin by right click and by the button', async () => {
+  await head(folder('Nakama')).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Pin folder' }).click()
+  await page.locator('#side .group.pinned', { hasText: 'Nakama' }).waitFor()
+  await head(sb.main).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Pin folder' }).click()
+  await page.locator('#side .group.pinned', { hasText: 'projects' }).waitFor()
+  await head(sb.main).hover()
+  await head(sb.main).getByRole('button', { name: 'Unpin projects' }).click()
+  await waitFor(async () => (await headOrder()).length === 1, 'one pin left')
+  await head(folder('Nakama')).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Unpin folder' }).click()
+  await waitFor(async () => (await headOrder()).length === 0, 'no pins')
+})
+
+test('pins are reordered by dragging and from the menu', async () => {
+  for (const path of [folder('PayFlow'), folder('2048_Game'), folder('Nakama')]) await core.request('folder.pin', { path })
+  await waitFor(async () => (await headOrder()).length === 3, 'three pins')
+  await head(folder('Nakama')).dragTo(head(folder('PayFlow')))
+  await waitFor(async () => (await headOrder())[0] === folder('Nakama'), 'the dragged pin first')
+  assert.deepEqual((await core.request('state.get')).pinned, [folder('Nakama'), folder('PayFlow'), folder('2048_Game')])
+  await head(folder('Nakama')).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Move down' }).click()
+  await waitFor(async () => (await headOrder())[1] === folder('Nakama'), 'moved down')
+  assert.deepEqual((await core.request('state.get')).pinned, [folder('PayFlow'), folder('Nakama'), folder('2048_Game')])
+})
+
+test('rename from the sidebar and from the top line', async () => {
+  await row('second').locator('.open').dblclick()
+  await page.getByRole('textbox', { name: 'Chat name' }).fill('Fix the login')
+  await page.keyboard.press('Enter')
+  await row('Fix the login').waitFor()
+  await page.locator('#topline .name').dblclick()
+  await page.getByRole('textbox', { name: 'Chat name' }).fill('not kept')
+  await page.keyboard.press('Escape')
+  await page.locator('#topline .name', { hasText: 'Fix the login' }).waitFor()
+  assert.ok((await chats()).some((c) => c.title === 'Fix the login' && c.titleSet))
+})
+
+test('closing a used chat moves it to history; hover shows the close button', async () => {
+  const count = (await chats()).length
+  await row('Fix the login').hover()
+  await row('Fix the login').getByRole('button', { name: 'Close Fix the login' }).click()
+  await waitFor(async () => (await chats()).length === count - 1, 'one chat fewer')
+  await row('Fix the login').waitFor({ state: 'detached' })
+  await head(sb.main).locator('.fname').click()
+  await page.locator('.hlist .hrow', { hasText: 'Fix the login' }).waitFor()
+})
+
+test('history search, the outside group, and resuming an old chat', async () => {
+  await core.request('test.history', {
+    items: [
+      { folder: folder('PayFlow'), title: 'Add refunds' },
+      { folder: folder('Nakama'), title: 'Tidy the parser', agent: 'codex' },
+      { folder: folder('PayFlow'), title: 'Started in another terminal', outside: true },
+    ],
+  })
+  const search = page.getByRole('textbox', { name: 'Search history' })
+  await page.locator('.hlist .hrow', { hasText: 'Add refunds' }).waitFor()
+  await page.locator('.hlist .hhead', { hasText: 'Outside this app' }).waitFor()
+  await search.fill('parser')
+  await page.locator('.hlist .hrow', { hasText: 'Add refunds' }).waitFor({ state: 'detached' })
+  await search.fill('nothing at all')
+  await page.getByText('No matches.').waitFor()
+  await search.fill('terminal')
+  await page.locator('.hlist .hrow', { hasText: 'Started in another terminal' }).waitFor()
+  await search.fill('refunds')
+  await page.locator('.hlist .hrow', { hasText: 'Add refunds' }).click()
+  await row('Add refunds').waitFor()
+  await page.locator('#topline .path', { hasText: 'PayFlow' }).waitFor()
+  await search.fill('')
+})
+
+test('the quick switcher finds a chat, a folder and an old chat', async () => {
+  await page.locator('#terms').click()
+  await page.keyboard.press('Control+Shift+K')
+  const box = page.getByRole('textbox', { name: 'Find a chat, folder or old chat' })
+  await box.fill('third')
+  await page.keyboard.press('Enter')
+  await page.locator('#topline .name', { hasText: 'third' }).waitFor()
+  await page.keyboard.press('Control+Shift+K')
+  await box.fill('parser')
+  await page.locator('.res .hrow.on', { hasText: 'History' }).waitFor()
+  await page.keyboard.press('Enter')
+  await row('Tidy the parser').waitFor()
+  await page.keyboard.press('Control+Shift+K')
+  await box.fill('2048')
+  await page.locator('.res .hrow', { hasText: 'Folder' }).first().waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('.scrim').waitFor({ state: 'detached' })
+})
+
+test('keys the app does not use reach the shell', async () => {
+  const sent = async () => (await calls()).filter((c) => c.method === 'input').map((c) => c.data).join('')
+  const before = (await sent()).length
+  for (const key of ['Control+K', 'Control+B', 'Control+W', 'Control+N', 'Control+R', 'Escape', 'F5']) await page.keyboard.press(key)
+  const got = await waitFor(async () => {
+    const all = (await sent()).slice(before)
+    return all.includes('\x1b[15~') && all
+  }, 'the keys')
+  assert.equal(got, '\x0b\x02\x17\x0e\x12\x1b\x1b[15~')
+  await page.keyboard.press('Control+C')
+})
+
+test('switching with Ctrl+Tab, resizing and hiding the sidebar', async () => {
+  const first = await current()
+  await page.keyboard.press('Control+Tab')
+  await page.waitForFunction((f) => window.__test.view().current !== f, first)
+  await page.keyboard.press('Control+Shift+Tab')
+  await page.waitForFunction((f) => window.__test.view().current === f, first)
+  const wide = () => page.evaluate(() => window.__test.size().cols)
+  const cols = await wide()
+  const grip = await page.locator('#grip').boundingBox()
+  await page.mouse.move(grip.x + 4, 400)
+  await page.mouse.down()
+  await page.mouse.move(380, 400, { steps: 5 })
+  await page.mouse.up()
+  await page.waitForFunction((c) => window.__test.size().cols < c, cols)
+  await page.keyboard.press('Control+Shift+B')
+  await page.locator('#side').waitFor({ state: 'hidden' })
+  await page.waitForFunction((c) => window.__test.size().cols > c, cols)
+  const size = await page.evaluate(() => window.__test.size())
+  const id = await current()
+  await waitFor(async () => (await chats()).find((c) => c.id === id).size.join() === `${size.cols},${size.rows}`, 'the new size')
+  await page.getByRole('button', { name: 'Show sidebar' }).click()
+  await page.locator('#side').waitFor()
+})
+
+test('only the four most recent terminals stay alive, and the others are replayed', async () => {
+  const ids = (await chats()).map((c) => c.id)
+  assert.ok(ids.length >= 5, 'needs five chats')
+  for (const id of ids) {
+    const title = (await chats()).find((c) => c.id === id).title
+    await page.keyboard.press('Control+Shift+K')
+    await page.getByRole('textbox', { name: 'Find a chat, folder or old chat' }).fill(title)
+    await page.locator('.res .hrow.on', { hasText: 'Chat' }).waitFor()
+    await page.keyboard.press('Enter')
+  }
+  await waitFor(async () => (await chats()).filter((c) => c.viewers > 0).length === 4, 'four attached')
+  await row('hello there').locator('.open').click()
+  await onScreen(page, 'hello: ran')
+  assert.equal((await page.evaluate(() => window.__test.report())).alive.length, 4)
+})
+
+test('needs-you shows a mark and sends one notification when the window is not in front', async () => {
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].isFocused = () => false
+  })
+  const id = (await chats()).find((c) => c.title === 'third').id
+  await core.request('test.patch', { chat: id, patch: { agent: 'claude', status: 'working' } })
+  await row('third').locator('.mark.working').waitFor()
+  await core.request('test.patch', { chat: id, patch: { status: 'needs_you' } })
+  await row('third').locator('.mark.needs').waitFor()
+  await core.request('test.patch', { chat: id, patch: { status: 'needs_you' } })
+  await waitFor(async () => (await recorded()).notifications.length === 1, 'the notification')
+  assert.equal((await recorded()).notifications[0].title, 'third needs you')
+})
+
+test('closing the window asks while an agent works; cancel keeps it open', async () => {
+  await page.getByRole('button', { name: 'Close window' }).click()
+  await page.getByRole('dialog', { name: 'Close window' }).waitFor()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('dialog').waitFor({ state: 'detached' })
+  assert.equal(app.windows().length, 1)
+})
+
+test('a finished copy offers Keep changes and Discard', async () => {
+  const id = (await chats()).find((c) => c.title === 'third').id
+  const copy = { ready: true, filesChanged: 3 }
+  await core.request('test.patch', { chat: id, patch: { status: 'finished', copy } })
+  await row('third').locator('.mark.ready').waitFor()
+  await waitFor(async () => (await recorded()).notifications.length === 2, 'the second notification')
+  await row('third').locator('.open').click()
+  await page.getByText('3 files changed').waitFor()
+  await page.getByRole('button', { name: 'separate copy' }).click()
+  await page.getByRole('dialog', { name: 'Separate copy details' }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Keep changes' }).click()
+  await page.getByText('3 files changed').waitFor({ state: 'detached' })
+  assert.ok((await calls()).some((c) => c.method === 'copy.keep' && c.params.chat === id))
+
+  await core.request('test.patch', { chat: id, patch: { status: 'finished', copy } })
+  await page.getByRole('button', { name: 'Discard', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Discard changes' }).waitFor()
+  assert.ok(!(await calls()).some((c) => c.method === 'copy.discard'), 'nothing before the second yes')
+  await page.getByRole('button', { name: 'Discard changes' }).click()
+  await page.getByText('3 files changed').waitFor({ state: 'detached' })
+  assert.ok((await calls()).some((c) => c.method === 'copy.discard' && c.params.chat === id))
+})
+
+test('several pasted lines ask first unless the program wants pastes marked', async () => {
+  await row('hello there').locator('.open').click()
+  await app.evaluate(({ clipboard }) => clipboard.writeText('one\ntwo\x1b\n'))
+  const sent = async () => (await calls()).filter((c) => c.method === 'input').map((c) => c.data).join('')
+  const before = (await sent()).length
+  await page.keyboard.press('Control+Shift+V')
+  await page.getByRole('dialog', { name: 'Paste several lines' }).waitFor()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  assert.equal((await sent()).length, before)
+  await run('paste-on')
+  // The word is on screen as soon as it is typed; wait for what the program then asks for.
+  await page.waitForFunction(() => window.__test.terminal().modes.bracketedPasteMode)
+  const then = (await sent()).length
+  await page.keyboard.press('Control+Shift+V')
+  await waitFor(async () => (await sent()).slice(then).includes('\x1b[201~'), 'the bracketed paste')
+  assert.equal((await sent()).slice(then), '\x1b[200~one\rtwo\r\x1b[201~')
+  await page.keyboard.press('Control+C')
+})
+
+test('links open only with Ctrl, and only web links', async () => {
+  const id = await current()
+  await core.request('test.print', { chat: id, text: '\x1bcsee https://example.com/page now\r\n\x1b]8;;file:///etc/passwd\x07a file\x1b]8;;\x07\r\n' })
+  await onScreen(page, 'see https')
+  const cell = (col, line) =>
+    page.evaluate(
+      ([c, l]) => {
+        const term = window.__test.terminal()
+        const box = term.element.querySelector('.xterm-screen').getBoundingClientRect()
+        return { x: box.x + ((c + 0.5) * box.width) / term.cols, y: box.y + ((l + 0.5) * box.height) / term.rows }
+      },
+      [col, line],
+    )
+  const link = await cell(10, 0)
+  await page.mouse.move(link.x, link.y)
+  await page.mouse.click(link.x, link.y)
+  assert.deepEqual((await recorded()).links, [])
+  await page.keyboard.down('Control')
+  await page.mouse.click(link.x, link.y)
+  const file = await cell(2, 1)
+  await page.mouse.move(file.x, file.y)
+  await page.mouse.click(file.x, file.y)
+  await page.keyboard.up('Control')
+  await waitFor(async () => (await recorded()).links.length > 0, 'the link')
+  assert.deepEqual((await recorded()).links, ['https://example.com/page'])
+})
+
+test('selected text is copied, and programs that ask for the mouse get it', async () => {
+  await core.request('test.print', { chat: await current(), text: '\x1bcpick-this-word\r\n' })
+  await onScreen(page, 'pick-this-word')
+  const spot = await page.evaluate(() => {
+    const term = window.__test.terminal()
+    const box = term.element.querySelector('.xterm-screen').getBoundingClientRect()
+    return { x: box.x + (2.5 * box.width) / term.cols, y: box.y + (0.5 * box.height) / term.rows }
+  })
+  await page.mouse.dblclick(spot.x, spot.y)
+  await page.keyboard.press('Control+Shift+C')
+  await waitFor(async () => (await app.evaluate(({ clipboard }) => clipboard.readText())) === 'pick-this-word', 'the copied word')
+
+  await run('mouse-on')
+  await page.waitForFunction(() => window.__test.terminal().modes.mouseTrackingMode !== 'none')
+  const sent = async () => (await calls()).filter((c) => c.method === 'input').map((c) => c.data).join('')
+  await page.mouse.click(spot.x, spot.y)
+  await waitFor(async () => (await sent()).includes('\x1b[<0;3;1M'), 'the mouse report')
+  await core.request('test.print', { chat: await current(), text: '\x1bc$ ' })
+})
+
+test('without WebGL the terminal carries on with the plain renderer', async () => {
+  await page.evaluate(() => {
+    for (const canvas of window.__test.terminal().element.querySelectorAll('canvas')) {
+      canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()
+    }
+  })
+  // xterm waits a few seconds for the context to return before giving up on it.
+  await page.waitForFunction(() => !window.__test.report().webgl, null, { timeout: 10000 })
+  await run('still-here')
+  await onScreen(page, 'still-here: ran')
+  await page.locator('.term:not([hidden]) .xterm-rows', { hasText: 'still-here: ran' }).waitFor()
+  // xterm says so itself; this one warning is what was asked for here.
+  const said = errors.indexOf('warning: webgl context not restored; firing onContextLoss')
+  assert.notEqual(said, -1)
+  errors.splice(said, 1)
+})
+
+test('heavy output does not freeze the window', async () => {
+  await core.request('test.print', { chat: await current(), text: '\x1bc$ ' })
+  await run('flood 40')
+  const worst = await page.evaluate(async () => {
+    let worst = 0
+    let last = performance.now()
+    while (!window.__test.screen().includes('flood-done')) {
+      await new Promise((done) => setTimeout(done, 10))
+      const now = performance.now()
+      worst = Math.max(worst, now - last)
+      last = now
+      if (now > 1e7) break
+    }
+    return worst
+  })
+  assert.ok(worst < 500, `the page stalled for ${worst} ms`)
+  await page.waitForFunction(() => window.__test.report().owed === 0)
+})
+
+test('the theme can be overridden', async () => {
+  const background = () => page.evaluate(() => window.__test.terminal().options.theme.background)
+  for (const [name, colour] of [['Light', '#fdfcfa'], ['Dark', '#0e1319']]) {
+    await page.getByRole('button', { name: 'Theme' }).click()
+    await page.getByRole('menuitem', { name: new RegExp(name) }).click()
+    await page.waitForFunction((c) => window.__test.terminal().options.theme.background === c, colour)
+    assert.equal(await background(), colour)
+  }
+  assert.equal(JSON.parse(readFileSync(join(sb.profile, 'prefs.json'), 'utf8')).theme, 'dark')
+})
+
+test('the window reconnects after the core restarts', async () => {
+  core.close()
+  const pidFile = join(sb.data, 'core.pid')
+  const old = readFileSync(pidFile, 'utf8')
+  process.kill(Number(old), 'SIGKILL')
+  await page.getByRole('heading', { name: 'No open chats' }).waitFor({ timeout: 15000 })
+  assert.notEqual(readFileSync(pidFile, 'utf8'), old)
+  core = await coreClient(sb.socket)
+  await page.locator('#side .group.pinned', { hasText: 'Nakama' }).waitFor()
+  await newChat()
+  await run('again')
+  await onScreen(page, 'again: ran')
+})
+
+test('keep running leaves the shell alive, and the next window shows it again', async () => {
+  const id = await current()
+  await core.request('test.patch', { chat: id, patch: { agent: 'claude', status: 'working' } })
+  await row('again').locator('.mark.working').waitFor()
+  await page.getByRole('button', { name: 'Close window' }).click()
+  const gone = app.waitForEvent('close')
+  // The window may be gone before the click has finished reporting.
+  await page.getByRole('button', { name: 'Keep them running' }).click().catch(() => {})
+  await gone
+  assert.equal((await chats()).length, 1)
+  ;({ app, page, errors: errors.later } = await launch(sb, env))
+  await onScreen(page, 'again: ran')
+})
+
+test('stop them ends the core with the window', async () => {
+  await page.getByRole('button', { name: 'Close window' }).click()
+  const gone = app.waitForEvent('close')
+  // The window may be gone before the click has finished reporting.
+  await page.getByRole('button', { name: 'Stop them' }).click().catch(() => {})
+  await gone
+  const pid = Number(readFileSync(join(sb.data, 'core.pid'), 'utf8'))
+  await waitFor(() => {
+    try {
+      process.kill(pid, 0)
+      return false
+    } catch {
+      return true
+    }
+  }, 'the core to leave')
+  core.close()
+  core = null
+})
+
+test('a core that cannot start is explained in plain words, and the page stays shut in', async () => {
+  const other = makeSandbox()
+  try {
+    mkdirSync(other.dir, { recursive: true })
+    const run = await launch(other, { ...appEnv(other, display), CORE_BIN: join(other.dir, 'missing') })
+    await run.page.getByRole('heading', { name: 'The core could not start' }).waitFor({ timeout: 10000 })
+    await run.page.getByRole('alert').waitFor()
+    await run.page.getByRole('button', { name: 'Try again' }).click()
+    assert.deepEqual(run.errors, [])
+
+    const seen = await run.page.evaluate(async () => ({
+      node: typeof require + typeof process + typeof module,
+      opened: window.open('https://example.com/'),
+      policy: document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.content ?? '',
+      bridge: Object.keys(window.app).includes('ipcRenderer'),
+      shutdown: (await window.app.request('core.shutdown', { force: true })).ok,
+    }))
+    assert.equal(seen.node, 'undefinedundefinedundefined')
+    assert.equal(seen.opened, null)
+    assert.match(seen.policy, /default-src 'none'/)
+    assert.equal(seen.bridge, false)
+    assert.equal(seen.shutdown, false)
+    // Last, because the automation goes on waiting for a page that is never allowed to load.
+    await run.page.evaluate(() => void setTimeout(() => (location.href = 'https://example.com/')))
+    await new Promise((done) => setTimeout(done, 300))
+    const open = await run.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => w.webContents.getURL()))
+    assert.deepEqual(open, ['app://page/index.html'])
+    await run.app.close()
+  } finally {
+    await cleanUp(other)
+  }
+})
+
+// xterm says this when one of its own tidy-up jobs ran long on a busy machine: a stutter worth
+// knowing about, not an error. It is printed; everything else fails.
+const SLOW_IDLE_JOB = /^warning: task queue exceeded allotted deadline by \d+ms$/
+
+test('nothing was written to the console as an error or warning', (t) => {
+  const said = [...errors, ...(errors.later ?? [])]
+  for (const line of said.filter((l) => SLOW_IDLE_JOB.test(l))) t.diagnostic(line)
+  assert.deepEqual(said.filter((l) => !SLOW_IDLE_JOB.test(l)), [])
+})

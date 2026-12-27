@@ -1,0 +1,257 @@
+/** Everything the user can do, and what the window does with what the core says. */
+import type { AppEvent, Connection, Theme } from '../shared/bridge'
+import type { Chat, Method, Requests, State } from '../shared/protocol'
+import { moved, neighbour, ordered } from './groups'
+import { cleanPaste, pastedLines } from './paste'
+import { get, set } from './store'
+import { Terminals } from './terminals'
+
+const app = window.app
+
+let toastTimer = 0
+export function toast(message: string): void {
+  clearTimeout(toastTimer)
+  set({ toast: message })
+  toastTimer = window.setTimeout(() => set({ toast: null }), 5000)
+}
+
+async function call<M extends Method>(method: M, params: Requests[M][0]): Promise<Requests[M][1] | null> {
+  const reply = await app.request(method, params)
+  if (reply.ok) return reply.result
+  // A lost connection shows itself; a chat that just went needs no words.
+  const quiet = reply.code === 'disconnected' || (method.startsWith('chat.') && reply.code === 'not_found')
+  if (!quiet) toast(sentence(reply.message))
+  return null
+}
+
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? '' : '.')
+
+export const terminals = new Terminals(call, (url) => app.openLink(url), paste)
+
+export const chatById = (id: number | null): Chat | undefined => get().core?.chats.find((c) => c.id === id)
+
+/** Chats the core has removed, so that a late answer cannot bring one back. */
+const removed = new Set<number>()
+
+function upsert(chat: Chat): void {
+  const core = get().core
+  if (!core || removed.has(chat.id)) return
+  const at = core.chats.findIndex((c) => c.id === chat.id)
+  const chats = at < 0 ? [...core.chats, chat] : core.chats.with(at, chat)
+  set({ core: { ...core, chats } })
+}
+
+export function select(id: number | null): void {
+  if (id !== get().current) set({ current: id, details: false })
+  set({ menu: null, dialog: null })
+  terminals.select(id)
+  void loadHistory()
+}
+
+let asked = 0
+/** The folder whose history is shown: the one of the chat on screen. */
+export const scope = (core: State, current: number | null): string =>
+  core.chats.find((c) => c.id === current)?.cwd ?? core.mainFolder ?? core.home
+
+export async function loadHistory(): Promise<void> {
+  const { core, current, query } = get()
+  if (!core?.mainFolder) return
+  const mine = ++asked
+  const history = await call('history.list', { folder: scope(core, current), ...(query ? { query } : {}), limit: 200 })
+  if (history && mine === asked) set({ history })
+}
+
+export function search(query: string): void {
+  set({ query })
+  void loadHistory()
+}
+
+async function loadState(): Promise<void> {
+  const core = await call('state.get', {})
+  if (!core) return
+  set({ core })
+  const known = core.chats.some((c) => c.id === get().current)
+  const latest = core.chats.toSorted((a, b) => b.lastUsedAt - a.lastUsedAt)[0]
+  select(known ? get().current : (latest?.id ?? null))
+}
+
+function connection(next: Connection): void {
+  set({ connection: next })
+  if (next.state === 'connected') void loadState()
+  else {
+    // Chat ids start again with the next core, so nothing of these can be kept.
+    terminals.clear()
+    removed.clear()
+    set({ current: null, dialog: null, menu: null, details: false, renaming: null })
+  }
+}
+
+function onEvent(event: AppEvent): void {
+  const { core, current } = get()
+  switch (event.event) {
+    case 'chat.updated': {
+      const { chat } = event.data
+      const before = chatById(chat.id)
+      upsert(chat)
+      if (chat.id === current && before?.cwd !== chat.cwd) void loadHistory()
+      break
+    }
+    case 'chat.removed': {
+      const id = event.data.chat
+      removed.add(id)
+      if (!core) break
+      const next = current === id ? neighbour(core, id) : current
+      set({ core: { ...core, chats: core.chats.filter((c) => c.id !== id) } })
+      terminals.remove(id)
+      const { dialog, renaming } = get()
+      if (dialog && 'chat' in dialog && dialog.chat === id) set({ dialog: null })
+      if (renaming?.chat === id) set({ renaming: null })
+      if (current === id) select(next)
+      break
+    }
+    case 'pinned.updated':
+      if (core) set({ core: { ...core, pinned: event.data.pinned } })
+      break
+    case 'history.changed':
+      void loadHistory()
+      break
+    case 'app.connection':
+      connection(event.data)
+      break
+    case 'app.confirmClose':
+      set({ dialog: { type: 'close' }, menu: null, details: false })
+      break
+    case 'app.showChat':
+      select(event.data.chat)
+      break
+    case 'app.maximized':
+      set({ maximized: event.data.maximized })
+      break
+  }
+}
+
+export async function start(): Promise<void> {
+  app.onEvent(onEvent)
+  const hello = await app.ready()
+  const chosen = hello.theme
+  set({ theme: chosen, maximized: hello.maximized })
+  connection(hello.connection)
+}
+
+async function show(chat: Chat | null): Promise<void> {
+  if (!chat) return
+  upsert(chat)
+  select(chat.id)
+}
+
+export const newChat = async (): Promise<void> => {
+  if (get().core?.mainFolder) await show(await call('chat.create', terminals.size()))
+}
+
+export const openFolder = async (path: string): Promise<void> =>
+  show(await call('folder.open', { path, ...terminals.size() }))
+
+export const openHistory = async (key: string): Promise<void> =>
+  show(await call('history.open', { key, ...terminals.size() }))
+
+export const closeChat = (id: number): void => void call('chat.close', { chat: id })
+
+export async function rename(id: number, title: string): Promise<void> {
+  set({ renaming: null })
+  const chat = chatById(id)
+  const next = title.trim()
+  if (chat && next && next !== chat.title) {
+    const updated = await call('chat.rename', { chat: id, title: next })
+    if (updated) upsert(updated)
+  }
+  terminals.focus()
+}
+
+export function togglePin(path: string): void {
+  const pinned = get().core?.pinned.includes(path)
+  void call(pinned ? 'folder.unpin' : 'folder.pin', { path })
+}
+
+export function movePin(from: string, to: string): void {
+  const core = get().core
+  if (!core) return
+  const next = moved(core.pinned, from, to)
+  if (next === core.pinned) return
+  // Shown at once; the core's answer is the same order, or puts it back.
+  set({ core: { ...core, pinned: next } })
+  void call('folder.reorder', { pinned: next }).then((ok) => void (ok ?? loadState()))
+}
+
+export function step(by: 1 | -1): void {
+  const { core, current } = get()
+  if (!core) return
+  const all = ordered(core)
+  if (!all.length) return
+  const at = all.findIndex((c) => c.id === current)
+  select(all[(at + by + all.length) % all.length]!.id)
+}
+
+export function toggleSidebar(): void {
+  set({ sidebarHidden: !get().sidebarHidden })
+  terminals.focus()
+}
+
+export async function keepChanges(id: number): Promise<void> {
+  set({ details: false })
+  const chat = await call('copy.keep', { chat: id })
+  if (chat) upsert(chat)
+  terminals.focus()
+}
+
+export async function discardChanges(id: number): Promise<void> {
+  closeOverlays()
+  const chat = await call('copy.discard', { chat: id })
+  if (chat) upsert(chat)
+}
+
+export function closeOverlays(): void {
+  const { dialog } = get()
+  if (dialog?.type === 'close') app.closeAnswer('cancel')
+  set({ dialog: null, menu: null, details: false })
+  terminals.focus()
+}
+
+export function answerClose(answer: 'keep' | 'stop'): void {
+  set({ dialog: null })
+  app.closeAnswer(answer)
+}
+
+export function paste(text: string): void {
+  const term = terminals.active
+  const chat = terminals.activeChat
+  const clean = cleanPaste(text)
+  if (!term || chat === null || !clean) return
+  const lines = pastedLines(clean)
+  if (lines > 1 && !term.modes.bracketedPasteMode) set({ dialog: { type: 'paste', text: clean, lines, chat } })
+  else term.paste(clean)
+}
+
+export function confirmPaste(text: string, chat: number): void {
+  closeOverlays()
+  if (terminals.activeChat === chat) terminals.active?.paste(text)
+}
+
+export const pasteClipboard = (): void => void app.readClipboard().then(paste)
+
+export function copySelection(): void {
+  const text = terminals.selection()
+  if (text) app.writeClipboard(text)
+}
+
+export async function chooseMainFolder(path?: string): Promise<void> {
+  const chosen = path ?? (await app.chooseFolder())
+  if (!chosen) return
+  const core = await call('settings.setMainFolder', { path: chosen })
+  if (core) set({ core })
+}
+
+export function setTheme(theme: Theme): void {
+  app.setTheme(theme)
+  set({ theme })
+  terminals.focus()
+}

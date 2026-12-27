@@ -1,0 +1,55 @@
+/** Types of docs/PROTOCOL.md. */
+export type Status = 'shell' | 'working' | 'needs_you' | 'idle' | 'finished' | 'exited'
+
+export type Chat = {
+  id: number
+  key: string
+  title: string
+  titleSet: boolean
+  folder: string
+  cwd: string
+  agent: string | null
+  status: Status
+  untouched: boolean
+  copy: null | { filesChanged: number; ready: boolean }
+  createdAt: number
+  lastUsedAt: number
+}
+
+export type HistoryItem = {
+  key: string
+  title: string
+  folder: string
+  agent: string | null
+  closedAt: number
+  outside: boolean
+}
+
+export type State = { mainFolder: string | null; pinned: string[]; chats: Chat[]; home: string }
+
+export type CoreEvent =
+  | { event: 'chat.updated'; data: { chat: Chat } }
+  | { event: 'chat.removed'; data: { chat: number } }
+  | { event: 'pinned.updated'; data: { pinned: string[] } }
+  | { event: 'history.changed'; data: Record<string, never> }
+
+/** Requests the page may make. `hello` and `core.shutdown` belong to the main process. */
+export type Requests = {
+  'state.get': [Record<string, never>, State]
+  'settings.setMainFolder': [{ path: string }, State]
+  'chat.create': [{ folder?: string; cols: number; rows: number }, Chat]
+  'folder.open': [{ path: string; cols: number; rows: number }, Chat]
+  'chat.attach': [{ chat: number; cols: number; rows: number }, { chat: number }]
+  'chat.detach': [{ chat: number }, unknown]
+  'chat.resize': [{ chat: number; cols: number; rows: number }, unknown]
+  'chat.rename': [{ chat: number; title: string }, Chat]
+  'chat.close': [{ chat: number }, unknown]
+  'folder.pin': [{ path: string }, { pinned: string[] }]
+  'folder.unpin': [{ path: string }, { pinned: string[] }]
+  'folder.reorder': [{ pinned: string[] }, { pinned: string[] }]
+  'history.list': [{ folder: string; query?: string; limit?: number }, HistoryItem[]]
+  'history.open': [{ key: string; cols: number; rows: number }, Chat]
+  'copy.keep': [{ chat: number }, Chat]
+  'copy.discard': [{ chat: number }, Chat]
+}
+export type Method = keyof Requests

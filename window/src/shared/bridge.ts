@@ -1,0 +1,41 @@
+import type { CoreEvent, Method, Requests } from './protocol'
+
+export type Theme = 'system' | 'light' | 'dark'
+
+export type Reply<T> = { ok: true; result: T } | { ok: false; code: string; message: string }
+
+export type Connection =
+  | { state: 'connecting' }
+  | { state: 'connected' }
+  /** `problem` is set once the core has failed for long enough to say so. */
+  | { state: 'lost'; problem: string | null }
+
+export type AppEvent =
+  | CoreEvent
+  | { event: 'app.connection'; data: Connection }
+  | { event: 'app.confirmClose'; data: Record<string, never> }
+  | { event: 'app.showChat'; data: { chat: number } }
+  | { event: 'app.maximized'; data: { maximized: boolean } }
+
+/** What the preload puts on `window.app`. */
+export type Bridge = {
+  platform: NodeJS.Platform
+  testing: boolean
+  ready(): Promise<{ connection: Connection; theme: Theme; maximized: boolean }>
+  request<M extends Method>(method: M, params: Requests[M][0]): Promise<Reply<Requests[M][1]>>
+  onEvent(listener: (event: AppEvent) => void): () => void
+  window(action: 'minimize' | 'maximize' | 'close'): void
+  closeAnswer(answer: 'keep' | 'stop' | 'cancel'): void
+  chooseFolder(): Promise<string | null>
+  readClipboard(): Promise<string>
+  writeClipboard(text: string): void
+  openLink(url: string): void
+  setTheme(theme: Theme): void
+  retry(): void
+}
+
+/** Sent over the data port. Terminal bytes are never JSON. */
+export type FromCore = [chat: number, bytes: Uint8Array]
+export type ToCore = [chat: number, bytes: Uint8Array] | { ack: number }
+
+export const PORT_MESSAGE = 'data-port'

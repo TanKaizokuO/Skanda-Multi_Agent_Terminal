@@ -1,0 +1,51 @@
+/** Checks what the page asks for before it reaches the core. Unknown fields are dropped. */
+import { isAbsolute } from 'node:path'
+import type { Method } from '../shared/protocol'
+
+type Check = (value: unknown) => boolean
+
+const id: Check = (v) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 0xffffffff
+const side: Check = (v) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 1000
+const path: Check = (v) => typeof v === 'string' && v.length <= 4096 && !v.includes('\0') && isAbsolute(v)
+const title: Check = (v) => typeof v === 'string' && v.trim().length > 0 && v.length <= 400 && !/[\0-\x1f\x7f]/.test(v)
+const text: Check = (v) => typeof v === 'string' && v.length <= 1000
+const paths: Check = (v) => Array.isArray(v) && v.length <= 1000 && v.every(path)
+const limit: Check = (v) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 1000
+const optional =
+  (check: Check): Check =>
+  (v) =>
+    v === undefined || check(v)
+
+const size = { cols: side, rows: side }
+const chat = { chat: id }
+
+const SHAPES: Record<Method, Record<string, Check>> = {
+  'state.get': {},
+  'settings.setMainFolder': { path },
+  'chat.create': { folder: optional(path), ...size },
+  'folder.open': { path, ...size },
+  'chat.attach': { ...chat, ...size },
+  'chat.detach': chat,
+  'chat.resize': { ...chat, ...size },
+  'chat.rename': { ...chat, title },
+  'chat.close': chat,
+  'folder.pin': { path },
+  'folder.unpin': { path },
+  'folder.reorder': { pinned: paths },
+  'history.list': { folder: path, query: optional(text), limit: optional(limit) },
+  'history.open': { key: text, ...size },
+  'copy.keep': chat,
+  'copy.discard': chat,
+}
+
+export function checkRequest(method: unknown, params: unknown): Record<string, unknown> | null {
+  if (typeof method !== 'string' || !Object.hasOwn(SHAPES, method)) return null
+  if (typeof params !== 'object' || params === null || Array.isArray(params)) return null
+  const clean: Record<string, unknown> = {}
+  for (const [name, check] of Object.entries(SHAPES[method as Method])) {
+    const value = (params as Record<string, unknown>)[name]
+    if (!check(value)) return null
+    if (value !== undefined) clean[name] = value
+  }
+  return clean
+}

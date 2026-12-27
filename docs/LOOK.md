@@ -1,0 +1,23 @@
+# Look: dark glass
+
+Chosen by the owner on 2026-12-27. Reference: `mock/looks/glass.html`, dark theme. Light theme exists and follows the same file.
+
+- **The scene is part of the app.** The mock's dusk wallpaper cannot be assumed on a real desktop, so the window carries its own dusk backdrop behind the title bar and sidebar, already blurred and stored as a static image. This looks the same on every system and costs nothing to draw. Showing the real desktop through the window is an optional setting, off by default.
+- **The terminal is a solid pane.** Never blurred, never transparent.
+- **At most one live blur at a time**, only for a menu, the switcher or a dialog.
+- **Status:** amber dot = needs you. Green tick = finished, ready to keep or discard. Slow arc = working. Pin mark = pinned folder.
+- **Motion:** 120 to 220 ms, transform and opacity only, never delays input, and clicks always land while something moves. Respects reduced motion.
+- **Terminal content is drawn by the shell and the agent.** The app sets the font, spacing, padding and the 16-colour palette; it does not restyle what an agent prints. The highlighted question in the mock is therefore not reproduced inside the terminal: a question shows through the amber dot and the amber line under the top line.
+- Fonts: Inter and JetBrains Mono, bundled with their licences.
+
+## Keys
+The mock used browser-safe keys. The real app must not take keys that shells use (Ctrl+K, Alt+B, Alt+N).
+
+| Action | Linux, Windows | macOS |
+|---|---|---|
+| New chat | Ctrl+Shift+N | Cmd+N |
+| Switcher | Ctrl+Shift+K | Cmd+K |
+| Next / previous chat | Ctrl+Tab / Ctrl+Shift+Tab | same |
+| Hide sidebar | Ctrl+Shift+B | Cmd+B |
+| Close chat | Ctrl+Shift+W | Cmd+W |
+| Copy / paste | Ctrl+Shift+C / V | Cmd+C / V |

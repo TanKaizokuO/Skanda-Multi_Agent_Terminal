@@ -1,0 +1,205 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { answerClose, closeOverlays, confirmPaste, discardChanges } from '../actions'
+import { baseName, tilde } from '../paths'
+import { set, useView, type MenuItem } from '../store'
+import { Mark } from './Mark'
+import { Switcher } from './Switcher'
+
+export function Overlays() {
+  return (
+    <>
+      <Dialogs />
+      <Menu />
+      <Details />
+      <Toast />
+    </>
+  )
+}
+
+/** A dimmed window with one box on it. Clicking the dimness leaves. */
+export function Scrim({ label, className = '', children }: { label: string; className?: string; children: React.ReactNode }) {
+  const box = useRef<HTMLDivElement>(null)
+  return (
+    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && closeOverlays()}>
+      <div
+        ref={box}
+        className={`dialog ${className}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        onKeyDown={(e) => {
+          if (e.key !== 'Tab') return
+          // Focus stays inside the box.
+          const all = [...box.current!.querySelectorAll<HTMLElement>('button, input')]
+          const at = all.indexOf(document.activeElement as HTMLElement)
+          e.preventDefault()
+          all[(at + (e.shiftKey ? -1 : 1) + all.length) % all.length]?.focus()
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  )
+}
+
+function Dialogs() {
+  const dialog = useView((v) => v.dialog)
+  const core = useView((v) => v.core)
+  if (!dialog || !core) return null
+  if (dialog.type === 'switcher') return <Switcher />
+  if (dialog.type === 'close') {
+    const busy = core.chats.filter((c) => c.agent && (c.status === 'working' || c.status === 'needs_you'))
+    return (
+      <Scrim label="Close window">
+        <h2>Agents are still running</h2>
+        <p>What should happen to them when the window closes?</p>
+        <ul>
+          {busy.map((c) => (
+            <li key={c.id}>
+              <Mark chat={c} />
+              {c.title}
+              <span className="faint">
+                · {baseName(c.folder, core.home)}
+                {c.status === 'needs_you' ? ' · waiting for your answer' : ''}
+              </span>
+            </li>
+          ))}
+        </ul>
+        <div className="acts">
+          <button type="button" className="btn" onClick={closeOverlays}>
+            Cancel
+          </button>
+          <button type="button" className="btn" title="Ends every shell, then closes" onClick={() => answerClose('stop')}>
+            Stop them
+          </button>
+          <button type="button" className="btn primary" autoFocus onClick={() => answerClose('keep')}>
+            Keep them running
+          </button>
+        </div>
+      </Scrim>
+    )
+  }
+  if (dialog.type === 'discard') {
+    const chat = core.chats.find((c) => c.id === dialog.chat)
+    if (!chat?.copy) return null
+    const n = chat.copy.filesChanged
+    return (
+      <Scrim label="Discard changes">
+        <h2>
+          Discard {n} changed {n === 1 ? 'file' : 'files'}?
+        </h2>
+        <p>
+          The separate copy is deleted. {baseName(chat.folder, core.home)} stays as it is. This cannot be undone.
+        </p>
+        <div className="acts">
+          <button type="button" className="btn" autoFocus onClick={closeOverlays}>
+            Cancel
+          </button>
+          <button type="button" className="btn danger" onClick={() => void discardChanges(chat.id)}>
+            Discard changes
+          </button>
+        </div>
+      </Scrim>
+    )
+  }
+  return (
+    <Scrim label="Paste several lines">
+      <h2>Paste {dialog.lines} lines?</h2>
+      <p>This program runs each line as soon as it arrives.</p>
+      <pre className="preview">{dialog.text.split(/\r\n?|\n/).slice(0, 6).join('\n').slice(0, 600)}{dialog.lines > 6 ? '\n…' : ''}</pre>
+      <div className="acts">
+        <button type="button" className="btn" autoFocus onClick={closeOverlays}>
+          Cancel
+        </button>
+        <button type="button" className="btn primary" onClick={() => confirmPaste(dialog.text, dialog.chat)}>
+          Paste
+        </button>
+      </div>
+    </Scrim>
+  )
+}
+
+function Menu() {
+  const menu = useView((v) => v.menu)
+  return menu ? <OpenMenu key={`${menu.x},${menu.y}`} {...menu} /> : null
+}
+
+function OpenMenu({ x, y, items }: { x: number; y: number; items: MenuItem[] }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [at, setAt] = useState({ left: x, top: y })
+  useLayoutEffect(() => {
+    const box = ref.current!
+    setAt({ left: Math.max(6, Math.min(x, innerWidth - box.offsetWidth - 6)), top: Math.max(6, Math.min(y, innerHeight - box.offsetHeight - 6)) })
+    box.querySelector('button')?.focus()
+  }, [x, y])
+  return (
+    <div className="away" onMouseDown={(e) => e.target === e.currentTarget && closeOverlays()} onContextMenu={(e) => e.preventDefault()}>
+      <div
+        ref={ref}
+        className="menu"
+        role="menu"
+        style={at}
+        onKeyDown={(e) => {
+          if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+          e.preventDefault()
+          const all = [...ref.current!.querySelectorAll('button')]
+          const i = all.indexOf(document.activeElement as HTMLButtonElement)
+          all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus()
+        }}
+      >
+        {items.map((item) => (
+          <button
+            type="button"
+            role="menuitem"
+            key={item.label}
+            onClick={() => {
+              set({ menu: null })
+              item.run()
+            }}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** What "separate copy" means for this chat. */
+function Details() {
+  const open = useView((v) => v.details)
+  const chat = useView((v) => v.core?.chats.find((c) => c.id === v.current))
+  const home = useView((v) => v.core?.home ?? '')
+  const [at, setAt] = useState({ left: 0, top: 0 })
+  useEffect(() => {
+    const tag = document.querySelector('.copytag')?.getBoundingClientRect()
+    if (open && tag) setAt({ left: Math.min(tag.left, innerWidth - 356), top: tag.bottom + 6 })
+  }, [open])
+  if (!open || !chat?.copy) return null
+  const folder = baseName(chat.folder, home)
+  return (
+    <div className="away" onMouseDown={(e) => e.target === e.currentTarget && closeOverlays()}>
+      <div className="pop" role="dialog" aria-label="Separate copy details" style={at}>
+        <p>
+          This chat works on its own copy of {folder}, so agents do not overwrite each other. Nothing reaches the folder
+          until you press Keep changes.
+        </p>
+        <dl>
+          <dt>Folder</dt>
+          <dd>{tilde(chat.folder, home)}</dd>
+          <dt>Changed</dt>
+          <dd>{chat.copy.filesChanged ? `${chat.copy.filesChanged} files` : 'Nothing yet'}</dd>
+        </dl>
+      </div>
+    </div>
+  )
+}
+
+function Toast() {
+  const toast = useView((v) => v.toast)
+  return (
+    <div className="toasts" aria-live="polite">
+      {toast && <div className="toast">{toast}</div>}
+    </div>
+  )
+}

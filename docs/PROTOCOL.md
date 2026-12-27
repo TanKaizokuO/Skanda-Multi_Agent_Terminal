@@ -1,0 +1,50 @@
+# Protocol, version 1
+
+Transport: Unix domain socket (Linux, macOS), named pipe (Windows). Socket in a user-only (0700) runtime folder.
+
+## Frames
+`u32 LE length` (bytes after this field) + `u8 kind` + body. Maximum frame 8 MiB; a larger or malformed frame closes that connection only.
+
+| kind | direction | body |
+|---|---|---|
+| 0 | both | UTF-8 JSON |
+| 1 | core to window | `u32 LE chat` + raw terminal output |
+| 2 | window to core | `u32 LE chat` + raw input bytes |
+
+JSON is a request `{id, method, params}`, a response `{id, result}` or `{id, error:{code, message}}`, or an event `{event, data}`.
+
+## Types
+```ts
+type Chat = { id: number; key: string /* stable uuid */; title: string; titleSet: boolean;
+  folder: string /* where it is listed */; cwd: string; agent: string | null;
+  status: 'shell' | 'working' | 'needs_you' | 'idle' | 'finished' | 'exited';
+  untouched: boolean; copy: null | { filesChanged: number; ready: boolean }; createdAt: number; lastUsedAt: number }
+type HistoryItem = { key: string; title: string; folder: string; agent: string | null; closedAt: number; outside: boolean }
+type State = { mainFolder: string | null; pinned: string[]; chats: Chat[]; home: string }
+```
+Paths are absolute. Times are Unix milliseconds.
+
+## Requests
+| method | params | result |
+|---|---|---|
+| `hello` | `{protocol: 1}` | `{protocol, version}`; must be first |
+| `state.get` | | `State` |
+| `settings.setMainFolder` | `{path}` | `State` |
+| `chat.create` | `{folder?, cols, rows}` | `Chat`; default is the main folder, always a new shell |
+| `folder.open` | `{path, cols, rows}` | `Chat`; reuses an untouched shell there |
+| `chat.attach` | `{chat, cols, rows}` | `{chat}`, then one kind 1 frame with the replay, then live output |
+| `chat.detach` | `{chat}` | |
+| `chat.resize` | `{chat, cols, rows}` | |
+| `chat.rename` | `{chat, title}` | `Chat` |
+| `chat.close` | `{chat}` | |
+| `folder.pin` / `folder.unpin` | `{path}` | `{pinned}` |
+| `folder.reorder` | `{pinned}` | `{pinned}` |
+| `history.list` | `{folder, query?, limit?}` | `HistoryItem[]`, newest first |
+| `history.open` | `{key, cols, rows}` | `Chat` |
+| `copy.keep` / `copy.discard` | `{chat}` | `Chat` |
+| `core.shutdown` | `{force}` | refuses with `busy` when agents work and `force` is false |
+
+## Events
+`chat.updated {chat: Chat}`, `chat.removed {chat: id}`, `pinned.updated {pinned}`, `history.changed {}`.
+
+Several windows may connect. Events go to all; output goes only to attached ones. A slow window must never block a shell or another window.

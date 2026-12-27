@@ -1,0 +1,1201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Untitled app</title>
+<link rel="icon" href="data:,">
+<style>
+/* ==========================================================================
+   Type and motion. One grid: a 40px margin column and a 56px head line shared
+   by sidebar, top line and terminal. Weight and size do the work of boxes.
+   ========================================================================== */
+:root{
+  --desk:#d9d5cc; --mock:#e9e9e6;
+  --bg:#f7f3ea; --side:#eee9de; --drawer:#e8e2d5; --panel:#fcf9f2; --hover:#e5dfd1; --sel:#ded6c5;
+  --line:#dcd5c6; --line2:#b2aa9b; --text:#181510; --muted:#454039; --faint:#5d574e;
+  --accent:#b83506; --on-accent:#ffffff; --add-bg:#e6ebd6; --add:#35602f; color-scheme:light;
+  --g:40px; --head:56px;
+  --ui:Inter,system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,sans-serif;
+  --display:"Inter Display",Inter,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono",monospace;
+  --ease:cubic-bezier(.2,.75,.2,1);
+}
+@media (prefers-color-scheme:dark){ :root:not([data-theme=light]){
+  --desk:#060605; --mock:#151515;
+  --bg:#11100e; --side:#1a1916; --drawer:#201e1a; --panel:#222019; --hover:#25231f; --sel:#2e2b26;
+  --line:#2f2c27; --line2:#4d483f; --text:#f1ebdf; --muted:#bbb4a7; --faint:#9b9487;
+  --accent:#ff6a36; --on-accent:#1d0d04; --add-bg:#172019; --add:#a3d0a0; color-scheme:dark;
+}}
+:root[data-theme=dark]{
+  --desk:#060605; --mock:#151515;
+  --bg:#11100e; --side:#1a1916; --drawer:#201e1a; --panel:#222019; --hover:#25231f; --sel:#2e2b26;
+  --line:#2f2c27; --line2:#4d483f; --text:#f1ebdf; --muted:#bbb4a7; --faint:#9b9487;
+  --accent:#ff6a36; --on-accent:#1d0d04; --add-bg:#172019; --add:#a3d0a0; color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;display:flex;overflow:hidden;background:var(--desk);color:var(--text);
+  font:13.5px/1.4 var(--ui);font-feature-settings:"cv11","ss01";-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+button,input,textarea{font:inherit;color:inherit;accent-color:var(--text);letter-spacing:inherit}
+button{background:none;border:0;padding:0;cursor:pointer;text-align:left}
+:focus-visible{outline:2px solid var(--text);outline-offset:-2px;border-radius:2px}
+::-webkit-scrollbar{width:6px;height:6px}
+::-webkit-scrollbar-thumb{background:var(--line2);border-radius:3px}
+::selection{background:var(--text);color:var(--bg)}
+svg{width:14px;height:14px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.ic{display:inline-flex}
+kbd{font:500 12px var(--mono);color:var(--faint)}
+code{font:0.9em var(--mono);color:var(--text)}
+.muted{color:var(--muted)} .faint{color:var(--faint)}
+
+/* buttons: solid accent for the main action, plain type for the rest */
+.btn{border-radius:3px;padding:6px 14px;font-weight:600;white-space:nowrap;text-align:center;background:var(--sel);transition:transform .12s var(--ease)}
+.btn:hover{background:var(--line2)}
+.btn:active{transform:translateY(1px) scale(.98)}
+.btn.primary{background:var(--accent);color:var(--on-accent);font-weight:650}
+.btn.primary:hover{background:var(--accent);text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1.5px}
+.btn:focus-visible,.newchat:focus-visible{outline-offset:2px}
+.btn.quiet{background:none;color:var(--muted);padding-inline:10px}
+.btn.quiet:hover{color:var(--text);background:var(--hover)}
+.iconbtn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:3px;color:var(--faint);flex:none}
+.iconbtn:hover{background:var(--sel);color:var(--text)}
+.iconbtn:active{transform:scale(.9)}
+
+/* window */
+#stage{flex:1;min-width:0;position:relative;display:flex;padding:18px}
+#win{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--bg);border-radius:8px;overflow:hidden;
+  box-shadow:0 0 0 1px var(--line),0 18px 44px -12px rgba(0,0,0,.34);position:relative}
+#stage.max{padding:0} #stage.max #win{border-radius:0;box-shadow:none}
+#stage.away #win{opacity:.45}
+#stage.shut #win{visibility:hidden}
+#titlebar{height:30px;flex:none;display:flex;align-items:center;background:var(--side);position:relative;user-select:none}
+#titlebar .t{position:absolute;left:0;right:0;text-align:center;color:var(--faint);font-size:12px;font-weight:500;pointer-events:none}
+#titlebar .wb{margin-left:auto;display:flex;gap:2px;padding-right:6px;position:relative}
+#titlebar .wb button{width:28px;height:22px}
+#appbody{flex:1;display:flex;min-height:0}
+
+/* sidebar */
+#side{width:276px;flex:none;display:flex;flex-direction:column;background:var(--side);min-height:0;user-select:none;overflow:hidden}
+#grip{width:7px;margin:0 -3px 0 -4px;cursor:col-resize;z-index:2;flex:none}
+#grip:hover,#grip.on{background:var(--line2)}
+.newchat{display:flex;align-items:baseline;flex:none;height:var(--head);padding:16px 18px 0 var(--g);position:relative;line-height:24px;
+  font:700 19px/24px var(--display);letter-spacing:-.015em}
+.newchat .ic{position:absolute;left:10px;top:17px;width:22px;height:22px;align-items:center;justify-content:center;
+  background:var(--accent);color:var(--on-accent);border-radius:3px;transition:transform .14s var(--ease)}
+.newchat .ic svg{width:14px;height:14px;stroke-width:2.2}
+.newchat:hover .ic{transform:scale(1.12)}
+.newchat:active .ic{transform:scale(.9)}
+.newchat kbd{margin-left:auto}
+.folders{flex:1 1 auto;overflow:auto;padding:4px 0 12px;min-height:96px;position:relative}
+.group{margin-bottom:10px}
+.sep{height:10px}
+
+/* folder names: large. pinned = heavy ink with a tab in the margin; the rest light */
+.fhead{display:flex;align-items:center;position:relative;z-index:1;padding-right:8px}
+.fname{flex:1;min-width:0;padding:1px 6px 3px var(--g);font:300 22px/29px var(--display);letter-spacing:-.018em;color:var(--muted);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transform-origin:var(--g) 60%;transition:transform .12s var(--ease)}
+.group.pinned .fname{font-size:23px;font-weight:750;letter-spacing:-.03em;color:var(--text)}
+.fname:hover{color:var(--text)}
+.fname:active{transform:scale(.97)}
+.group.pinned .fhead::before{content:"";position:absolute;left:14px;top:50%;width:14px;height:4px;margin-top:-1px;background:var(--text)}
+.fhead::after{content:"+";position:absolute;left:14px;top:50%;margin-top:-15px;font:300 26px/28px var(--display);color:var(--accent);
+  opacity:0;transform:translateX(-6px);transition:opacity .12s,transform .14s var(--ease);pointer-events:none}
+.fhead:has(.fname:hover)::after,.fhead:has(.fname:focus-visible)::after{opacity:1;transform:none}
+.fhead:has(.fname:hover)::before,.fhead:has(.fname:focus-visible)::before{opacity:0}
+.fhead .iconbtn,.row .iconbtn{opacity:0}
+.fhead:hover .iconbtn,.fhead:focus-within .iconbtn,.row:hover .iconbtn,.row:focus-within .iconbtn{opacity:1}
+.fhead.dragover{box-shadow:0 -3px 0 var(--text)}
+
+/* chat rows: small and clear. the current one gets a band and a thick ink edge that slides */
+.bar{position:absolute;left:0;right:0;top:0;height:0;z-index:0;background:var(--sel);box-shadow:inset 4px 0 0 var(--text);pointer-events:none;transform-origin:top}
+.row{display:flex;align-items:center;position:relative;z-index:1}
+.row::before{content:"";position:absolute;inset:0;background:var(--hover);opacity:0;z-index:-1;transition:opacity .12s}
+.row:not(.sel):hover::before{opacity:1}
+.row.travel{z-index:3}
+.row.travel::before{opacity:1;background:var(--sel)}
+.row .open{flex:1;min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;column-gap:8px;padding:4px 16px 4px var(--g);position:relative;
+  color:var(--muted);line-height:20px;transition:transform .1s var(--ease)}
+.row .open:active{transform:translateY(1px)}
+.row:hover .open,.row.sel .open{color:var(--text)}
+.row .iconbtn{position:absolute;right:8px;top:2px}
+.row:hover .open,.row:focus-within .open{padding-right:38px}
+.row .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 0 auto;max-width:calc(100% - 16px)}
+.row.sel .nm{font-weight:700}
+.row .in{font-size:12px;color:var(--faint);white-space:nowrap;flex:1 1 0;min-width:0;text-align:right;overflow:hidden;text-overflow:ellipsis}
+.row .doing{flex:0 0 100%;min-width:0;font:12px/17px var(--mono);color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* status, without words: a disc needs you; a tick is finished; a turning arc works */
+.mark{position:absolute;left:17px;top:9px;width:10px;height:10px;flex:none;pointer-events:none}
+.mark.needs{background:var(--accent);border-radius:50%;animation:breathe 2.4s ease-in-out infinite}
+.mark.ready{left:18px;top:7px;width:7px;height:12px;border:solid var(--accent);border-width:0 3px 3px 0;transform:rotate(45deg)}
+.mark.working{border-radius:50%;border:1.5px solid var(--faint);border-right-color:transparent;border-top-color:transparent;animation:turn 1.1s linear infinite}
+@keyframes breathe{50%{transform:scale(.68);opacity:.75}}
+@keyframes turn{to{transform:rotate(360deg)}}
+
+/* history: a drawer on its own ground */
+.history[data-open=true]{min-height:128px}
+.history{flex:0 1.5 auto;display:flex;flex-direction:column;max-height:44%;min-height:44px;background:var(--drawer);padding:8px 0;position:relative;z-index:2}
+.hhead{display:flex;align-items:baseline;width:100%;padding:3px 12px 3px var(--g);position:relative;color:var(--muted);flex:none}
+.hhead:hover{color:var(--text);background:var(--hover)}
+.hhead .ic{position:absolute;left:15px;top:50%;margin-top:-7px}
+.hhead > span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hw{font:700 17px/24px var(--display);letter-spacing:-.012em;color:var(--text)}
+.hf{color:var(--faint);font-size:12.5px}
+.search{display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line2);color:var(--faint);flex:none;position:relative}
+.search input{border:0;background:none;outline:0;width:100%;padding:5px 0;color:var(--text)}
+.search input::placeholder,#cmd::placeholder,textarea::placeholder{color:var(--faint)}
+.search:focus-within{border-color:var(--text);box-shadow:0 1px 0 var(--text)}
+.history .search{margin:2px 16px 6px var(--g)}
+.history .search .ic{position:absolute;left:-25px}
+.hlist{overflow:auto;min-height:0}
+.hrow{display:flex;width:100%;gap:10px;align-items:baseline;padding:4px 16px 4px var(--g);position:relative}
+.hrow:hover{background:var(--hover)}
+.hrow:active{transform:translateY(1px)}
+.hrow .nm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hrow .sub{display:block;font-size:12px;color:var(--faint);overflow:hidden;text-overflow:ellipsis}
+.hrow .age{font:12px var(--mono);color:var(--faint);flex:none}
+.history .hlist .hhead{margin-top:8px;font-weight:600;font-size:12.5px;padding-block:5px}
+.empty{padding:4px 16px 4px var(--g);color:var(--faint);font-size:12.5px}
+
+/* top line: one slim line, title set in display, everything on one baseline */
+#main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
+#topline{height:var(--head);flex:none;display:flex;align-items:baseline;gap:14px;padding:16px 16px 0 var(--g);white-space:nowrap;min-width:0;position:relative;line-height:24px}
+#topline::after{content:"";position:absolute;left:var(--g);right:16px;bottom:4px;height:2px;background:var(--accent);opacity:0;transform:scaleX(0);transform-origin:left}
+#topline.ready::after{opacity:1;transform:none;animation:rule .22s var(--ease)}
+@keyframes rule{from{transform:scaleX(0)}}
+#topline > .iconbtn{margin-left:-30px;margin-right:-8px;align-self:flex-start}
+#topline .name{font:700 20px/24px var(--display);letter-spacing:-.018em;overflow:hidden;text-overflow:ellipsis;min-width:90px;flex:0 1 auto}
+#topline .path{font:12.5px/24px var(--mono);color:var(--faint);overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 6 auto}
+.copytag{font-size:12.5px;font-weight:550;color:var(--muted);flex:none;text-decoration:underline dotted;text-underline-offset:4px;text-decoration-thickness:1.5px;padding:0 2px}
+.copytag:hover,.copytag[aria-expanded=true]{color:var(--text);text-decoration-style:solid}
+.note{color:var(--faint);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1 1 0}
+.review{margin-left:auto;display:flex;align-items:baseline;gap:6px;flex:none}
+.review .count{color:var(--muted);font-weight:550;margin-right:8px}
+.review .count b{font:800 22px/24px var(--display);color:var(--accent);letter-spacing:-.02em;margin-right:1px;font-variant-numeric:tabular-nums}
+.review .btn{padding:3px 14px}
+
+/* terminal */
+#term{flex:1;overflow:auto;padding:14px 24px 22px var(--g);font:13.5px/1.75 var(--mono);font-variant-ligatures:none;cursor:text;color:var(--text)}
+.ln{white-space:pre-wrap;overflow-wrap:anywhere;min-height:1.75em}
+.ln b{font-weight:700}
+.ln.head{margin:10px 0 8px;color:var(--faint)} .ln.head b{color:var(--text);font-weight:800}
+.ln.cmd{color:var(--muted)} .ln.cmd .pp{color:var(--faint)} .ln.cmd .ds{color:var(--faint)} .ln.cmd .tx{color:var(--text);font-weight:600}
+.ln.you{font-weight:700;margin:6px 0 10px;text-indent:-2ch}
+.ln.dim{color:var(--faint)}
+.ln.dim.tool{text-indent:-2ch;padding-left:0} .ln.tool b{color:var(--muted);font-weight:600}
+.ln.del,.ln.add{text-indent:-2ch;margin:0 -22px;padding:0 22px}
+.ln.del{color:var(--faint)}
+.ln.add{background:var(--add-bg)} .ln.add b{color:var(--add)}
+.ln.q{position:relative;margin:12px 0;font-weight:600}
+.ln.q::before{content:"";position:absolute;left:calc(-1 * var(--g) + 18px);top:4px;bottom:4px;width:4px;background:var(--accent)}
+.ln.q b{color:var(--accent);font-weight:800}
+#promptline{display:flex;gap:1ch;align-items:baseline;margin-top:6px}
+#promptline.agent{margin-left:-2ch}
+#ps{color:var(--faint);white-space:nowrap;font-weight:700}
+#promptline.agent #ps{color:var(--text)}
+#cmd{flex:1;min-width:120px;border:0;outline:0;background:none;padding:0;caret-color:var(--text);font:inherit}
+
+/* first launch and empty state: a title page, set on the same margin */
+.blank{flex:1;min-width:0;min-height:0;overflow:auto;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-end;padding:32px var(--g) 9%}
+.blank h1{font:780 clamp(44px,5.6vw,76px)/.98 var(--display);letter-spacing:-.045em;margin:0 0 22px;max-width:11ch}
+.blank p{margin:0;color:var(--muted);font-size:17px;line-height:1.6;max-width:30em}
+.blank .go{display:flex;align-items:baseline;gap:18px;margin-top:30px}
+.blank .btn.primary{font-size:17px;padding:11px 24px}
+.caret{display:inline-block;width:.34em;height:.78em;margin-left:.12em;background:var(--text);vertical-align:-.04em;animation:blink 1.1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.blank.first{justify-content:safe center;padding:32px clamp(var(--g),11%,180px)}
+.first .opts{min-width:min(420px,100%);margin:28px 0 8px}
+.opt{display:flex;align-items:baseline;position:relative;padding:6px 0 6px 34px;cursor:pointer}
+.opt input{appearance:none;position:absolute;left:0;top:17px;width:14px;height:14px;margin:0;border:2px solid var(--line2);border-radius:50%;cursor:pointer}
+.opt input:checked{border-color:var(--text);background:var(--text);box-shadow:inset 0 0 0 3px var(--bg)}
+.opt input:focus-visible{outline:2px solid var(--text);outline-offset:3px}
+.opt .big{display:block;font:300 27px/36px var(--display);letter-spacing:-.02em;color:var(--muted)}
+.opt:hover .big{color:var(--text)}
+.opt input:checked + span .big{font-weight:750;letter-spacing:-.03em;color:var(--text)}
+.opt .small{display:block;font-size:12.5px;color:var(--faint)}
+.first .search{margin:4px 0 8px 34px}
+.first .search input{font:400 17px var(--mono)}
+.first p[role=alert]{color:var(--accent);font-size:14px;font-weight:600;margin-top:8px}
+.first > .btn{margin-top:20px}
+
+/* overlays */
+#layer:empty{display:none}
+.scrim{position:absolute;inset:30px 0 0;background:rgba(12,10,7,.46);display:flex;align-items:flex-start;justify-content:center;padding-top:12vh;z-index:5}
+.dialog{background:var(--panel);border-radius:6px;width:min(480px,90%);padding:30px 32px 24px;box-shadow:0 0 0 1px var(--line),0 30px 70px -18px rgba(0,0,0,.55)}
+.dialog h2{font:750 28px/1.12 var(--display);letter-spacing:-.03em;margin:0 0 12px;text-wrap:balance}
+.dialog p{margin:0 0 18px;color:var(--muted);font-size:14.5px;line-height:1.55}
+.dialog ul{margin:0 -32px 24px;padding:0;list-style:none}
+.dialog li{position:relative;padding:4px 32px;font:650 17px/24px var(--display);letter-spacing:-.01em}
+.dialog li .faint{font:400 13px var(--ui);letter-spacing:0}
+.dialog li .mark{left:13px;top:11px;width:8px;height:8px}
+.dialog li .mark.working{width:10px;height:10px;top:10px;left:12px}
+.dialog .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.dialog .acts .btn{padding:8px 16px}
+.dialog.sw{padding:8px 0;width:min(640px,92%)}
+.sw .search{margin:8px 24px 10px var(--g);border-bottom-width:2px;border-color:var(--text);box-shadow:none}
+.sw .search .ic{position:absolute;left:-27px}
+.sw .search input{font:300 24px/34px var(--display);letter-spacing:-.018em;padding:4px 0 8px}
+.sw .res{max-height:min(360px,46vh);overflow:auto;position:relative}
+.res .hrow{z-index:1;padding:6px 24px 6px var(--g);gap:0;color:var(--muted)}
+.res .hrow:hover:not(.on){background:var(--hover)}
+.res .hrow.on{color:var(--text)}
+.res .kind{font-size:12px;color:var(--faint);width:66px;flex:none}
+.res .nm{font:550 16px/24px var(--display);letter-spacing:-.008em}
+.res .on .nm{font-weight:750}
+.res .age{font:12px var(--mono);max-width:66%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-left:12px}
+.res .empty{padding-block:10px}
+.pop,.menu{position:fixed;background:var(--panel);border-radius:5px;box-shadow:0 0 0 1px var(--line),0 18px 44px -12px rgba(0,0,0,.45);z-index:20;transform-origin:top left}
+.menu{padding:6px 0;min-width:200px}
+.menu .mtitle{font:750 17px/24px var(--display);letter-spacing:-.018em;padding:6px 20px 8px;max-width:280px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.menu button{display:block;width:100%;padding:6px 20px;color:var(--muted)}
+.menu button:hover,.menu button:focus-visible{background:var(--sel);color:var(--text);outline:0;box-shadow:inset 4px 0 0 var(--text)}
+.pop{width:430px;padding:18px 20px}
+.pop p{margin:0 0 14px;color:var(--text);line-height:1.55}
+.pop dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:7px 16px;font:12px/1.6 var(--mono)}
+.pop dt{color:var(--faint);font-family:var(--ui)} .pop dd{margin:0;overflow-wrap:anywhere;color:var(--muted)}
+
+/* outside the window */
+#outside:empty{display:none}
+.notice{position:absolute;top:26px;right:30px;width:330px;background:var(--panel);border-radius:8px;padding:14px 18px 15px var(--g);box-shadow:0 0 0 1px var(--line),0 20px 50px -12px rgba(0,0,0,.5);z-index:8}
+.notice > span{display:block}
+.notice .app{font-size:12px;color:var(--faint);margin-bottom:3px}
+.notice .what{font:400 18px/24px var(--display);letter-spacing:-.015em}
+.notice .what b{font-weight:750}
+.notice .muted{font-size:13px;margin-top:3px}
+.notice .mark{left:16px;top:42px;width:10px;height:10px}
+.notice .mark.ready{left:17px;top:39px;width:7px;height:12px}
+.back{position:absolute;left:50%;bottom:40px;transform:translateX(-50%);z-index:7;background:var(--panel);border-radius:8px;padding:16px 22px;text-align:center;box-shadow:0 0 0 1px var(--line),0 16px 40px -12px rgba(0,0,0,.4);width:max-content;max-width:90%}
+.back p{margin:0 0 12px}
+#stage.shut .back{bottom:45%}
+
+/* mock controls: deliberately plain, not part of the app */
+#mock{width:272px;flex:none;overflow:auto;background:var(--mock);border-left:1px dashed var(--line2);padding:12px 14px 20px;font:13px/1.4 system-ui,sans-serif;font-feature-settings:normal}
+#mock.closed{width:40px;padding:12px 7px}
+#mock.closed .inner{display:none}
+.mhead{display:flex;align-items:center;gap:8px;font-weight:600}
+.mhead button{margin-left:auto}
+#mock.closed .mhead{justify-content:center} #mock.closed .mhead>span{display:none} #mock.closed .mhead button{margin:0}
+#mock h3{font-size:13px;margin:16px 0 6px}
+#mock p{margin:6px 0;color:var(--muted)}
+#mock .btn{border:1px solid var(--line2);border-radius:6px;background:transparent;font-weight:400}
+#mock .btn:hover{background:var(--hover)}
+.grid{display:flex;flex-wrap:wrap;gap:6px}
+.grid .btn{padding:3px 9px}
+#mock .btn[aria-pressed=true]{background:var(--text);color:var(--bg);border-color:var(--text)}
+#mock ol{margin:0;padding-left:18px;color:var(--muted)} #mock li{margin-bottom:5px}
+#mock textarea{width:100%;height:130px;margin-top:6px;background:var(--bg);border:1px solid var(--line2);border-radius:6px;padding:6px}
+#mock kbd{font:12px system-ui,sans-serif;border:1px solid var(--line2);border-radius:4px;padding:0 4px;color:inherit}
+
+/* notes */
+body.noting #stage,body.noting #stage *{cursor:crosshair}
+.pin{position:fixed;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;background:var(--text);color:var(--bg);font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;z-index:40;border:2px solid var(--bg);text-align:center}
+.notebox{position:fixed;width:250px;background:var(--bg);border:1px solid var(--text);border-radius:8px;padding:8px;z-index:41;box-shadow:0 10px 30px rgba(0,0,0,.3)}
+.notebox textarea{width:100%;height:70px;background:var(--bg);border:1px solid var(--line2);border-radius:5px;padding:5px;resize:vertical}
+.notebox div{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:6px}
+.notebox small{font-size:12px;color:var(--faint);display:block;margin-bottom:4px;overflow-wrap:anywhere}
+
+@media (max-width:1000px){ #stage{padding:10px} #side{max-width:230px} #topline .note,#topline.ready .path{display:none} #topline{gap:8px} .review{gap:0} .review .count{margin-right:4px} .review .btn.quiet{padding-inline:8px} .fname,.group.pinned .fname{font-size:20px} }
+@media (max-width:760px){ #side,#grip{display:none} #topline > .iconbtn{margin-left:-30px} }
+@media (prefers-reduced-motion:reduce){ *,*::before,*::after{animation:none!important;transition:none!important} }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <div id="win">
+    <div id="titlebar" data-region="Title bar"><span class="t">Untitled app</span><span class="wb" id="wb"></span></div>
+    <div id="appbody">
+      <nav id="side" aria-label="Chats" data-region="Sidebar"></nav>
+      <div id="grip" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize sidebar (left and right arrows)"></div>
+      <main id="main">
+        <div id="topline" data-region="Top line"></div>
+        <div id="term" data-region="Terminal">
+          <div id="out" aria-live="polite"></div>
+          <div id="promptline"><span id="ps"></span><input id="cmd" autocomplete="off" spellcheck="false" aria-label="Terminal input"></div>
+        </div>
+        <div id="blank"></div>
+      </main>
+    </div>
+    <div id="layer"></div>
+  </div>
+  <div id="outside"></div>
+</div>
+<aside id="mock" aria-label="Mock controls" data-region="Mock controls"></aside>
+<div id="floating"></div>
+<div id="notes"></div>
+
+<script>
+"use strict";
+/* ---------- fake file system ---------- */
+const HOME = '/home/you', ROOT = HOME + '/Code/projects';
+const FS = {home:{you:{Documents:{}, Downloads:{}, Code:{scratch:{}, projects:{
+  Acme_App:{Acme_Backend:{src:{orders:{'accept.ts':0,'sync.ts':0}, notify:{'push.ts':0}}, 'package.json':0},
+               Acme_Mobile:{lib:{sync:{'order_queue.dart':0}}, 'pubspec.yaml':0}, 'README.md':0},
+  '2048_Game':{assets:{}, 'index.html':0, 'styles.css':0},
+  Crack_DSA:{problems:{}, sandbox:{'runner.py':0}, tests:{}, 'README.md':0},
+  PayFlow:{backend:{src:{'auth.ts':0,'webhooks.ts':0}, tests:{}, 'package.json':0}, 'README.md':0},
+  Nakama:{agent:{'loop.py':0}, 'pyproject.toml':0, 'README.md':0}
+}}}}};
+const KNOWN = ['Acme_App','Acme_App/Acme_Backend','Acme_App/Acme_Mobile','2048_Game','Crack_DSA','PayFlow','Nakama'];
+
+const nodeAt = p => p.split('/').filter(Boolean).reduce((n,s) => n && typeof n === 'object' && Object.hasOwn(n,s) ? n[s] : undefined, FS);
+const isDir = p => typeof nodeAt(p) === 'object';
+function resolve(cwd, arg){
+  if (!arg || arg === '~') return HOME;
+  const raw = arg.startsWith('~/') ? HOME + arg.slice(1) : arg.startsWith('/') ? arg : cwd + '/' + arg;
+  const out = [];
+  for (const s of raw.split('/')) if (s === '..') out.pop(); else if (s && s !== '.') out.push(s);
+  return '/' + out.join('/');
+}
+const short = p => p === HOME || p.startsWith(HOME + '/') ? '~' + p.slice(HOME.length) : p;
+const base = p => p === HOME ? '~' : p === '/' ? '/' : p.split('/').pop();
+const within = (p, a) => p === a || p.startsWith(a === '/' ? '/' : a + '/');
+
+/* ---------- state: one plain object ---------- */
+let S, uid = 0, dragging = null;
+const P = rel => rel ? ROOT + '/' + rel : ROOT;
+const L = (t, c='') => ({t, c});
+const head = (agent, cwd) => L(`${agent} · agent in ${short(cwd)}`, 'head');
+
+function mkChat(cwd, extra){
+  return {id:'c' + (++uid), name:'Shell', agent:null, inAgent:false, cwd, home:null, lines:[], state:'idle', touched:false, named:false, copy:null, draft:'', run:null, ...extra};
+}
+function seeded(folder, agent, name, state, body){
+  return mkChat(P(folder), {name, agent, inAgent:true, home:P(folder), state, touched:true, named:true,
+    lines:[L(`~/Code/projects $ cd ${folder}`,'cmd'), L(`${short(P(folder))} $ ${agent}`,'cmd'), head(agent, P(folder)), ...body]});
+}
+function initialState(){
+  const sync = seeded('Acme_App','claude','Fix order sync','needs',[
+    L('> orders placed offline sometimes never reach the server. fix order sync','you'),
+    L('  Reading Acme_Mobile/lib/sync/order_queue.dart','dim'), L('  Reading Acme_Backend/src/orders/sync.ts','dim'),
+    L('  Searching for "markSynced"   3 results','dim'), L(''),
+    L('The queue marks an order as synced before the server answers, so a dropped connection loses it. It should mark the order only after the server says yes, and retry otherwise.'), L(''),
+    L('  order_queue.dart','dim'), L('-   await db.markSynced(order.id);','del'), L('-   await api.send(order);','del'),
+    L('+   final res = await api.send(order);','add'), L('+   if (res.ok) await db.markSynced(order.id);','add'), L(''),
+    L('  Running tests   18 passed','dim'), L(''),
+    L('A retry can create the same order twice if the first reply was only slow. To stop that, the server needs a unique key per order.\nAdd the key to Acme_Backend, with a database migration? (y/n)','q')]);
+  const push = seeded('Acme_App/Acme_Backend','codex','Push alerts','working',[
+    L('> send a push alert to the shop when a new order is accepted','you'),
+    L('  Reading src/notify/push.ts','dim'), L('  Editing src/orders/accept.ts','dim'), L('  Running tests','dim')]);
+  const land = seeded('2048_Game','claude','Landing page','idle',[
+    L('> make the top section shorter and keep the sign-up button visible without scrolling','you'),
+    L('  Editing index.html','dim'), L('  Editing styles.css','dim'), L(''),
+    L('Done. The sign-up button now shows without scrolling on a 1366×768 screen.')]);
+  const sand = seeded('Crack_DSA','codex','Sandbox tests','idle',[
+    L('> add tests for the sandbox runner: time limit and memory limit','you'),
+    L('  Reading sandbox/runner.py','dim'), L('  Writing tests/test_limits.py','dim'), L('  Running tests   12 passed','dim'), L(''),
+    L('Done. Both limits are now tested, and one bug in the memory check is fixed.')]);
+  sand.copy = makeCopy(sand, P('Crack_DSA'));
+  Object.assign(sand.copy, {ready:true, files:['sandbox/runner.py','tests/test_limits.py','tests/conftest.py','README.md']});
+
+  const H = (name, folder, age, agent='claude', outside=false) => ({id:'h' + (++uid), name, folder:folder === null ? ROOT : P(folder), age, agent, outside, chat:null});
+  return {
+    main: ROOT, screen:'app', chats:[sync, push, land, sand], current:sync.id,
+    pinned:[P('Acme_App'), P('2048_Game')],
+    history:[
+      H('Add two-pointer problems','Crack_DSA','2h'), H('Stock count screen','Acme_App/Acme_Mobile','1d','codex'),
+      H('Retry failed webhooks','PayFlow/backend','2d'), H('Delivery slot rules','Acme_App','2d'),
+      H('Compare date libraries',null,'3d','codex'), H('OTP login expiry','Acme_App/Acme_Backend','4d'),
+      H('Tool call loop guard','Nakama','5d'), H('Invoice PDF layout','PayFlow','6d','codex'),
+      H('Contact form spam','2048_Game','8d'), H('Back up every folder',null,'9d'),
+      H('README for Nakama','Nakama','2w','codex'), H('Refund status page','PayFlow','3w'),
+      H('Order list pagination','Acme_App/Acme_Backend','1d','claude',true), H('Why is the build slow','PayFlow','3d','codex',true),
+      H('Graph practice plan','Crack_DSA','6d','claude',true), H('Dark mode for site','2048_Game','2w','codex',true)],
+    histOpen:true, outsideOpen:false, histQuery:'',
+    sidebarHidden:false, menu:null, pop:null, dialog:null, away:false, notice:null, stopped:false, max:false,
+    cmds:[], cmdAt:null, firstChoice:ROOT, firstPath:'', firstError:''
+  };
+}
+/* mock-only preferences and notes survive reset */
+const UI = {theme:'system', mockOpen:window.innerWidth >= 1150, noting:false, notes:[], openNote:null, copyMsg:'', copyText:null, armDelete:false};
+const STORE = 'untitled-mock-notes';
+try { UI.notes = JSON.parse(localStorage.getItem(STORE)) || []; } catch (e) { UI.notes = []; }
+const saveNotes = () => { try { localStorage.setItem(STORE, JSON.stringify(UI.notes)); } catch (e) { UI.copyMsg = 'Notes cannot be saved in this browser. Copy them before closing.'; } };
+
+/* ---------- derived ---------- */
+const cur = () => S.chats.find(c => c.id === S.current) || null;
+const byId = id => S.chats.find(c => c.id === id);
+const folderOf = c => c.home || c.cwd;
+const needsYou = c => c.state === 'needs' || !!(c.copy && c.copy.ready);
+const running = () => S.chats.filter(c => c.inAgent && (c.state === 'working' || c.state === 'needs'));
+function groupOf(f){
+  if (f === S.main) return f;
+  const pinned = S.pinned.filter(p => p !== S.main && within(f, p)).sort((a,b) => b.length - a.length)[0];
+  if (pinned) return pinned;
+  const outer = S.chats.map(folderOf).filter(o => within(f, o) && !within(S.main, o)).sort((a,b) => a.length - b.length)[0];
+  return outer || f;
+}
+function groups(){
+  const map = new Map(S.pinned.map(p => [p, []]));
+  for (const c of S.chats){ const g = groupOf(folderOf(c)); if (!map.has(g)) map.set(g, []); map.get(g).push(c); }
+  return [...map].map(([path, chats]) => ({path, chats, pinned:S.pinned.includes(path)}));
+}
+const ordered = () => groups().flatMap(g => g.chats);
+const groupLabel = (p, pinned) => !pinned && p !== S.main && within(p, S.main) ? p.slice(S.main.length + 1) : base(p);
+
+/* ---------- actions ---------- */
+function go(id){
+  S.current = id; S.cmdAt = null; S.menu = S.pop = S.dialog = null;
+  render(); focusCmd();
+}
+const focusCmd = () => { if (S.screen === 'app' && cur() && !S.dialog) $('#cmd').focus({preventScroll:true}); };
+function newChatIn(folder){
+  let c = S.chats.find(x => !x.touched && x.cwd === folder);
+  if (!c){ c = mkChat(folder); S.chats.push(c); }
+  go(c.id);
+}
+function closeChat(id){
+  const c = byId(id); if (!c) return;
+  const order = ordered(), i = order.indexOf(c);
+  const mates = groups().find(g => g.chats.includes(c)).chats, m = mates.indexOf(c), mate = mates[m + 1] || mates[m - 1];
+  c.run = null;
+  S.chats.splice(S.chats.indexOf(c), 1);
+  if (c.touched){
+    if (c.state === 'working'){ c.state = 'idle'; c.lines.push(L('Stopped when the chat was closed.','dim')); }
+    S.history.unshift({id:'h' + (++uid), name:c.name, folder:folderOf(c), age:'now', agent:c.agent, outside:false, chat:c});
+  }
+  if (S.current === id){ const n = mate || order[i + 1] || order[i - 1]; S.current = n ? n.id : null; }
+  render(); focusCmd();
+}
+function resume(hid){
+  const h = S.history.find(x => x.id === hid); if (!h) return;
+  S.history.splice(S.history.indexOf(h), 1);
+  let c = h.chat;
+  if (c){
+    c.cwd = h.folder;
+    if (c.agent){ c.inAgent = true; c.lines.push(L('Resumed the conversation.','dim')); }
+  } else {
+    const agent = h.agent || 'claude';
+    c = mkChat(h.folder, {name:h.name, agent, inAgent:true, home:h.folder, touched:true, named:true});
+    c.lines = [head(agent, h.folder), L(`Resumed “${h.name}” from ${h.age} ago.`,'dim'),
+      L(`> ${h.name.toLowerCase()}`,'you'), L('  Editing 2 files','dim'), L('  Running tests   passed','dim'),
+      L('That part is finished. Tell me what to do next.')];
+  }
+  S.chats.push(c);
+  if (c.inAgent && !c.copy) c.copy = copyIfTaken(c, c.cwd);
+  go(c.id);
+}
+function makeCopy(c, folder){
+  const slug = (c.named ? c.name : base(folder) + ' ' + c.id).toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+  return {folder, slug, files:[], ready:false};
+}
+function copyIfTaken(c, folder){
+  const taken = folder !== S.main && S.chats.some(o => o !== c && o.inAgent && o.cwd === folder);
+  return taken ? makeCopy(c, folder) : null;
+}
+function pinToggle(path){
+  const i = S.pinned.indexOf(path);
+  if (i < 0) S.pinned.push(path); else S.pinned.splice(i, 1);
+  S.menu = null; render();
+}
+function movePin(from, to, after){
+  if (from === to) return;
+  S.pinned.splice(S.pinned.indexOf(from), 1);
+  S.pinned.splice(S.pinned.indexOf(to) + (after ? 1 : 0), 0, from);
+  S.menu = null; render();
+}
+
+/* ---------- simulated agent ---------- */
+const FILES = {Acme_Backend:['src/orders/accept.ts','src/orders/sync.ts'], Acme_Mobile:['lib/sync/order_queue.dart','pubspec.yaml'],
+  PayFlow:['backend/src/auth.ts','backend/tests/auth.test.ts'], '2048_Game':['index.html','styles.css'],
+  Crack_DSA:['sandbox/runner.py','tests/test_limits.py'], Nakama:['agent/loop.py','README.md']};
+const mentioned = text => KNOWN.map(P).filter(p => within(p, S.main) && p !== S.main &&
+  new RegExp('(^|[^A-Za-z0-9_])' + base(p) + '($|[^A-Za-z0-9_])','i').test(text)).sort((a,b) => base(b).length - base(a).length)[0];
+function titleFrom(text){
+  let t = text.trim().replace(/\s+/g,' ').replace(/\s+(in|on|for) [\w\/]*(_|PayFlow|Nakama)[\w\/]*$/i,'');
+  if (t.length > 30) t = t.slice(0,30).replace(/\s+\S*$/,'') + '…';
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+function startAgent(c, agent){
+  c.agent = agent; c.inAgent = true; c.state = 'idle';
+  c.lines.push(head(agent, c.cwd), L('Describe a task. Type /exit to go back to the shell.','dim'));
+  if (!c.copy) c.copy = copyIfTaken(c, c.cwd);
+}
+function submitTask(c, text){
+  c.lines.push(L('> ' + text,'you'));
+  if (!c.named){ c.name = titleFrom(text); c.named = true; if (c.copy) c.copy.slug = makeCopy(c, c.copy.folder).slug; }
+  const target = c.cwd === S.main ? mentioned(text) : null;
+  if (target){
+    c.lines.push(L('Moving to ' + base(target)));
+    c.cwd = target;
+    if (!c.copy) c.copy = copyIfTaken(c, target);
+  }
+  if (!c.home) c.home = c.cwd;
+  if (c.copy) c.copy.ready = false;
+  const files = FILES[base(c.cwd)] || ['notes.md','main.py'];
+  const risky = /upgrade|delete|remove|migrat|rename|deploy|publish/i.test(text);
+  const steps = [L('  Reading ' + files[0],'dim'), L('  Reading ' + files[1],'dim'), L('  Editing ' + files[0],'dim')];
+  if (risky) run(c, steps, x => ask(x, 'This changes more than the task first suggested, and may be hard to undo.\nGo ahead? (y/n)'));
+  else run(c, [...steps, L('  Editing ' + files[1],'dim'), L('  Running tests   24 passed','dim')], x => finish(x, files));
+}
+function run(c, steps, end){
+  const token = {}; c.run = token; c.state = 'working';
+  let i = 0;
+  const tick = () => {
+    if (c.run !== token || !S.chats.includes(c)) return;
+    if (i < steps.length) c.lines.push(steps[i++]); else { c.run = null; end(c); }
+    render();
+    if (c.run === token) setTimeout(tick, 700);
+  };
+  setTimeout(tick, 600);
+}
+function ask(c, q){
+  c.state = 'needs'; c.lines.push(L(q,'q'));
+  if (S.away || S.screen === 'closed') S.notice = c.id;
+}
+function finish(c, files){
+  c.state = 'idle'; c.lines.push(L(''));
+  if (c.copy){
+    c.copy.files = [...new Set([...c.copy.files, ...files])]; c.copy.ready = true;
+    c.lines.push(L(`Done. ${c.copy.files.length} files changed in a separate copy. ${base(c.copy.folder)} is unchanged until you keep them.`));
+  } else c.lines.push(L(`Done. ${files.length} files changed and the tests pass.`));
+}
+function answer(c, text){
+  c.lines.push(L('> ' + text,'you'));
+  const a = text.trim().toLowerCase();
+  if (a === 'y' || a === 'yes'){
+    const files = FILES[base(c.cwd)] || ['Acme_Mobile/lib/sync/order_queue.dart','Acme_Backend/src/orders/sync.ts','Acme_Backend/migrations/007_order_key.sql'];
+    run(c, [L('  Editing ' + files[0],'dim'), L('  Running tests   26 passed','dim')], x => finish(x, files));
+  } else if (a === 'n' || a === 'no'){
+    c.state = 'idle'; c.lines.push(L('Left that part unchanged.'));
+  } else c.lines.push(L('Please answer y or n.','q'));
+}
+
+/* ---------- shell ---------- */
+function submit(text){
+  const c = cur(); if (!c) return;
+  const t = text.trim();
+  if (c.inAgent){
+    if (t === '/exit' || t === 'exit'){
+      c.inAgent = false; c.run = null; c.state = 'idle';
+      if (c.copy && !c.copy.ready) c.copy = null;
+      c.lines.push(L(`Left ${c.agent}. Back in the shell.`,'dim'));
+    } else if (!t) return;
+    else if (c.state === 'working') c.lines.push(L('Still working. Wait for it to finish.','dim'));
+    else if (c.state === 'needs') answer(c, t);
+    else submitTask(c, t);
+    return render();
+  }
+  c.lines.push(L(`${short(c.cwd)} $ ${text}`,'cmd'));
+  if (!t) return render();
+  c.touched = true; S.cmds.push(t); S.cmdAt = null;
+  const [name, ...args] = t.split(/\s+/);
+  const out = (s, cls) => c.lines.push(L(s, cls));
+  if (!c.named && !['cd','ls','pwd','clear','help','exit','claude','codex'].includes(name)) c.name = t.slice(0,30);
+  if (name === 'cd'){
+    const to = resolve(c.cwd, args.join(' '));
+    if (isDir(to)) c.cwd = to; else out(`cd: no such folder: ${args.join(' ')}`);
+  } else if (name === 'ls'){
+    const to = args[0] ? resolve(c.cwd, args[0]) : c.cwd, n = nodeAt(to);
+    if (n === undefined) out(`ls: no such file or folder: ${args[0]}`);
+    else if (n === 0) out(args[0]);
+    else out(Object.keys(n).sort().map(k => n[k] === 0 ? k : k + '/').join('   ') || '(empty)');
+  } else if (name === 'pwd') out(c.cwd);
+  else if (name === 'clear') c.lines = [];
+  else if (name === 'help') out('Commands here: cd, ls, pwd, clear, help, exit, claude, codex\nTab completes folder names. Arrow up repeats a command.');
+  else if (name === 'exit') return closeChat(c.id);
+  else if (name === 'claude' || name === 'codex'){
+    startAgent(c, name);
+    if (args.length) submitTask(c, args.join(' '));
+  } else out(`${name}: command not found`);
+  render();
+}
+function complete(input){
+  const m = input.value.match(/^(cd\s+)(.*)$/); if (!m) return false;
+  const c = cur(), arg = m[2], cut = arg.lastIndexOf('/') + 1, dir = arg.slice(0, cut), part = arg.slice(cut);
+  const n = nodeAt(dir ? resolve(c.cwd, dir) : c.cwd) || {};
+  const hits = Object.keys(n).filter(k => n[k] !== 0 && k.toLowerCase().startsWith(part.toLowerCase())).sort();
+  if (!hits.length) return true;
+  let common = hits[0];
+  for (const h of hits) while (!h.startsWith(common) && !h.toLowerCase().startsWith(common.toLowerCase())) common = common.slice(0,-1);
+  input.value = m[1] + dir + (hits.length === 1 ? hits[0] + '/' : common || part);
+  if (hits.length > 1 && common.length <= part.length){ c.lines.push(L(hits.map(k => k + '/').join('   '),'dim')); }
+  c.draft = input.value; render();
+  return true;
+}
+
+/* ---------- rendering: one path ---------- */
+const $ = s => document.querySelector(s);
+function h(tag, props, ...kids){
+  const e = document.createElement(tag);
+  for (const [k,v] of Object.entries(props || {})) if (v !== false && v != null) e.setAttribute(k, v === true ? '' : v);
+  for (const k of kids.flat(9)) if (k !== null && k !== undefined && k !== false) e.append(k.nodeType ? k : String(k));
+  return e;
+}
+const PATHS = {plus:'M7 2v10M2 7h10', pin:'M5 2h4l-.5 4 2 2.5h-7L5.5 6zM7 8.5V13', x:'M3.5 3.5l7 7M10.5 3.5l-7 7',
+  down:'M3.5 5.5L7 9l3.5-3.5', right:'M5.5 3.5L9 7l-3.5 3.5', search:'M6 10a4 4 0 100-8 4 4 0 000 8zM9 9l3 3',
+  min:'M3 10h8', max:'M3 3h8v8H3z', sidebar:'M2 2.5h10v9H2zM5.5 2.5v9'};
+function icon(name){
+  const s = h('span', {class:'ic', 'aria-hidden':'true'});
+  s.innerHTML = `<svg viewBox="0 0 14 14"><path d="${PATHS[name]}"/></svg>`;
+  return s;
+}
+const act = (a, id, extra) => ({type:'button', 'data-act':a, 'data-id':id, 'data-key':a + ':' + (id || ''), ...extra});
+/* replace a region only when its markup changed, keeping keyboard focus */
+function mount(el, ...kids){
+  const tmp = h('div', null, ...kids);
+  const html = tmp.innerHTML;
+  if (html === el._html) return false;
+  el._html = html;
+  const a = document.activeElement, key = a && el.contains(a) ? a.dataset.key : null;
+  const sel = key && a.selectionStart != null ? [a.selectionStart, a.selectionEnd] : null;
+  const scrolls = [...el.querySelectorAll('[data-scroll]')].map(n => [n.dataset.scroll, n.scrollTop]);
+  el.replaceChildren(...tmp.childNodes);
+  for (const [k, top] of scrolls){ const n = el.querySelector(`[data-scroll="${k}"]`); if (n) n.scrollTop = top; }
+  if (key){
+    const n = el.querySelector(`[data-key="${CSS.escape(key)}"]`);
+    if (n){ n.focus({preventScroll:true}); if (sel) n.setSelectionRange(...sel); }
+  }
+  return true;
+}
+
+/* ---------- motion: transform and opacity only, never awaited, never delays input ---------- */
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+const EASE = 'cubic-bezier(.2,.75,.2,1)', SNAP = 'cubic-bezier(.22,1.28,.36,1)';
+/* play from the given state to wherever the element now rests */
+const enter = (el, from, ms = 160, opts) => { if (el && !still.matches) el.animate([{...from, offset:0}], {duration:ms, easing:EASE, fill:'backwards', ...opts}); };
+const stagger = els => [...els].forEach((n, i) => enter(n, {opacity:0, transform:'translateY(10px)'}, 180, {delay:i * 20}));
+const barTop = box => box?.querySelector(':scope > .bar')?.getBoundingClientRect().top;
+/* the selection: one bar per list, sliding from where it was */
+function slide(box, target, from, ms = 160){
+  if (!box || !target) return;
+  const bar = box.querySelector(':scope > .bar') || box.appendChild(h('i', {class:'bar', 'aria-hidden':'true'}));
+  const y = target.offsetTop;
+  bar.style.transform = `translateY(${y}px)`; bar.style.height = target.offsetHeight + 'px';
+  if (from == null) return;
+  const d = from - target.getBoundingClientRect().top;
+  if (Math.abs(d) > 1) enter(bar, {transform:`translateY(${y + d}px)`}, ms);
+}
+/* what a working agent is doing right now, from its last tool line */
+function doing(c){
+  for (let i = c.lines.length - 1; i >= 0 && c.lines[i].c !== 'you'; i--){
+    const m = c.lines[i].t.match(/^\s{2}(Reading|Editing|Writing|Searching for|Running tests)\s*(.*?)(?:\s{3}.*)?$/);
+    if (m) return m[1] === 'Running tests' || !m[2] ? m[1] : m[1] + ' ' + m[2].split('/').pop();
+  }
+  return 'Working';
+}
+function chatRow(c, g){
+  const need = needsYou(c), folder = folderOf(c);
+  const mark = c.state === 'needs' ? 'needs' : need ? 'ready' : c.state === 'working' ? 'working' : '';
+  const label = c.state === 'needs' ? 'needs you' : need ? 'changes to review' : mark;
+  return h('div', {class:'row' + (c.id === S.current ? ' sel' : ''), 'data-flip':c.id, 'data-group':g, 'data-mark':mark},
+    h('button', act('go', c.id, {class:'open', 'aria-current':c.id === S.current ? 'true' : null, 'data-desc':`Open chat “${c.name}”`, title:label ? `${c.name} (${label})` : c.name}),
+      h('span', {class:'mark ' + mark, role:label ? 'img' : null, 'aria-label':label || null}),
+      h('span', {class:'nm'}, c.name),
+      folder !== g && h('span', {class:'in'}, within(folder, g) ? base(folder) : short(folder)),
+      c.state === 'working' && h('span', {class:'doing'}, doing(c))),
+    h('button', act('close', c.id, {class:'iconbtn', title:'Close chat', 'aria-label':'Close ' + c.name}), icon('x')));
+}
+function folderGroup(g){
+  const name = groupLabel(g.path, g.pinned);
+  return h('div', {class:'group' + (g.pinned ? ' pinned' : '')},
+    h('div', {class:'fhead', 'data-flip':g.path, 'data-folder':g.path, draggable:g.pinned ? 'true' : null},
+      h('button', act('folder', g.path, {class:'fname', title:`New chat in ${short(g.path)}`, 'data-desc':`Folder name “${name}”`}), name),
+      h('button', act('pin', g.path, {class:'iconbtn', title:g.pinned ? 'Unpin folder' : 'Pin folder', 'aria-label':(g.pinned ? 'Unpin ' : 'Pin ') + name, 'aria-pressed':g.pinned}),
+        icon('pin'))),
+    g.chats.map(c => chatRow(c, g.path)));
+}
+function histRow(x, hf){
+  return h('button', act('resume', x.id, {class:'hrow', 'data-desc':`History row “${x.name}”`, title:`Resume in ${short(x.folder)}`}),
+    h('span', {class:'nm'}, x.name, x.folder !== hf && h('span', {class:'sub'}, base(x.folder))),
+    h('span', {class:'age'}, x.age));
+}
+function renderSide(){
+  if (dragging) return; /* a rebuild would cancel the drag */
+  const gs = groups(), pinned = gs.filter(g => g.pinned), others = gs.filter(g => !g.pinned);
+  const c = cur(), hf = c ? c.cwd : S.main, q = S.histQuery.toLowerCase();
+  const items = S.history.filter(x => within(x.folder, hf) && (x.name + ' ' + short(x.folder)).toLowerCase().includes(q));
+  const mine = items.filter(x => !x.outside), outside = items.filter(x => x.outside);
+  const outOpen = S.outsideOpen || (q && outside.length);
+  const side = $('#side'), list = side.querySelector('.folders'), drawer = side.querySelector('.history');
+  const from = barTop(list), oldH = drawer?.offsetHeight, wasOpen = drawer?.dataset.open;
+  const was = new Map([...side.querySelectorAll('[data-flip]')].map(n => [n.dataset.flip,
+    {top:n.getBoundingClientRect().top, group:n.dataset.group, mark:n.dataset.mark, doing:n.querySelector('.doing')?.textContent}]));
+  const changed = mount(side,
+    h('button', act('new', '', {class:'newchat', title:'New chat at ' + short(S.main)}), icon('plus'), 'New chat', h('kbd', null, 'Alt+N')),
+    h('div', {class:'folders', 'data-scroll':'folders'}, pinned.map(folderGroup), pinned.length && others.length ? h('div', {class:'sep'}) : null, others.map(folderGroup)),
+    h('div', {class:'history', 'data-open':String(S.histOpen)},
+      h('button', act('hist', '', {class:'hhead', 'aria-expanded':String(S.histOpen), title:short(hf)}), icon(S.histOpen ? 'down' : 'right'), h('span', null, h('span', {class:'hw'}, 'History'), h('span', {class:'hf'}, ' · ' + base(hf)))),
+      S.histOpen && [
+        h('label', {class:'search'}, icon('search'), h('input', {'data-key':'histq', id:'histq', value:S.histQuery, placeholder:'Search history', 'aria-label':'Search history', autocomplete:'off'})),
+        h('div', {class:'hlist', 'data-scroll':'hist'},
+          mine.length ? mine.map(x => histRow(x, hf)) : h('div', {class:'empty'}, q ? 'No matches.' : 'No old chats here yet.'),
+          outside.length ? h('button', act('outside', '', {class:'hhead', 'aria-expanded':String(!!outOpen)}), icon(outOpen ? 'down' : 'right'), h('span', null, 'Outside this app')) : null,
+          outOpen ? outside.map(x => histRow(x, hf)) : null)]));
+  const folders = side.querySelector('.folders'), sel = folders.querySelector('.row.sel');
+  if (!changed) return slide(folders, sel);
+  if (sel && sideCur !== S.current){ sideCur = S.current; sel.scrollIntoView({block:'nearest'}); }
+  slide(folders, sel, from, 200);
+  if (!was.size || !oldH) return;
+  for (const n of folders.querySelectorAll('[data-flip]')){
+    const o = was.get(n.dataset.flip);
+    if (!o){ enter(n, {opacity:0, transform:'translateX(-14px)'}, 180); continue; }
+    const d = o.top - n.getBoundingClientRect().top, travels = o.group !== n.dataset.group;
+    if (travels && !still.matches){ /* the chat lifts out and travels to its new folder */
+      n.classList.add('travel');
+      const a = n.animate([{transform:`translate(0,${d}px)`}, {transform:`translate(18px,${d * .4}px)`, offset:.5}, {transform:'none'}], {duration:220, easing:'ease-in-out'});
+      a.onfinish = a.oncancel = () => n.classList.remove('travel');
+    } else if (Math.abs(d) > 1) enter(n, {transform:`translateY(${d}px)`}, 200);
+    if (o.mark !== n.dataset.mark) enter(n.querySelector('.mark'), {opacity:0, scale:'2.4'}, 220, {easing:SNAP});
+    const live = n.querySelector('.doing');
+    if (live && live.textContent !== o.doing) enter(live, {opacity:0, transform:'translateY(7px)'}, 160);
+  }
+  const hist = side.querySelector('.history');
+  if (wasOpen !== hist.dataset.open){ /* the drawer slides open or shut */
+    enter(hist, {transform:`translateY(${hist.offsetHeight - oldH}px)`}, 200);
+    if (S.histOpen) [...hist.querySelectorAll('.hrow')].slice(0, 8).forEach((n, i) => enter(n, {opacity:0, transform:'translateY(8px)'}, 140, {delay:40 + i * 12}));
+  }
+}
+let sideCur = null;
+function renderTop(){
+  const c = cur(), n = c && c.copy && c.copy.files.length;
+  const top = $('#topline'), key = c ? c.id + '\n' + c.name : '', ready = c && c.copy && c.copy.ready ? c.id : '';
+  const newTitle = top._key !== undefined && top._key !== key, newReady = ready && top._ready !== ready;
+  top._key = key; top._ready = ready;
+  top.classList.toggle('ready', !!ready);
+  const changed = mount(top,
+    S.sidebarHidden && h('button', act('sidebar', '', {class:'iconbtn', title:'Show sidebar (Alt+B)', 'aria-label':'Show sidebar'}), icon('sidebar')),
+    c && [
+      h('span', {class:'name'}, c.name),
+      h('span', {class:'path', title:short(c.cwd)}, short(c.cwd)),
+      c.copy && h('button', act('details', c.id, {class:'copytag', 'aria-expanded':String(S.pop === c.id), title:'Details'}), 'separate copy'),
+      c.copy && !c.copy.ready && h('span', {class:'note'}, `Another chat is using ${base(c.copy.folder)}, so this one works on its own copy.`),
+      c.copy && c.copy.ready && h('span', {class:'review'},
+        h('span', {class:'count'}, h('b', null, n), ' files changed'),
+        h('button', act('discard', c.id, {class:'btn quiet'}), 'Discard'),
+        h('button', act('keep', c.id, {class:'btn primary', title:`Copy the changes into ${base(c.copy.folder)}`}), 'Keep changes'))]);
+  if (!changed) return;
+  if (newTitle) for (const n of top.querySelectorAll('.name,.path')) enter(n, {opacity:0, transform:'translateY(9px)'}, 160);
+  if (newReady) enter(top.querySelector('.review'), {opacity:0, transform:'translateX(22px)'}, 220);
+}
+let shownKey = '', shownChat = null, shownLines = 0;
+function lineParts(l){
+  const t = l.t;
+  let m;
+  if (l.c === 'head' && (m = t.match(/^(\S+)( · .*)$/))) return [h('b', null, m[1]), m[2]];
+  if (l.c === 'cmd' && (m = t.match(/^(.*?)( \$ )(.*)$/))) return [h('span', {class:'pp'}, m[1]), h('span', {class:'ds'}, m[2]), h('span', {class:'tx'}, m[3])];
+  if (l.c === 'dim' && (m = t.match(/^(\s{2})(Reading|Editing|Writing|Searching for|Running tests)(.*)$/))) return [m[1], h('b', null, m[2]), m[3]];
+  if (l.c === 'add') return [h('b', null, t.slice(0, 1)), t.slice(1)];
+  if (l.c === 'q' && (m = t.match(/^([\s\S]*)(\(y\/n\))$/))) return [m[1], h('b', null, m[2])];
+  return t;
+}
+const lineClass = l => 'ln ' + l.c + (l.c === 'dim' && l.t.startsWith('  ') ? ' tool' : '');
+function renderTerm(){
+  const c = cur(), term = $('#term'), input = $('#cmd');
+  term.hidden = !c; $('#blank').style.display = c ? 'none' : 'contents';
+  const had = !!$('#blank .blank');
+  mount($('#blank'), !c && h('div', {class:'blank', 'data-region':'Empty state'},
+    h('h1', null, 'No open chats', h('i', {class:'caret', 'aria-hidden':'true'})),
+    h('p', null, 'A new chat is a plain terminal in ', h('code', null, short(S.main)), '. Go to a folder with ', h('code', null, 'cd'), ', then type ', h('code', null, 'claude'), ' or ', h('code', null, 'codex'), '.'),
+    h('div', {class:'go'},
+      h('button', act('new', '', {class:'btn primary', 'data-key':'new:blank'}), 'New chat'),
+      h('span', {class:'faint'}, 'or press Alt+N'))));
+  if (!c){ shownKey = ''; if (!had) stagger($('#blank .blank').children); return; }
+  const changed = mount($('#out'), c.lines.map(l => h('div', {class:lineClass(l)}, lineParts(l))), c.state === 'working' && h('div', {class:'ln dim'}, 'Working…'));
+  if (changed && shownChat === c.id) [...$('#out').children].slice(shownLines, c.lines.length).forEach(n => enter(n, {opacity:.2, transform:'translateY(5px)'}, 140));
+  shownChat = c.id; shownLines = c.lines.length;
+  $('#promptline').classList.toggle('agent', c.inAgent && c.state !== 'needs');
+  $('#ps').textContent = !c.inAgent ? `${short(c.cwd)} $` : c.state === 'needs' ? '(y/n) >' : '>';
+  if (input.value !== c.draft) input.value = c.draft;
+  input.placeholder = c.inAgent && c.state === 'working' ? 'working' : '';
+  const key = c.id + ':' + c.lines.length + ':' + c.state;
+  if (key !== shownKey){ shownKey = key; term.scrollTop = term.scrollHeight; }
+}
+function switchItems(){
+  const q = S.dialog.q.toLowerCase();
+  const folders = [...new Set([S.main, ...KNOWN.map(P), P('PayFlow/backend'), ...S.pinned])];
+  const all = [
+    ...ordered().map(c => ({kind:'Chat', key:c.id, name:c.name, sub:short(folderOf(c))})),
+    ...folders.map(f => ({kind:'Folder', key:f, name:base(f), sub:short(f)})),
+    ...S.history.map(x => ({kind:'History', key:x.id, name:x.name, sub:`${short(x.folder)} · ${x.age}`}))];
+  return all.filter(i => q.split(/\s+/).every(w => (i.name + ' ' + i.sub).toLowerCase().includes(w)));
+}
+function pick(i){
+  const it = switchItems()[i]; if (!it) return;
+  S.dialog = null;
+  if (it.kind === 'Chat') go(it.key); else if (it.kind === 'Folder') newChatIn(it.key); else resume(it.key);
+}
+function renderLayer(){
+  const d = S.dialog; let box = null;
+  if (d && d.type === 'close'){
+    const list = running();
+    box = h('div', {class:'dialog', role:'dialog', 'aria-modal':'true', 'aria-label':'Close window', 'data-region':'Close window dialog'},
+      h('h2', null, 'Agents are still running'),
+      h('p', null, 'What should happen to them when the window closes?'),
+      h('ul', null, list.map(c => h('li', null, h('i', {class:'mark ' + (c.state === 'needs' ? 'needs' : 'working'), 'aria-hidden':'true'}), c.name, h('span', {class:'faint'}, ` · ${base(folderOf(c))}${c.state === 'needs' ? ' · waiting for your answer' : ''}`)))),
+      h('div', {class:'acts'},
+        h('button', act('cancel', '', {class:'btn quiet'}), 'Cancel'),
+        h('button', act('stopall', '', {class:'btn'}), 'Stop them'),
+        h('button', act('keeprun', '', {class:'btn primary'}), 'Keep them running')));
+  } else if (d && d.type === 'discard'){
+    const c = byId(d.id);
+    box = h('div', {class:'dialog', role:'dialog', 'aria-modal':'true', 'aria-label':'Discard changes', 'data-region':'Discard dialog'},
+      h('h2', null, `Discard ${c.copy.files.length} changed files?`),
+      h('p', null, `The separate copy is deleted. ${base(c.copy.folder)} stays as it is. This cannot be undone.`),
+      h('div', {class:'acts'},
+        h('button', act('cancel', '', {class:'btn quiet'}), 'Cancel'),
+        h('button', act('dodiscard', c.id, {class:'btn primary'}), 'Discard changes')));
+  } else if (d && d.type === 'switch'){
+    const items = switchItems(); d.i = Math.max(0, Math.min(d.i, items.length - 1));
+    box = h('div', {class:'dialog sw', role:'dialog', 'aria-modal':'true', 'aria-label':'Quick switcher', 'data-region':'Quick switcher'},
+      h('label', {class:'search'}, icon('search'), h('input', {id:'swq', 'data-key':'swq', value:d.q, placeholder:'Find a chat, folder or old chat', 'aria-label':'Find a chat, folder or old chat', autocomplete:'off'})),
+      h('div', {class:'res', 'data-scroll':'res'}, items.length ? items.map((it, i) =>
+        h('button', act('pick', String(i), {class:'hrow' + (i === d.i ? ' on' : '')}),
+          h('span', {class:'kind'}, it.kind), h('span', {class:'nm'}, it.name), h('span', {class:'age'}, it.sub))) : h('div', {class:'empty'}, 'Nothing found.')));
+  }
+  const layer = $('#layer'), type = box ? d.type : null, from = barTop(layer.querySelector('.res'));
+  const changed = mount(layer, box && h('div', {class:'scrim'}, box));
+  $('#appbody').inert = !!box;
+  const res = changed && layer.querySelector('.res');
+  if (res) slide(res, res.querySelector('.hrow.on'), type === shownDialog ? from : null, 120);
+  if (type && type !== shownDialog){
+    enter(layer.querySelector('.scrim'), {opacity:0}, 120);
+    if (type === 'switch') enter(layer.querySelector('.dialog'), {transform:'translateY(-14px) scale(.965)'}, 180, {easing:SNAP});
+    else enter(layer.querySelector('.dialog'), {transform:'translateY(14px)'}, 200);
+  }
+  shownDialog = type;
+}
+let shownDialog = null;
+function renderFloating(){
+  const kids = [], c = S.pop && byId(S.pop);
+  if (S.menu){
+    const f = S.menu.folder, i = S.pinned.indexOf(f);
+    kids.push(h('div', {class:'menu', role:'menu', 'data-region':'Folder menu', style:`left:${S.menu.x}px;top:${S.menu.y}px`},
+      h('div', {class:'mtitle', 'aria-hidden':'true'}, base(f)),
+      h('button', act('folder', f, {role:'menuitem', 'data-key':'m:new'}), 'New chat here'),
+      h('button', act('pin', f, {role:'menuitem', 'data-key':'m:pin'}), i >= 0 ? 'Unpin folder' : 'Pin folder'),
+      i > 0 && h('button', act('up', f, {role:'menuitem'}), 'Move up'),
+      i >= 0 && i < S.pinned.length - 1 && h('button', act('down', f, {role:'menuitem'}), 'Move down')));
+  }
+  if (c && c.copy){
+    const tag = $('.copytag').getBoundingClientRect();
+    kids.push(h('div', {class:'pop', role:'dialog', 'aria-label':'Separate copy details', 'data-region':'Separate copy details', style:`left:${Math.min(tag.left, innerWidth - 446)}px;top:${tag.bottom + 8}px`},
+      h('p', null, `This chat works on its own copy of ${base(c.copy.folder)}, so agents do not overwrite each other. Nothing reaches the folder until you press Keep changes.`),
+      h('dl', null, h('dt', null, 'Folder'), h('dd', null, short(c.copy.folder)),
+        h('dt', null, 'Copy'), h('dd', null, '~/.local/share/untitled/copies/' + c.copy.slug),
+        h('dt', null, 'Branch'), h('dd', null, 'copy/' + c.copy.slug),
+        h('dt', null, 'Changed'), h('dd', null, c.copy.files.length ? c.copy.files.map(f => h('div', null, f)) : 'Nothing yet'))));
+  }
+  const key = (S.menu ? 'm' + S.menu.folder + S.menu.x + ',' + S.menu.y : '') + (c && c.copy ? 'p' + c.id : '');
+  const fresh = key !== $('#floating')._key; $('#floating')._key = key;
+  if (mount($('#floating'), kids) && fresh) for (const n of $('#floating').children) enter(n, {opacity:0, transform:'translateY(-6px) scale(.96)'}, 130);
+}
+function renderWindow(){
+  const stage = $('#stage');
+  stage.className = [S.max && 'max', S.away && 'away', S.screen === 'closed' && 'shut'].filter(Boolean).join(' ');
+  mount($('#wb'),
+    h('button', act('minimise', '', {class:'iconbtn', 'aria-label':'Minimise window', title:'Minimise'}), icon('min')),
+    h('button', act('maximise', '', {class:'iconbtn', 'aria-label':'Maximise window', title:'Maximise'}), icon('max')),
+    h('button', act('closewin', '', {class:'iconbtn', 'aria-label':'Close window', title:'Close'}), icon('x')));
+  const n = S.notice && byId(S.notice);
+  const kids = [];
+  if (S.screen === 'closed') kids.push(h('div', {class:'back', 'data-region':'Desktop, window closed'},
+    h('p', null, S.stopped ? 'The window is closed and the agents were stopped.' : running().length ? 'The window is closed. Agents keep running.' : 'The window is closed.'),
+    h('button', act('reopen', '', {class:'btn'}), 'Open the window again')));
+  else if (S.away) kids.push(h('div', {class:'back', 'data-region':'Desktop, window not in use'},
+    h('p', null, 'You are in another app.' + (n ? ' Click the notification to come back.' : '')),
+    h('button', act('reopen', '', {class:'btn'}), 'Go back to the window')));
+  if (n && (S.away || S.screen === 'closed')) kids.push(h('button', act('notice', n.id, {class:'notice', 'data-region':'Desktop notification'}),
+    h('i', {class:'mark ' + (n.state === 'needs' ? 'needs' : 'ready'), 'aria-hidden':'true'}),
+    h('span', {class:'app'}, 'Untitled app'),
+    h('span', {class:'what'}, h('b', null, n.name), n.state === 'needs' ? ' needs you' : ' has changes to review'),
+    h('span', {class:'muted'}, `${base(folderOf(n))} · ${n.state === 'needs' ? 'waiting for a yes or no' : 'keep or discard them'}`)));
+  const had = !!$('#outside .notice');
+  if (mount($('#outside'), kids) && !had) enter($('#outside .notice'), {opacity:0, transform:'translateX(40px)'}, 220);
+}
+function renderFirst(){
+  const first = S.screen === 'first';
+  $('#appbody').style.display = first ? 'none' : '';
+  let el = $('#first');
+  if (!first){ if (el) el.remove(); return; }
+  const fresh = !el;
+  if (!el){ el = h('div', {id:'first', style:'flex:1;display:flex;min-height:0', 'data-region':'First launch'}); $('#win').insertBefore(el, $('#layer')); }
+  const opt = (value, label, sub) => h('label', {class:'opt'},
+    h('input', {type:'radio', name:'mf', value, 'data-key':'mf:' + value, checked:S.firstChoice === value}),
+    h('span', null, h('span', {class:'big'}, label), h('span', {class:'small'}, sub)));
+  mount(el, h('div', {class:'blank first'},
+    h('h1', null, 'Choose your main folder', h('i', {class:'caret', 'aria-hidden':'true'})),
+    h('p', null, 'New chats start here. Usually it is the folder that holds your code folders. There is nothing else to set up.'),
+    h('div', {class:'opts'},
+      opt(ROOT, short(ROOT), '5 folders inside'),
+      opt(HOME + '/Code', '~/Code', '2 folders inside'),
+      opt('other', 'Another folder', 'Type its path'),
+      S.firstChoice === 'other' && h('label', {class:'search'}, h('input', {id:'mfpath', 'data-key':'mfpath', value:S.firstPath, placeholder:'~/Documents', 'aria-label':'Folder path'}))),
+    S.firstError && h('p', {role:'alert'}, S.firstError),
+    h('button', act('usefolder', '', {class:'btn primary'}), 'Use this folder')));
+  if (fresh) stagger(el.firstChild.children);
+}
+const TRY = [
+  'Press New chat, type cd PayFlow, and watch the sidebar and History.',
+  'Press New chat, type claude, then ask: fix the login bug in PayFlow.',
+  'Click 2048_Game, type claude, ask for any change. It gets a separate copy. Then keep or discard.',
+  'Ask an agent to “upgrade the packages”. It stops to ask you.',
+  'Right-click a folder name to pin it. Drag pinned folders to reorder them.',
+  'Open a chat from History, then close a chat with the ×.',
+  'Press Ctrl+K and type part of a name. Try Alt+Up and Alt+Down.',
+  'Press × on the window while agents are working.'];
+function renderMock(){
+  const m = $('#mock');
+  m.classList.toggle('closed', !UI.mockOpen);
+  mount(m,
+    h('div', {class:'mhead'}, h('span', null, 'Mock controls'),
+      h('button', act('mock', '', {class:'iconbtn', 'aria-expanded':String(UI.mockOpen), 'aria-label':UI.mockOpen ? 'Hide mock controls' : 'Show mock controls', title:UI.mockOpen ? 'Hide' : 'Mock controls'}), icon(UI.mockOpen ? 'right' : 'sidebar'))),
+    h('div', {class:'inner'},
+      h('p', null, 'Not part of the app. Every chat, folder and line of output is invented sample data, and the terminal is simulated.'),
+      h('h3', null, 'Jump to'),
+      h('div', {class:'grid'},
+        h('button', act('first', '', {class:'btn'}), 'First launch'),
+        h('button', act('emptystate', '', {class:'btn'}), 'No open chats'),
+        h('button', act('leave', '', {class:'btn'}), 'Leave the window'),
+        h('button', act('theme', '', {class:'btn'}), 'Theme: ' + UI.theme),
+        h('button', act('reset', '', {class:'btn', title:'Back to the starting state. Notes are kept.'}), 'Reset')),
+      h('h3', null, 'Notes'),
+      h('div', {class:'grid'},
+        h('button', act('noting', '', {class:'btn', 'aria-pressed':String(UI.noting)}), UI.noting ? 'Notes mode: on' : 'Notes mode: off'),
+        h('button', act('copynotes', '', {class:'btn'}), 'Copy notes'),
+        UI.notes.length ? h('button', act('delnotes', '', {class:'btn'}), UI.armDelete ? 'Press again to delete' : 'Delete all notes') : null),
+      h('p', null, 'With notes mode on, click anything to pin a comment on it. Right-click and the keyboard still work. ', h('kbd', null, 'Alt+M'), ' switches it.'),
+      UI.copyMsg && h('p', {role:'status'}, UI.copyMsg),
+      UI.copyText != null && h('textarea', {id:'copytext', 'data-key':'copytext', readonly:true, 'aria-label':'Notes as text'}, UI.copyText),
+      h('h3', null, 'Try this'),
+      h('ol', null, TRY.map(t => h('li', null, t)))));
+}
+function notePos(n){
+  const r = n.inWin ? $('#win').getBoundingClientRect() : {left:0, top:0, width:innerWidth, height:innerHeight};
+  return [r.left + n.x * r.width, r.top + n.y * r.height];
+}
+function renderNotes(){
+  document.body.classList.toggle('noting', UI.noting);
+  const kids = [];
+  if (UI.noting) UI.notes.forEach((n, i) => {
+    const [x, y] = notePos(n);
+    kids.push(h('button', act('note', n.id, {class:'pin', style:`left:${x}px;top:${y}px`, 'aria-label':'Note ' + (i + 1), title:n.text}), i + 1));
+    if (UI.openNote === n.id) kids.push(h('div', {class:'notebox', style:`left:${Math.max(8, Math.min(x + 14, innerWidth - 262))}px;top:${Math.max(8, Math.min(y + 8, innerHeight - 190))}px`},
+      h('small', null, `${i + 1}. ${n.desc}`),
+      h('textarea', {id:'notetext', 'data-key':'note:' + n.id, 'data-note':n.id, placeholder:'What should change?', 'aria-label':`Note ${i + 1}`}, n.text),
+      h('div', null, h('button', act('notedel', n.id, {class:'btn'}), 'Delete'), h('button', act('notedone', n.id, {class:'btn'}), 'Done'))));
+  });
+  const el = $('#notes');
+  const open = $('#notetext');
+  if (open && open.dataset.note === UI.openNote && UI.noting) return; /* never rebuild under the cursor while typing */
+  el.replaceChildren(...kids);
+}
+function render(){
+  if (UI.theme === 'system') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = UI.theme;
+  const hide = S.sidebarHidden ? 'none' : '';
+  $('#side').style.display = hide; $('#grip').style.display = hide;
+  renderFirst(); renderSide(); renderTop(); renderTerm(); renderLayer(); renderFloating(); renderWindow(); renderMock(); renderNotes();
+}
+
+/* ---------- notes ---------- */
+function describe(el){
+  const region = el.closest('[data-region]')?.dataset.region || (el.closest('#stage') ? 'Window or desktop' : 'Page');
+  const t = el.closest('[data-desc],button,input,label,.ln,li,h1,h2,p,dd') || el;
+  let what = t.dataset.desc || t.getAttribute('aria-label');
+  if (!what){
+    const text = (t.id || t.childElementCount > 4 ? '' : t.textContent).trim().replace(/\s+/g,' ').slice(0,60);
+    const kind = t.matches('button') ? 'button' : t.classList.contains('ln') ? 'line' : t.matches('input') ? 'input' : t.id ? t.id + ' area' : 'text';
+    what = text ? `${kind} “${text}”` : kind === 'text' ? 'empty space' : kind;
+  }
+  const c = cur();
+  return `${region}: ${what}` + (S.screen === 'app' && c ? ` (on screen: ${c.name})` : '');
+}
+function addNote(e){
+  const inWin = !!e.target.closest('#win'), r = inWin ? $('#win').getBoundingClientRect() : {left:0, top:0, width:innerWidth, height:innerHeight};
+  const n = {id:'n' + Date.now() + '-' + UI.notes.length, x:(e.clientX - r.left) / r.width, y:(e.clientY - r.top) / r.height, inWin, desc:describe(e.target), text:''};
+  UI.notes.push(n); UI.openNote = n.id; UI.copyMsg = ''; saveNotes(); renderMock(); renderNotes();
+  $('#notetext').focus();
+}
+const notesText = () => `Notes on the mock (${UI.notes.length})\n\n` +
+  UI.notes.map((n, i) => `${i + 1}. ${n.text.trim() || '(no text)'}\n   On ${n.desc}`).join('\n\n');
+async function copyNotes(){
+  if (!UI.notes.length){ UI.copyMsg = 'There are no notes yet.'; UI.copyText = null; return renderMock(); }
+  const text = notesText();
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
+    const t = h('textarea', {style:'position:fixed;opacity:0'}); t.value = text;
+    document.body.append(t); t.select();
+    try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+    t.remove();
+  }
+  UI.copyMsg = ok ? `Copied ${UI.notes.length} notes. They are also shown below.` : 'The browser blocked copying. Press Ctrl+C to copy the selected text below.';
+  UI.copyText = text; renderMock();
+  const box = $('#copytext'); box.focus(); box.select();
+}
+
+/* ---------- events ---------- */
+const ACT = {
+  new: () => newChatIn(S.main),
+  go, close: closeChat, folder: newChatIn, pin: pinToggle, resume,
+  up: f => movePin(f, S.pinned[S.pinned.indexOf(f) - 1], false),
+  down: f => movePin(f, S.pinned[S.pinned.indexOf(f) + 1], true),
+  hist: () => { S.histOpen = !S.histOpen; render(); },
+  outside: () => { S.outsideOpen = !S.outsideOpen; render(); },
+  sidebar: () => { S.sidebarHidden = !S.sidebarHidden; render(); },
+  details: id => { S.pop = S.pop === id ? null : id; render(); },
+  keep: id => { const c = byId(id); c.lines.push(L(`Changes kept: ${c.copy.files.length} files copied into ${short(c.copy.folder)}.`,'dim')); c.copy = null; S.pop = null; render(); focusCmd(); },
+  discard: id => { S.dialog = {type:'discard', id}; S.pop = null; render(); $('#layer .btn').focus(); },
+  dodiscard: id => { const c = byId(id); c.lines.push(L(`Changes discarded. ${base(c.copy.folder)} is unchanged.`,'dim')); c.copy = null; S.dialog = null; render(); focusCmd(); },
+  cancel: () => { S.dialog = null; render(); focusCmd(); },
+  pick: i => pick(Number(i)),
+  minimise: () => ACT.leave(),
+  maximise: () => { S.max = !S.max; render(); },
+  closewin: () => {
+    S.stopped = false; S.menu = S.pop = null;
+    if (running().length){ S.dialog = {type:'close'}; render(); $('#layer .btn.primary').focus(); }
+    else { S.dialog = null; S.screen = 'closed'; render(); }
+  },
+  keeprun: () => { S.dialog = null; S.screen = 'closed'; render(); },
+  stopall: () => {
+    for (const c of running()){ c.run = null; c.state = 'idle'; c.lines.push(L('Stopped when the window closed.','dim')); }
+    S.dialog = null; S.stopped = true; S.screen = 'closed'; render();
+  },
+  reopen: () => { S.screen = 'app'; S.away = false; S.notice = null; render(); focusCmd(); },
+  notice: id => { S.screen = 'app'; S.away = false; S.notice = null; go(id); },
+  leave: () => {
+    if (S.screen === 'first') return;
+    S.screen = 'app'; S.away = true; S.dialog = S.menu = S.pop = null;
+    let c = S.chats.find(x => x.state === 'needs') || S.chats.find(needsYou);
+    if (!c && (c = S.chats.find(x => x.state === 'working'))){ c.run = null; ask(c, 'The tests need a test database that does not exist yet.\nCreate it now? (y/n)'); }
+    S.notice = c ? c.id : null; render();
+  },
+  mock: () => { UI.mockOpen = !UI.mockOpen; render(); },
+  first: () => { S = initialState(); S.screen = 'first'; S.chats = []; S.current = null; S.pinned = []; S.history = S.history.filter(x => x.outside); render(); },
+  emptystate: () => {
+    S.screen = 'app'; S.away = false; S.notice = null; S.dialog = S.menu = S.pop = null;
+    while (S.chats.length) closeChat(S.chats[0].id);
+  },
+  theme: () => { UI.theme = {system:'light', light:'dark', dark:'system'}[UI.theme]; render(); },
+  reset: () => { S = initialState(); render(); focusCmd(); },
+  usefolder: () => {
+    const to = S.firstChoice === 'other' ? resolve(HOME, S.firstPath.trim()) : S.firstChoice;
+    if (S.firstChoice === 'other' && (!S.firstPath.trim() || !isDir(to))){ S.firstError = 'That folder does not exist. Try ~/Documents.'; return render(); }
+    S.main = to; S.screen = 'app'; render();
+  },
+  noting: () => { UI.noting = !UI.noting; UI.openNote = null; render(); },
+  note: id => { UI.openNote = UI.openNote === id ? null : id; renderNotes(); if (UI.openNote) $('#notetext').focus(); },
+  notedone: () => { UI.openNote = null; renderNotes(); },
+  notedel: id => { UI.notes = UI.notes.filter(n => n.id !== id); UI.openNote = null; saveNotes(); renderMock(); renderNotes(); },
+  copynotes: copyNotes,
+  delnotes: () => {
+    if (!UI.armDelete){ UI.armDelete = true; return renderMock(); }
+    UI.notes = []; UI.armDelete = false; UI.copyText = null; UI.copyMsg = ''; saveNotes(); renderMock(); renderNotes();
+  }
+};
+/* notes mode takes mouse clicks before the app sees them; keyboard clicks (detail 0) pass */
+document.addEventListener('click', e => {
+  if (!UI.noting || e.detail === 0 || e.target.closest('#mock,#notes')) return;
+  e.preventDefault(); e.stopPropagation(); addNote(e);
+}, true);
+document.addEventListener('mousedown', e => { if (UI.noting && !e.target.closest('#mock,#notes') && !e.target.closest('#grip,[draggable]')) e.preventDefault(); }, true);
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]');
+  if (S.away && e.target.closest('#win')) return ACT.reopen();
+  if (b?.dataset.act !== 'delnotes') UI.armDelete = false;
+  if (!e.target.closest('#mock,#notes,.menu,.pop,[data-act=details]') && (S.menu || S.pop)){ S.menu = S.pop = null; render(); }
+  if (b) return ACT[b.dataset.act](b.dataset.id, e);
+  if (e.target.classList.contains('scrim')) return ACT.cancel();
+  if (e.target.closest('#term') && !String(getSelection())) focusCmd();
+});
+document.addEventListener('contextmenu', e => {
+  const f = e.target.closest('.fhead'); if (!f) return;
+  e.preventDefault();
+  const r = f.getBoundingClientRect(), x = e.clientX || r.left + 20, y = e.clientY || r.bottom;
+  S.menu = {folder:f.dataset.folder, x:Math.min(x, innerWidth - 216), y:Math.min(y, innerHeight - 190)};
+  S.pop = null; render();
+  $('.menu button').focus();
+});
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.id === 'cmd'){ const c = cur(); if (c) c.draft = t.value; }
+  else if (t.id === 'histq'){ S.histQuery = t.value; renderSide(); }
+  else if (t.id === 'swq'){ S.dialog.q = t.value; S.dialog.i = 0; renderLayer(); }
+  else if (t.id === 'mfpath'){ S.firstPath = t.value; S.firstError = ''; }
+  else if (t.id === 'notetext'){ const n = UI.notes.find(n => n.id === t.dataset.note); if (n){ n.text = t.value; saveNotes(); } }
+});
+document.addEventListener('change', e => { if (e.target.name === 'mf'){ S.firstChoice = e.target.value; S.firstError = ''; render(); } });
+document.addEventListener('keydown', e => {
+  const k = e.key, d = S.dialog;
+  if (k === 'Escape'){
+    if (UI.openNote){ UI.openNote = null; return renderNotes(); }
+    if (S.menu || S.pop || d){ const f = S.menu?.folder; S.menu = S.pop = S.dialog = null; render(); if (f) $(`[data-key="${CSS.escape('folder:' + f)}"]`)?.focus(); else focusCmd(); }
+    return;
+  }
+  if (e.altKey && e.code === 'KeyM'){ e.preventDefault(); return ACT.noting(); }
+  if (e.target.id === 'mfpath' && k === 'Enter') return ACT.usefolder();
+  if (e.target.id === 'notetext' || S.screen !== 'app' || S.away) return;
+  if (d?.type === 'switch'){
+    if (k === 'ArrowDown' || k === 'ArrowUp'){ e.preventDefault(); const n = switchItems().length || 1; d.i = (d.i + (k === 'ArrowDown' ? 1 : n - 1)) % n; renderLayer(); $('.res .on')?.scrollIntoView({block:'nearest'}); }
+    else if (k === 'Enter' && e.target.id === 'swq'){ e.preventDefault(); pick(d.i); }
+  }
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyK'){
+    e.preventDefault(); S.menu = S.pop = null; S.dialog = {type:'switch', q:'', i:0}; render(); $('#swq').focus(); return;
+  }
+  if (d) return;
+  if (e.altKey){
+    if (e.code === 'KeyN'){ e.preventDefault(); newChatIn(S.main); }
+    else if (e.code === 'KeyB'){ e.preventDefault(); ACT.sidebar(); focusCmd(); }
+    else if (k === 'ArrowUp' || k === 'ArrowDown'){
+      e.preventDefault();
+      const o = ordered(); if (!o.length) return;
+      const i = o.findIndex(c => c.id === S.current);
+      go(o[(i + (k === 'ArrowDown' ? 1 : -1) + o.length) % o.length].id);
+    }
+    return;
+  }
+  if (S.menu && (k === 'ArrowDown' || k === 'ArrowUp')){
+    e.preventDefault(); const b = [...document.querySelectorAll('.menu button')], i = b.indexOf(document.activeElement);
+    b[(i + (k === 'ArrowDown' ? 1 : b.length - 1)) % b.length].focus(); return;
+  }
+  if (e.target.id !== 'cmd') return;
+  const input = e.target, c = cur();
+  if (k === 'Enter'){
+    const text = input.value;
+    if (c.inAgent && c.state === 'working' && !/^\/?exit$/.test(text.trim())) return;
+    c.draft = ''; input.value = ''; submit(text);
+  } else if (k === 'Tab' && !e.shiftKey && !c.inAgent){
+    if (complete(input)) e.preventDefault();
+  } else if ((k === 'ArrowUp' || k === 'ArrowDown') && !c.inAgent){
+    e.preventDefault();
+    const n = S.cmds.length; if (!n) return;
+    let i = S.cmdAt ?? n;
+    i = Math.max(0, Math.min(n, i + (k === 'ArrowUp' ? -1 : 1)));
+    S.cmdAt = i; c.draft = input.value = S.cmds[i] || '';
+  }
+});
+/* drag pinned folders */
+const side = $('#side');
+const dropTarget = e => { const f = e.target.closest('.fhead[draggable]'); return dragging && f ? f : null; };
+const clearOver = () => side.querySelectorAll('.dragover').forEach(n => n.classList.remove('dragover'));
+side.addEventListener('dragstart', e => {
+  const f = e.target.closest?.('.fhead[draggable]'); if (!f) return;
+  dragging = f.dataset.folder; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragging);
+});
+side.addEventListener('dragover', e => { const f = dropTarget(e); clearOver(); if (f){ e.preventDefault(); f.classList.add('dragover'); } });
+side.addEventListener('drop', e => {
+  const f = dropTarget(e); if (!f) return;
+  e.preventDefault(); const from = dragging, to = f.dataset.folder; dragging = null; clearOver();
+  movePin(from, to, S.pinned.indexOf(from) < S.pinned.indexOf(to));
+});
+side.addEventListener('dragend', () => { dragging = null; clearOver(); });
+/* resize sidebar */
+const grip = $('#grip');
+const setWidth = w => { side.style.width = Math.max(190, Math.min(420, w)) + 'px'; renderNotes(); };
+grip.addEventListener('pointerdown', e => {
+  e.preventDefault(); grip.setPointerCapture(e.pointerId); grip.classList.add('on');
+  const move = ev => setWidth(ev.clientX - side.getBoundingClientRect().left);
+  grip.addEventListener('pointermove', move);
+  grip.addEventListener('lostpointercapture', () => { grip.removeEventListener('pointermove', move); grip.classList.remove('on'); }, {once:true});
+});
+grip.addEventListener('keydown', e => {
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight'){ e.preventDefault(); setWidth(side.offsetWidth + (e.key === 'ArrowLeft' ? -16 : 16)); }
+});
+addEventListener('resize', () => { S.menu = S.pop = null; render(); });
+
+S = initialState();
+render();
+focusCmd();
+</script>
+</body>
+</html>

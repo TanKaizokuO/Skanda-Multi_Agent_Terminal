@@ -1,0 +1,29 @@
+/** The only door between the page and the system. */
+import { contextBridge, ipcRenderer } from 'electron'
+import type { AppEvent, Bridge } from '../shared/bridge'
+
+const PORT = 'data-port'
+
+ipcRenderer.on(PORT, (event) => window.postMessage(PORT, '*', event.ports))
+
+const bridge: Bridge = {
+  platform: process.platform,
+  testing: process.argv.includes('--window-testing'),
+  ready: () => ipcRenderer.invoke('ready'),
+  request: (method, params) => ipcRenderer.invoke('request', method, params),
+  onEvent(listener) {
+    const forward = (_: unknown, event: AppEvent) => listener(event)
+    ipcRenderer.on('app-event', forward)
+    return () => ipcRenderer.removeListener('app-event', forward)
+  },
+  window: (action) => ipcRenderer.send('window', action),
+  closeAnswer: (answer) => ipcRenderer.send('close-answer', answer),
+  chooseFolder: () => ipcRenderer.invoke('choose-folder'),
+  readClipboard: () => ipcRenderer.invoke('read-clipboard'),
+  writeClipboard: (text) => ipcRenderer.send('write-clipboard', text),
+  openLink: (url) => ipcRenderer.send('open-link', url),
+  setTheme: (theme) => ipcRenderer.send('set-theme', theme),
+  retry: () => ipcRenderer.send('retry'),
+}
+
+contextBridge.exposeInMainWorld('app', bridge)

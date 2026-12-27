@@ -1,0 +1,42 @@
+# Read through ZDOTDIR. Puts ZDOTDIR back and runs the user's .zshenv, so zsh
+# then reads the user's .zprofile, .zshrc and .zlogin itself. The hooks are
+# added at the first prompt, after all of those.
+if [[ -n ${TA_ZDOTDIR+x} ]]; then
+  export ZDOTDIR=$TA_ZDOTDIR
+  unset TA_ZDOTDIR
+else
+  unset ZDOTDIR
+fi
+if [[ -r ${ZDOTDIR-$HOME}/.zshenv ]]; then
+  source ${ZDOTDIR-$HOME}/.zshenv
+fi
+
+if [[ -o interactive ]]; then
+  typeset -g _ta_nonce=$TA_NONCE
+
+  # Written to the terminal itself: the user's setup may redirect stdout.
+  _ta_send() {
+    emulate -L zsh
+    local s=${2[1,4096]}
+    s=${s//\\/\\\\}
+    s=${s//$'\n'/\\n}
+    s=${s//[[:cntrl:]]/ }
+    print -rn -- $'\e]6973;'"$_ta_nonce;$1;$s"$'\a' >$TTY
+  }
+  _ta_precmd() {
+    _ta_send P "$PWD"
+    print -rn -- $'\e]7;file://'"$HOST${${PWD//\%/%25}// /%20}"$'\a' >$TTY
+  }
+  # $1 is the line as typed, with its leading space. It is empty when zsh does
+  # not say what was typed, and then nothing is recorded.
+  _ta_preexec() { _ta_send C "$1" }
+  _ta_init() {
+    emulate -L zsh
+    precmd_functions=(${precmd_functions:#_ta_init} _ta_precmd)
+    preexec_functions+=(_ta_preexec)
+    _ta_precmd
+  }
+  typeset -ga precmd_functions preexec_functions
+  precmd_functions+=(_ta_init)
+fi
+unset TA_NONCE
