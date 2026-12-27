@@ -8,6 +8,7 @@ import { connect, type Socket } from 'node:net'
 import { homedir } from 'node:os'
 import type { Connection } from '../shared/bridge'
 import type { CoreEvent } from '../shared/protocol'
+import { withoutAppImage } from './appimage'
 import { Decoder, inputFrame, jsonFrame, JSON_FRAME, OUTPUT_FRAME } from './frames'
 
 /** How long the core may be unreachable before the window says so. */
@@ -121,7 +122,8 @@ export class CoreLink {
     const { binary, socket } = this.options
     if (socket) return Promise.resolve((this.path = socket))
     return new Promise((resolve, reject) => {
-      execFile(binary!, ['--print-socket'], { timeout: 5000, windowsHide: true }, (error, stdout) => {
+      // Generous, for a slow or busy computer: without the answer the window has no core.
+      execFile(binary!, ['--print-socket'], { timeout: 30000, windowsHide: true }, (error, stdout) => {
         const path = stdout?.trim()
         if (error || !path) reject(new Error(error?.message ?? 'the core did not name its socket'))
         else resolve((this.path = path))
@@ -157,7 +159,7 @@ export class CoreLink {
     if (this.child && this.child.exitCode === null && this.child.signalCode === null) return
     const { binary, socket, dataDir, logFile } = this.options
     const args = [...(socket ? ['--socket', socket] : []), ...(dataDir ? ['--data-dir', dataDir] : [])]
-    const env = { ...process.env }
+    const env = { ...withoutAppImage(process.env) }
     // Set by the window toolkit for itself; the user's shells must not inherit them.
     delete env.CHROME_DESKTOP
     if (env.ORIGINAL_XDG_CURRENT_DESKTOP) {

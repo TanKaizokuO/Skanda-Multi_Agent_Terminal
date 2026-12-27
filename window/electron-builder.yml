@@ -1,4 +1,5 @@
-# Used by ../packaging/linux.sh, which puts the core next to this file first.
+# Used by ../packaging/linux.sh and ../packaging/mac.sh, which put the core of each
+# processor (core-x64, core-arm64) next to this file first.
 appId: io.github.tankaizokuo.skanda
 productName: skanda
 directories:
@@ -10,7 +11,7 @@ files:
   - package.json
   - "!node_modules/**"
 extraResources:
-  - from: core
+  - from: core-${arch}
     to: core
   - from: LICENSE.md
     to: LICENSE.md
@@ -18,6 +19,19 @@ extraResources:
     to: THIRD-PARTY-NOTICES.txt
 electronLanguages: [en-US]
 artifactName: skanda-${version}-${arch}.${ext}
+# The usual AppImage start needs FUSE 2, which newer systems no longer have.
+toolsets:
+  appimage: 1.0.3
+mac:
+  target: [dmg]
+  icon: build/icon.icns
+  category: public.app-category.developer-tools
+  # Signed without an Apple account: Apple Silicon runs nothing unsigned. The
+  # hardened runtime would refuse Electron's own libraries under such a signature.
+  identity: "-"
+  hardenedRuntime: false
+  extendInfo:
+    NSAppleEventsUsageDescription: A program running in Skanda wants to control another app.
 linux:
   target: [deb, rpm, pacman, AppImage]
   executableName: skanda
@@ -48,5 +62,18 @@ deb:
     - libxss1
     - libxtst6
     - xdg-utils
+# Libraries by file name where Fedora and openSUSE name the package differently.
+rpm:
+  depends:
+    - gtk3
+    - at-spi2-core
+    - nss
+    - xdg-utils
+    - libasound.so.2()(64bit)
+    - libgbm.so.1()(64bit)
+    - libnotify.so.4()(64bit)
+    - libuuid.so.1()(64bit)
+    - libXss.so.1()(64bit)
+    - libXtst.so.6()(64bit)
 pacman:
   depends: [alsa-lib, at-spi2-core, gtk3, libnotify, libsecret, libxss, libxtst, mesa, nss, xdg-utils]
