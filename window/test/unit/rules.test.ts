@@ -19,13 +19,17 @@ const state: State = {
 }
 
 describe('sidebar layout', () => {
-  it('puts pins first, empty ones too, then other folders, labelled from the main folder', () => {
+  it('puts pins first, empty ones too, then other folders, each by its own name', () => {
     expect(groups(state).map((g) => [g.label, g.pinned, g.chats.map((c) => c.id)])).toEqual([
       ['b', true, [1, 4]],
       ['empty', true, []],
       ['p', false, [2]],
-      ['a/inner', false, [3]],
+      ['inner', false, [3]],
     ])
+  })
+  it('adds the parent only to folders that share a name', () => {
+    const chats = [chat(1, '/h/p/shop/web'), chat(2, '/h/p/blog/web'), chat(3, '/h/p/shop/api'), chat(4, '/h')]
+    expect(groups({ ...state, pinned: [], chats }).map((g) => g.label)).toEqual(['shop/web', 'blog/web', 'api', '~'])
   })
   it('picks a neighbour in the same folder first', () => {
     expect(neighbour(state, 1)).toBe(4)

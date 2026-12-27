@@ -1,6 +1,6 @@
 /** How the sidebar lays out what the core says. The core decides where a chat is listed. */
 import type { Chat, State } from '../shared/protocol'
-import { baseName, within } from './paths'
+import { baseName } from './paths'
 
 export type Group = { path: string; pinned: boolean; label: string; chats: Chat[] }
 
@@ -12,14 +12,14 @@ export function groups(state: State): Group[] {
     else map.set(chat.folder, [chat])
   }
   const pinned = new Set(state.pinned)
-  return [...map].map(([path, chats]) => ({ path, chats, pinned: pinned.has(path), label: label(state, path) }))
+  return [...map].map(([path, chats]) => ({ path, chats, pinned: pinned.has(path), label: label(path, [...map.keys()], state.home) }))
 }
 
-function label({ mainFolder, pinned, home }: State, path: string): string {
-  if (mainFolder && !pinned.includes(path) && path !== mainFolder && within(path, mainFolder)) {
-    return path.slice(mainFolder.length).replace(/^[\\/]/, '')
-  }
-  return baseName(path, home)
+/** The folder's own name; with its parent's too when another listed folder has the same name. */
+function label(path: string, listed: string[], home: string): string {
+  const name = baseName(path, home)
+  const alone = listed.every((other) => other === path || baseName(other, home) !== name)
+  return alone ? name : path.split(/[\\/]/).filter(Boolean).slice(-2).join('/')
 }
 
 /** The chats from top to bottom. */
