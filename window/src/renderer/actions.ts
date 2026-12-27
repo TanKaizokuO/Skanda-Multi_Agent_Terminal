@@ -292,10 +292,13 @@ export function toggleSidebar(): void {
   terminals.focus()
 }
 
-export async function keepChanges(id: number): Promise<void> {
-  set({ details: false })
-  const chat = await call('copy.keep', { chat: id })
-  if (chat) upsert(chat)
+/** `mark` writes both versions where the folder and the copy disagree. */
+export async function keepChanges(id: number, mark = false): Promise<void> {
+  set({ details: false, dialog: null })
+  const reply = await app.request('copy.keep', { chat: id, ...(mark ? { mark } : {}) })
+  if (reply.ok) upsert(reply.result)
+  else if (reply.code === 'conflict') return set({ dialog: { type: 'conflict', chat: id, files: reply.message.split('\n') } })
+  else if (reply.code !== 'disconnected') toast(sentence(reply.message))
   terminals.focus()
 }
 

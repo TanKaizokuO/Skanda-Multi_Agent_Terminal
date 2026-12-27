@@ -85,6 +85,9 @@ pub struct Agent {
     pub status: Status,
     /// It reports by itself, so its output is not watched.
     pub reports: bool,
+    /// The top of the repository it works in, or its folder. Unknown when it
+    /// was not started through the shell integration.
+    pub at: Option<String>,
     /// The tool whose question the user has to answer.
     asks: Option<String>,
     /// The user has given it something to do.
@@ -99,6 +102,7 @@ impl Agent {
             id,
             status: Status::Idle,
             reports: false,
+            at: None,
             asks: None,
             asked: false,
             typed: None,
@@ -290,6 +294,11 @@ pub fn hook() {
     );
 }
 
+/// `39046842-a3d3-448e-aa0c-a134776c070c`
+fn is_id(word: &str) -> bool {
+    word.len() == 36 && word.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+}
+
 /// `core --place <agent> <its arguments>`: prints the folder the agent has to
 /// run in when that is not the current one.
 pub fn place(name: &str, args: &[String]) {
@@ -299,10 +308,12 @@ pub fn place(name: &str, args: &[String]) {
         (word(a) && !a.starts_with('-') && a != "resume")
             || ["--version", "-v", "-V", "--help", "-h"].contains(&a.as_str())
     });
-    // An old conversation belongs to the folder it was held in.
-    let old = args.iter().any(|a| {
-        ["--resume", "-r", "--continue", "-c", "resume"].contains(&a.as_str())
-            || a.starts_with("--resume=")
+    // An old conversation belongs to the folder it was held in, but Claude
+    // Code finds one by its id from anywhere.
+    let flags = ["--resume", "-r", "--continue", "-c", "resume"];
+    let old = args.iter().enumerate().any(|(i, a)| {
+        let id = args.get(i + 1).is_some_and(|id| is_id(id));
+        flags.contains(&a.as_str()) && !(name == "claude" && id) || a.starts_with("--resume=")
     });
     let (Ok(key), Ok(cwd)) = (std::env::var("SKANDA_CHAT"), std::env::current_dir()) else {
         return;

@@ -1,5 +1,6 @@
 //! SQLite: settings, pins, open chats, history and commands. No output is stored.
 
+use crate::copy::Copy;
 use rusqlite::{Connection, OptionalExtension, Result, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -18,6 +19,8 @@ pub struct More {
     pub home: Option<String>,
     /// Its place among the open chats.
     pub place: u32,
+    /// The separate copy its agent works in.
+    pub copy: Option<Copy>,
 }
 
 /// An open chat, or a closed one in the history.
@@ -142,10 +145,14 @@ impl Store {
                 c.created_at,
                 c.at
             ])?;
-        let data = serde_json::to_string(&c.more).unwrap_or_default();
+        self.save_more(&c.key, &c.more)
+    }
+
+    pub fn save_more(&self, key: &str, more: &More) -> Result<()> {
+        let data = serde_json::to_string(more).unwrap_or_default();
         self.db
             .prepare_cached("INSERT OR REPLACE INTO more VALUES (?1, ?2)")?
-            .execute([&c.key, &data])?;
+            .execute([key, &data])?;
         Ok(())
     }
 

@@ -56,7 +56,7 @@ export type Requests = {
   'folder.reorder': [{ pinned: string[] }, { pinned: string[] }]
   'history.list': [{ folder: string; query?: string; limit?: number }, HistoryItem[]]
   'history.open': [{ key: string; cols: number; rows: number }, Chat]
-  'copy.keep': [{ chat: number }, Chat]
+  'copy.keep': [{ chat: number; mark?: boolean }, Chat]
   'copy.discard': [{ chat: number }, Chat]
 }
 export type Method = keyof Requests

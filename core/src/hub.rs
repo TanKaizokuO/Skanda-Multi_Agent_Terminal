@@ -2,6 +2,7 @@
 
 use crate::agent::{self, Agent, Status};
 use crate::client::Client;
+use crate::copy::{self, Copy, Kept};
 use crate::proto::{Error, event, json_frame, output_frame};
 use crate::rules::PATHS;
 use crate::shell::Pty;
@@ -13,13 +14,20 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const PROTOCOL: u64 = 1;
 /// A command longer than this is stored cut short.
 const COMMAND_LIMIT: usize = 8 << 10;
+
+#[derive(Serialize, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct CopyInfo {
+    files_changed: usize,
+    ready: bool,
+}
 
 /// `Chat` of PROTOCOL.md.
 #[derive(Serialize, Clone, PartialEq)]
@@ -35,7 +43,7 @@ struct Info {
     agent: Option<&'static str>,
     status: &'static str,
     untouched: bool,
-    copy: Option<()>,
+    copy: Option<CopyInfo>,
     created_at: i64,
     last_used_at: i64,
 }
@@ -56,6 +64,8 @@ struct Chat {
     viewed: bool,
     /// The agent in front of the shell.
     agent: Option<Agent>,
+    /// Files changed in its separate copy, when last looked at.
+    changed_files: usize,
     /// Typed at the first prompt.
     first: Option<String>,
     nonce: String,
@@ -85,10 +95,17 @@ impl Chat {
                 None => "shell",
             },
             untouched: !self.touched,
-            copy: None,
+            copy: self.record.more.copy.as_ref().map(|_| CopyInfo {
+                files_changed: self.changed_files,
+                ready: self.changed_files > 0 && !self.agent_at_work(),
+            }),
             created_at: self.record.created_at,
             last_used_at: self.record.at,
         }
+    }
+
+    fn agent_at_work(&self) -> bool {
+        self.agent.as_ref().is_some_and(|a| a.status.at_work())
     }
 
     /// The shell cannot say where it is: it never does, or a command such as
@@ -121,6 +138,9 @@ struct State {
     hostname: String,
     scripts: PathBuf,
     socket: PathBuf,
+    /// Where separate copies are made.
+    copies: PathBuf,
+    hub: Weak<Hub>,
     /// Events waiting until the response to the current request is queued.
     events: Vec<Value>,
     stopping: bool,
@@ -192,6 +212,17 @@ fn resume(record: &Record) -> Option<String> {
     agent::resume_command(more.agent.as_deref()?, more.session.as_deref()?)
 }
 
+fn git_failed(e: std::io::Error) -> Error {
+    Error::new("failed", e.to_string())
+}
+
+fn answer(id: &Value, result: Result<Value, Error>) -> Vec<u8> {
+    json_frame(&match result {
+        Ok(result) => json!({ "id": id, "result": result }),
+        Err(e) => json!({ "id": id, "error": { "code": e.code, "message": e.message } }),
+    })
+}
+
 fn no_chat() -> Error {
     Error::new("not_found", "no such chat")
 }
@@ -212,6 +243,21 @@ impl State {
             "mainFolder": self.main_folder, "pinned": self.pinned,
             "chats": chats, "home": self.home,
         })
+    }
+
+    /// Counts the changes in the separate copy of a chat, on a thread of its own.
+    fn recount(&self, hub: &Arc<Hub>, id: u32) {
+        if let Some(chat) = self.chats.get(&id).filter(|c| c.record.more.copy.is_some()) {
+            let (hub, key) = (hub.clone(), chat.record.key.clone());
+            thread::spawn(move || hub.look_at_copy(&key));
+        }
+    }
+
+    /// The chat with this key, when its copy is still the given one.
+    fn with_copy(&mut self, key: &str, copy: &Copy) -> Option<(u32, &mut Chat)> {
+        let mut chats = self.chats.iter_mut();
+        let (&id, chat) = chats.find(|(_, c)| c.record.key == key)?;
+        (chat.record.more.copy.as_ref() == Some(copy)).then_some((id, chat))
     }
 
     fn relist(&mut self) {
@@ -307,6 +353,7 @@ impl State {
             running: false,
             viewed: false,
             agent: None,
+            changed_files: 0,
             first,
             nonce,
             size,
@@ -318,6 +365,7 @@ impl State {
         };
         self.chats.insert(id, chat);
         self.relist();
+        self.recount(hub, id);
         Ok(id)
     }
 
@@ -351,6 +399,12 @@ impl State {
         if chat.touched {
             self.events.push(event("history.changed", json!({})));
         }
+        if chat.record.more.copy.is_some()
+            && let Some(hub) = self.hub.upgrade()
+        {
+            let key = chat.record.key.clone();
+            thread::spawn(move || hub.look_at_copy(&key));
+        }
         chat.pty.kill()
     }
 
@@ -372,7 +426,7 @@ impl State {
             Report::Prompt { cwd } => {
                 chat.integrated = true;
                 chat.running = false;
-                chat.agent = None;
+                let left = chat.agent.take().is_some();
                 if let Some(mut first) = chat.first.take() {
                     first.push('\r');
                     let hub = hub.clone();
@@ -387,11 +441,17 @@ impl State {
                     self.save(id);
                 }
                 self.set_cwd(id, &cwd);
+                if left {
+                    self.recount(hub, id);
+                }
             }
             Report::Command(mut command) => {
                 chat.touched = true;
                 chat.running = true;
-                chat.agent = rules::command_agent(&command).map(Agent::new);
+                // One that is there already was quicker than this report.
+                if chat.agent.is_none() {
+                    chat.agent = rules::command_agent(&command).map(Agent::new);
+                }
                 chat.record.at = now();
                 if rules::stores_command(&command) {
                     let mut end = command.len().min(COMMAND_LIMIT);
@@ -422,7 +482,7 @@ impl State {
     }
 
     /// What a hook of an agent says. See `agent.rs`.
-    fn agent_report(&mut self, p: &Value) -> Result<Value, Error> {
+    fn agent_report(&mut self, hub: &Arc<Hub>, p: &Value) -> Result<Value, Error> {
         let (key, event) = (text(p, "key")?, text(p, "event")?);
         let main = self.main_folder.clone();
         let chats = self.chats.iter_mut();
@@ -433,6 +493,7 @@ impl State {
         let helper = p["helper"].as_bool().unwrap_or(false);
         let agent = chat.agent.get_or_insert_with(|| Agent::new("claude"));
         agent.event(event, p["tool"].as_str().unwrap_or_default(), helper);
+        let stopped = !agent.status.at_work();
         let mut more = chat.record.more.clone();
         // A conversation without a word in it cannot be brought back.
         if event == "UserPromptSubmit" {
@@ -442,6 +503,11 @@ impl State {
         }
         if event != "SessionStart" && !helper {
             let cwd = p["cwd"].as_str().and_then(|cwd| PATHS.normalize(cwd));
+            // Work in a copy counts for the folder it was made of.
+            let cwd = cwd.map(|cwd| match &more.copy {
+                Some(copy) if PATHS.within(&cwd, &copy.path) => copy.folder.clone(),
+                _ => cwd,
+            });
             // One started at the main folder belongs to where it goes.
             let at_main = |home: &str| main.as_deref().is_some_and(|m| PATHS.same(home, m));
             if let Some(cwd) = cwd
@@ -456,6 +522,9 @@ impl State {
         if more != chat.record.more {
             chat.record.more = more;
             self.save(id);
+        }
+        if stopped {
+            self.recount(hub, id);
         }
         Ok(json!({}))
     }
@@ -550,7 +619,7 @@ impl State {
                 }
                 Ok(json!({}))
             }
-            "agent.report" => self.agent_report(p),
+            "agent.report" => self.agent_report(hub, p),
             "chat.detach" => {
                 let id = chat_id(p)?;
                 self.chat(id)?.viewers.remove(&client.id);
@@ -626,14 +695,11 @@ impl State {
                 record.at = now();
                 // Touched, so that closing it again puts it back.
                 let first = resume(&record);
+                record.more.live = first.is_some();
                 let id = self.open_chat(hub, record, true, size, first)?;
                 self.store.remove_history(key)?;
                 self.events.push(event("history.changed", json!({})));
                 self.info(id)
-            }
-            "copy.keep" | "copy.discard" => {
-                self.chat(chat_id(p)?)?;
-                Err(Error::new("not_ready", "separate copies are not built yet"))
             }
             _ => Err(Error::new("unknown_method", "no such method")),
         }
@@ -717,7 +783,7 @@ impl State {
 
 impl Hub {
     pub fn new(store: Store, scripts: PathBuf, socket: PathBuf) -> rusqlite::Result<Arc<Self>> {
-        let state = State {
+        let mut state = State {
             main_folder: store.main_folder()?,
             pinned: store.pins()?,
             store,
@@ -727,13 +793,18 @@ impl Hub {
             last_client: 0,
             home: os::home(),
             hostname: os::hostname(),
-            scripts,
             socket,
+            copies: scripts.with_file_name("copies"),
+            hub: Weak::new(),
+            scripts,
             events: Vec::new(),
             stopping: false,
         };
-        Ok(Arc::new(Self {
-            state: Mutex::new(state),
+        Ok(Arc::new_cyclic(|hub| {
+            state.hub = hub.clone();
+            Self {
+                state: Mutex::new(state),
+            }
         }))
     }
 
@@ -745,6 +816,12 @@ impl Hub {
             eprintln!("core: chats of the last run: {e}");
             Vec::new()
         });
+        // Copies whose chats were closed while nothing had changed in them.
+        let closed = state.store.history().unwrap_or_default();
+        let keys = closed.into_iter().filter(|r| r.more.copy.is_some());
+        let keys: Vec<String> = keys.map(|r| r.key).collect();
+        let hub = self.clone();
+        thread::spawn(move || keys.iter().for_each(|key| hub.look_at_copy(key)));
         for record in left {
             let key = record.key.clone();
             let first = resume(&record).filter(|_| record.more.live);
@@ -755,6 +832,179 @@ impl Hub {
                 complain(state.store.close_chat(&key, now()));
             }
         }
+    }
+
+    /// Where an agent that is about to start has to work: in the copy its chat
+    /// has, or in a new one when another agent is in the same repository.
+    fn place(&self, p: &Value) -> Result<Value, Error> {
+        let (key, cwd) = (text(p, "key")?, text(p, "cwd")?);
+        let cwd = PATHS
+            .normalize(cwd)
+            .ok_or_else(|| Error::invalid("cwd must be a full path"))?;
+        let repository =
+            copy::repository(&cwd).and_then(|(top, inside)| Some((PATHS.normalize(&top)?, inside)));
+        let top = repository.as_ref().map_or(&cwd, |(top, _)| top);
+        let mut state = self.lock();
+        let chats = state.chats.iter_mut();
+        let (&id, chat) = chats
+            .into_iter()
+            .find(|(_, c)| c.record.key == key)
+            .ok_or_else(no_chat)?;
+        if let Some((id, _)) = agent::known(text(p, "agent")?) {
+            chat.agent.get_or_insert_with(|| Agent::new(id));
+        }
+        let has = chat.record.more.copy.clone();
+        let has = has.filter(|c| PATHS.same(&c.folder, top) && Path::new(&c.path).is_dir());
+        let within = |copy: &Copy| {
+            let inside = repository.iter().flat_map(|(_, inside)| inside.split('/'));
+            let mut path = PathBuf::from(&copy.path);
+            path.extend(inside.filter(|part| !part.is_empty()));
+            // A folder that is not in the last commit.
+            let path = if path.is_dir() {
+                path
+            } else {
+                PathBuf::from(&copy.path)
+            };
+            json!({ "folder": path })
+        };
+        if let Some(copy) = has {
+            return Ok(within(&copy));
+        }
+        let one_already = chat.record.more.copy.is_some();
+        if let Some(agent) = &mut chat.agent {
+            agent.at = Some(top.clone());
+        }
+        let taken = state.chats.iter().any(|(&other, c)| {
+            // One in a copy is in nobody's way.
+            other != id
+                && !c.exited
+                && c.agent.as_ref().is_some_and(|a| match &a.at {
+                    Some(at) => PATHS.same(at, top),
+                    None => c.record.more.copy.is_none() && PATHS.within(&c.record.folder, top),
+                })
+        });
+        let old = p["old"].as_bool().unwrap_or(false);
+        if repository.is_none() || !taken || old || one_already {
+            return Ok(json!({}));
+        }
+        let parent = state.copies.join(state.store.uuid()?);
+        state.publish();
+        drop(state);
+        let copy = copy::make(top, &parent).map_err(git_failed)?;
+        let mut state = self.lock();
+        let chat = state.chats.get_mut(&id).filter(|c| c.record.key == key);
+        let Some(chat) = chat else {
+            drop(state);
+            copy::remove(&copy);
+            return Err(no_chat());
+        };
+        if let Some(agent) = &mut chat.agent {
+            agent.at = None;
+        }
+        chat.changed_files = 0;
+        chat.record.more.copy = Some(copy.clone());
+        state.save(id);
+        state.publish();
+        Ok(within(&copy))
+    }
+
+    /// Counts the changes in the copy of a chat, open or in the history. An
+    /// unchanged copy that no agent works in is deleted.
+    fn look_at_copy(&self, key: &str) {
+        let closed = |state: &State| state.store.history_item(key).ok().flatten();
+        let copy = {
+            let state = self.lock();
+            let open = state.chats.values().find(|c| c.record.key == key);
+            let more = open.map(|c| c.record.more.clone());
+            more.or_else(|| closed(&state).map(|r| r.more))
+                .and_then(|more| more.copy)
+        };
+        let Some(copy) = copy else { return };
+        let count = if Path::new(&copy.path).is_dir() {
+            copy::count(&copy)
+        } else {
+            Ok(0)
+        };
+        let count = match count {
+            Ok(count) => count,
+            Err(e) => return eprintln!("core: a separate copy: {e}"),
+        };
+        let mut state = self.lock();
+        if let Some((id, chat)) = state.with_copy(key, &copy) {
+            chat.changed_files = count;
+            // Its conversation may be about to go on there.
+            let wanted = chat.agent.is_some() || chat.first.is_some() || chat.record.more.live;
+            if count > 0 || wanted {
+                state.publish();
+                return;
+            }
+            chat.record.more.copy = None;
+            state.save(id);
+            state.publish();
+        } else {
+            let still = closed(&state).filter(|r| r.more.copy.as_ref() == Some(&copy));
+            let Some(mut record) = still.filter(|_| count == 0) else {
+                return;
+            };
+            record.more.copy = None;
+            complain(state.store.save_more(key, &record.more));
+        }
+        drop(state);
+        copy::remove(&copy);
+    }
+
+    /// The copy of a chat whose agent is not in the middle of something.
+    fn quiet_copy(&self, p: &Value) -> Result<(String, Copy), Error> {
+        let mut state = self.lock();
+        let chat = state.chat(chat_id(p)?)?;
+        let copy = chat.record.more.copy.clone();
+        match copy.filter(|_| !chat.agent_at_work()) {
+            Some(copy) => Ok((chat.record.key.clone(), copy)),
+            None => Err(Error::new("not_ready", "there is nothing to keep yet")),
+        }
+    }
+
+    /// After Keep and Discard: an agent that is still there goes on in the
+    /// copy, from `base`; otherwise the copy has done its work.
+    fn settle_copy(&self, p: &Value, key: &str, copy: &Copy, base: String) -> Result<Value, Error> {
+        let mut state = self.lock();
+        let mut done = false;
+        if let Some((id, chat)) = state.with_copy(key, copy) {
+            chat.changed_files = 0;
+            done = chat.agent.is_none();
+            let next = Copy {
+                base,
+                ..copy.clone()
+            };
+            chat.record.more.copy = (!done).then_some(next);
+            state.save(id);
+        }
+        state.publish();
+        let info = state.info(chat_id(p)?);
+        drop(state);
+        if done {
+            copy::remove(copy);
+        }
+        info
+    }
+
+    fn keep_copy(&self, p: &Value) -> Result<Value, Error> {
+        let mark = !p["mark"].is_null() && flag(p, "mark")?;
+        let (key, copy) = self.quiet_copy(p)?;
+        match copy::keep(&copy, mark).map_err(git_failed)? {
+            Kept::Done(base) => self.settle_copy(p, &key, &copy, base),
+            Kept::Clashes(files) => Err(Error::new("conflict", files.join("\n"))),
+        }
+    }
+
+    fn discard_copy(&self, p: &Value) -> Result<Value, Error> {
+        let (key, copy) = self.quiet_copy(p)?;
+        let agent_stays = self.lock().chat(chat_id(p)?)?.agent.is_some();
+        if agent_stays {
+            copy::reset(&copy).map_err(git_failed)?;
+        }
+        let base = copy.base.clone();
+        self.settle_copy(p, &key, &copy, base)
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -785,11 +1035,7 @@ impl Hub {
         };
         let params = &message["params"];
         let reply = |result: Result<Value, Error>| {
-            let body = match result {
-                Ok(result) => json!({ "id": id, "result": result }),
-                Err(e) => json!({ "id": id, "error": { "code": e.code, "message": e.message } }),
-            };
-            client.push_control(json_frame(&body));
+            client.push_control(answer(id, result));
         };
         let mut state = self.lock();
         if state.stopping {
@@ -801,9 +1047,8 @@ impl Hub {
                 reply(Err(e));
             }
         } else if method == "core.shutdown" {
-            let at_work = |c: &Chat| c.agent.as_ref().is_some_and(|a| a.status.at_work());
             match flag(params, "force") {
-                Ok(false) if state.chats.values().any(at_work) => {
+                Ok(false) if state.chats.values().any(Chat::agent_at_work) => {
                     reply(Err(Error::new("busy", "agents are working")));
                 }
                 Ok(_) => {
@@ -812,6 +1057,20 @@ impl Hub {
                     return true;
                 }
                 Err(e) => reply(Err(e)),
+            }
+        } else if matches!(method, "agent.place" | "copy.keep" | "copy.discard") {
+            // These wait for Git, and nobody else may wait for them.
+            if let Some(client) = state.clients.get(&client.id).cloned() {
+                let (hub, params) = (self.clone(), params.clone());
+                let (id, method) = (id.clone(), method.to_owned());
+                thread::spawn(move || {
+                    let result = match method.as_str() {
+                        "agent.place" => hub.place(&params),
+                        "copy.keep" => hub.keep_copy(&params),
+                        _ => hub.discard_copy(&params),
+                    };
+                    client.push_control(answer(&id, result));
+                });
             }
         } else {
             reply(state.call(self, client, method, params));
@@ -869,6 +1128,12 @@ impl Hub {
         let mut reports = Vec::new();
         let agent = &mut chat.agent;
         let mut changed = agent.as_mut().is_some_and(|a| a.output(Instant::now()));
+        let more = &mut chat.record.more;
+        // It works: the chat stays with this folder.
+        let settles = changed && more.home.is_none();
+        if settles {
+            more.home = Some(chat.record.folder.clone());
+        }
         chat.scanner.feed(data, |osc| {
             reports.extend(report(osc, &chat.nonce));
             changed |= agent.as_mut().is_some_and(|a| a.notified(osc));
@@ -883,6 +1148,9 @@ impl Hub {
                     client.push_output(id, frame.clone());
                 }
             }
+        }
+        if settles {
+            state.save(id);
         }
         if changed || !reports.is_empty() {
             for r in reports {
@@ -899,10 +1167,11 @@ impl Hub {
     }
 
     /// The shell printed nothing for as long as `output` asked for.
-    pub fn silent(&self, id: u32) {
+    pub fn silent(self: &Arc<Self>, id: u32) {
         let mut state = self.lock();
         let Ok(chat) = state.chat(id) else { return };
         if chat.agent.as_mut().is_some_and(|a| a.tick(Instant::now())) {
+            state.recount(self, id);
             state.publish();
             return;
         }

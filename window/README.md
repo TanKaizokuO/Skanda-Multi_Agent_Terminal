@@ -36,5 +36,5 @@ pnpm scene         # repaints the blurred ridge behind the glass
 ## Missing
 
 - Packaging and installers; the macOS and Windows looks are written but never run.
-- Agent states, separate copies and outside history: shown when the core reports them, not before.
+- Outside history: shown when the core reports it, not before.
 - Seeing the real desktop through the glass.

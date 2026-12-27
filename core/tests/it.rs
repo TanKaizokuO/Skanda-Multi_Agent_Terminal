@@ -915,7 +915,7 @@ fn fake_claude(dir: &Dir) {
     let bin = dir.folder("bin");
     let script = r#"#!/bin/sh
 hook=$(sed 's/.*"command":"\([^"]*\)".*/\1/' "$2")
-echo "args:$3:$4"
+echo "args:$3:$4 in $PWD"
 while read -r event session tool; do
   [ "$event" = quit ] && exit
   printf '{"hook_event_name":"%s","session_id":"%s","cwd":"%s","tool_name":"%s","prompt":"secret"}' \
@@ -1030,4 +1030,122 @@ fn every_shell_starts_claude_with_our_settings() {
         w.input(chat, "claude --settings=x 1 2\r");
         w.saw(chat, "first:--settings=x last:2");
     }
+}
+
+#[cfg(unix)]
+fn git(folder: &str, args: &[&str]) {
+    let mut git = std::process::Command::new("git");
+    let names = ["-c", "user.name=t", "-c", "user.email=t@localhost"];
+    let done = git.current_dir(folder).args(names).args(args).status();
+    assert!(done.unwrap().success());
+}
+
+/// Starts the stand-in and returns the folder it runs in.
+#[cfg(unix)]
+fn start_claude(w: &mut Window, folder: &str) -> (u64, String) {
+    let mut params = size();
+    // One line for each long path.
+    (params["cols"], params["folder"]) = (json!(400), json!(folder));
+    let chat = w.ok("chat.create", params)["id"].as_u64().unwrap();
+    w.attach(chat);
+    w.prompts(chat, 1);
+    w.input(chat, "claude\r");
+    w.saw(chat, "args:: in ");
+    w.input(chat, "SessionStart 11-aa\r");
+    let out = String::from_utf8_lossy(&w.output[&chat]).into_owned();
+    let at = out.split("args:: in ").nth(1).unwrap();
+    (chat, at.lines().next().unwrap().trim().to_owned())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_second_agent_works_in_a_copy() {
+    let dir = Dir::new();
+    fake_claude(&dir);
+    let folder = dir.folder("app/src");
+    let top = dir.folder("app");
+    let file = |folder: &str| format!("{folder}/text");
+    std::fs::write(file(&folder), "one\n").unwrap();
+    git(&top, &["init", "-q"]);
+    git(&top, &["add", "."]);
+    git(&top, &["commit", "-qm", "first"]);
+    let core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let (first, at) = start_claude(&mut w, &top);
+    assert_eq!(at, top);
+    let (second, at) = start_claude(&mut w, &folder);
+    assert!(
+        at.ends_with("/app/src") && at.contains("/data/copies/"),
+        "{at}"
+    );
+    let none = json!({"filesChanged": 0, "ready": false});
+    w.field(second, "copy", none.clone());
+    // One in another folder has nothing to do with them.
+    let other = dir.folder("other");
+    assert_eq!(start_claude(&mut w, &other).1, other);
+
+    w.input(second, "UserPromptSubmit 11-aa\r");
+    w.field(second, "status", json!("working"));
+    assert_eq!(w.chats[&second]["folder"], json!(top));
+    std::fs::write(file(&at), "two\n").unwrap();
+    let early = w.call("copy.keep", json!({"chat": second}));
+    assert_eq!(early, Err("not_ready".into()));
+    w.input(second, "Stop 11-aa\r");
+    w.field(second, "copy", json!({"filesChanged": 1, "ready": true}));
+    assert_eq!(std::fs::read_to_string(file(&folder)).unwrap(), "one\n");
+
+    // Changed in the folder meanwhile: nothing is overwritten.
+    std::fs::write(file(&folder), "three\n").unwrap();
+    let clash = w.call("copy.keep", json!({"chat": second}));
+    assert_eq!(clash, Err("conflict".into()));
+    assert_eq!(std::fs::read_to_string(file(&folder)).unwrap(), "three\n");
+    std::fs::write(file(&folder), "one\n").unwrap();
+    w.ok("copy.keep", json!({"chat": second}));
+    assert_eq!(std::fs::read_to_string(file(&folder)).unwrap(), "two\n");
+    // The agent is still there, and so is its copy.
+    w.field(second, "copy", none.clone());
+    std::fs::write(file(&at), "four\n").unwrap();
+    w.input(second, "Stop 11-aa\r");
+    w.field(second, "copy", json!({"filesChanged": 1, "ready": true}));
+    w.ok("copy.discard", json!({"chat": second}));
+    assert_eq!(std::fs::read_to_string(file(&at)).unwrap(), "two\n");
+
+    // A restart brings both back to where they were.
+    w.input(first, "UserPromptSubmit 22-bb\r");
+    w.field(first, "status", json!("working"));
+    drop((w, core));
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let state = w.ok("state.get", json!({}));
+    let ids: Vec<u64> = (0..2)
+        .map(|n| state["chats"][n]["id"].as_u64().unwrap())
+        .collect();
+    let mut wide = size();
+    wide["cols"] = json!(400);
+    for (&id, place) in ids.iter().zip([&top, &at]) {
+        wide["chat"] = json!(id);
+        w.ok("chat.attach", wide.clone());
+        w.saw(id, &format!(" in {place}\r\n"));
+    }
+
+    // Left with changes, the copy waits, also in the history.
+    let second = ids[1];
+    std::fs::write(file(&at), "five\n").unwrap();
+    w.input(second, "quit\r");
+    w.field(second, "copy", json!({"filesChanged": 1, "ready": true}));
+    w.ok("chat.close", json!({"chat": second, "force": true}));
+    let mut params = size();
+    params["key"] = w.history(&top)[0]["key"].clone();
+    let second = w.ok("history.open", params)["id"].as_u64().unwrap();
+    w.field(second, "copy", json!({"filesChanged": 1, "ready": true}));
+    w.attach(second);
+    w.saw(second, "args:--resume:11-aa");
+    w.input(second, "quit\r");
+    w.field(second, "agent", Value::Null);
+    w.ok("copy.discard", json!({"chat": second}));
+    w.field(second, "copy", Value::Null);
+    assert!(!std::path::Path::new(&at).exists());
+    assert_eq!(std::fs::read_to_string(file(&folder)).unwrap(), "two\n");
+    let left = std::fs::read_dir(dir.data().join("copies")).unwrap();
+    assert_eq!(left.count(), 0);
 }

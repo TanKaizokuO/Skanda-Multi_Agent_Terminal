@@ -426,6 +426,21 @@ test('a finished copy offers Keep changes and Discard', async () => {
   assert.ok((await calls()).some((c) => c.method === 'copy.discard' && c.params.chat === id))
 })
 
+test('files changed on both sides are named, and kept only after a second yes', async () => {
+  const id = (await chats()).find((c) => c.title === 'third').id
+  await core.request('test.patch', { chat: id, patch: { status: 'finished', copy: { ready: true, filesChanged: 3 }, clash: ['src/app.ts', 'a b.png'] } })
+  await page.getByRole('button', { name: 'Keep changes' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Changes that clash' })
+  await dialog.getByText('2 files were also changed in').waitFor()
+  await dialog.getByText('src/app.ts').waitFor()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByText('3 files changed').waitFor()
+  await page.getByRole('button', { name: 'Keep changes' }).click()
+  await dialog.getByRole('button', { name: 'Keep both versions' }).click()
+  await page.getByText('3 files changed').waitFor({ state: 'detached' })
+  assert.deepEqual((await calls()).filter((c) => c.method === 'copy.keep').at(-1).params, { chat: id, mark: true })
+})
+
 test('an agent that has finished stays marked until its chat is looked at', async () => {
   const third = async () => (await chats()).find((c) => c.title === 'third')
   const { id } = await third()

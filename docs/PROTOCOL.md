@@ -43,7 +43,8 @@ Paths are absolute. Times are Unix milliseconds.
 | `folder.reorder` | `{pinned}` | `{pinned}` |
 | `history.list` | `{folder, query?, limit?}` | `HistoryItem[]`, newest first. An item found only by a command that ran in it carries that `command` |
 | `history.open` | `{key, cols, rows}` | `Chat` |
-| `copy.keep` / `copy.discard` | `{chat}` | `Chat` |
+| `copy.keep` | `{chat, mark?}` | `Chat`; `conflict` with one file per line, and nothing changed, when both sides changed the same lines and `mark` is not true |
+| `copy.discard` | `{chat}` | `Chat` |
 | `core.shutdown` | `{force}` | refuses with `busy` when agents work and `force` is false |
 
 ## Agents
@@ -52,6 +53,11 @@ The shell integration starts Claude Code with `--settings <data folder>/shell/cl
 | method | params | result |
 |---|---|---|
 | `agent.report` | `{key, event, session, cwd, tool, helper}` | |
+| `agent.place` | `{key, agent, cwd, old}` | `{folder?}`: where an agent that is about to start has to run, when not here |
+
+`core --place` asks for the second one before any known agent starts. The core then makes a separate copy if another agent is in the same repository.
+
+`copy.ready` is true when files have changed and the agent is not at work. While the agent stays, Keep and Discard leave it its copy; after it has left they delete it.
 
 `status` of an agent that sends no reports follows its output: steady output after Enter is `working`, 4 s of silence after that `finished`, and a terminal notification that asks something `needs_you`.
 

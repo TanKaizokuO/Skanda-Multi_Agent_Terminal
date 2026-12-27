@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { answerClose, closeChat, closeOverlays, confirmPaste, discardChanges } from '../actions'
+import { answerClose, closeChat, closeOverlays, confirmPaste, discardChanges, keepChanges } from '../actions'
 import { baseName, tilde } from '../paths'
 import { set, useView, type MenuItem } from '../store'
 import { Mark } from './Mark'
@@ -109,7 +109,8 @@ function Dialogs() {
           Discard {n} changed {n === 1 ? 'file' : 'files'}?
         </h2>
         <p>
-          The separate copy is deleted. {baseName(chat.folder, core.home)} stays as it is. This cannot be undone.
+          Everything changed in the separate copy is thrown away. {baseName(chat.folder, core.home)} stays as it is. This
+          cannot be undone.
         </p>
         <div className="acts">
           <button type="button" className="btn" autoFocus onClick={closeOverlays}>
@@ -117,6 +118,32 @@ function Dialogs() {
           </button>
           <button type="button" className="btn danger" onClick={() => void discardChanges(chat.id)}>
             Discard changes
+          </button>
+        </div>
+      </Scrim>
+    )
+  }
+  if (dialog.type === 'conflict') {
+    const chat = core.chats.find((c) => c.id === dialog.chat)
+    if (!chat) return null
+    const { files } = dialog
+    const folder = baseName(chat.folder, core.home)
+    return (
+      <Scrim label="Changes that clash">
+        <h2>
+          {files.length} {files.length === 1 ? 'file was' : 'files were'} also changed in {folder}
+        </h2>
+        <p>
+          Nothing has been changed yet. You can keep everything now: both versions are then in {folder}, with marks
+          between them to clean up, or side by side where a file cannot be marked.
+        </p>
+        <pre className="preview">{files.slice(0, 6).join('\n')}{files.length > 6 ? `\n… and ${files.length - 6} more` : ''}</pre>
+        <div className="acts">
+          <button type="button" className="btn" autoFocus onClick={closeOverlays}>
+            Cancel
+          </button>
+          <button type="button" className="btn" onClick={() => void keepChanges(chat.id, true)}>
+            Keep both versions
           </button>
         </div>
       </Scrim>
@@ -202,7 +229,7 @@ function Details() {
       <div className="pop" role="dialog" aria-label="Separate copy details" style={at}>
         <p>
           This chat works on its own copy of {folder}, so agents do not overwrite each other. Nothing reaches the folder
-          until you press Keep changes.
+          until you press Keep changes. The copy started from the last commit, without files Git ignores.
         </p>
         <dl>
           <dt>Folder</dt>

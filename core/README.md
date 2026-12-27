@@ -41,6 +41,6 @@ To keep both untouched, build with `--no-run` and start the test binary under
 
 ## Missing
 
-Separate copies (`copy.*`), outside sessions. Only Claude Code reports what it does and can take up an old
+Outside sessions. Only Claude Code reports what it does and can take up an old
 conversation; other agents are followed by their output (`src/agent.rs`).
 Other shells (sh and the like) record no commands, and Windows cannot follow their folder.

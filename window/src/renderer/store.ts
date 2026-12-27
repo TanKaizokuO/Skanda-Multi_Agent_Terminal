@@ -11,7 +11,7 @@ export type Dialog =
   | { type: 'close' }
   | { type: 'settings' }
   | { type: 'stop'; chat: number }
-  | { type: 'discard'; chat: number }
+  | { type: 'discard'; chat: number } | { type: 'conflict'; chat: number; files: string[] }
   | { type: 'paste'; text: string; lines: number; chat: number }
 
 export type ActionId = 'newChat' | 'switcher' | 'find' | 'close' | 'reopen' | 'sidebar'

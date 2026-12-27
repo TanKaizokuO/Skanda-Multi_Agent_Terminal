@@ -257,7 +257,11 @@ const methods = {
     emit('history.changed', {})
     return view(c)
   },
-  'copy.keep': (p) => finishCopy(p.chat),
+  'copy.keep': (p) => {
+    const { clash } = need(p.chat)
+    if (clash && !p.mark) throw new Refused('conflict', clash.join('\n'))
+    return finishCopy(p.chat)
+  },
   'copy.discard': (p) => finishCopy(p.chat),
 
   // Only tests use these.

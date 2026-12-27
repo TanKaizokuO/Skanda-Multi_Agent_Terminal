@@ -37,7 +37,7 @@ const SHAPES: Record<Method, Record<string, Check>> = {
   'folder.reorder': { pinned: paths },
   'history.list': { folder: path, query: optional(text), limit: optional(limit) },
   'history.open': { key: text, ...size },
-  'copy.keep': chat,
+  'copy.keep': { ...chat, mark: optional((v) => typeof v === 'boolean') },
   'copy.discard': chat,
 }
 

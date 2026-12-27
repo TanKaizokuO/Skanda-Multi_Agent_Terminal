@@ -2,6 +2,7 @@
 
 mod agent;
 mod client;
+mod copy;
 mod hub;
 mod os;
 mod proto;
