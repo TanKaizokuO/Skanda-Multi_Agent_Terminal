@@ -6,9 +6,9 @@
 
 **A simple terminal for running and managing many coding agents.**
 
-4 Linux packages · 130 automated tests · no account · no tracking
+Linux and macOS · 136 automated tests · no account · no tracking
 
-[Install](#install-it-with-your-agent) · [Features](#features) · [Look around](#look-around) · [Keys](#keys) · [Status](#status) · [Run from source](#run-from-source) · [License](#license)
+[Install](#install) · [Features](#features) · [Look around](#look-around) · [Keys](#keys) · [Status](#status) · [Run from source](#run-from-source) · [License](#license)
 
 ![Rust](https://img.shields.io/badge/Rust-core-b7410e?logo=rust&logoColor=white&style=flat-square)
 ![Electron 45](https://img.shields.io/badge/Electron-45-2b2e3a?logo=electron&logoColor=9feaf9&style=flat-square)
@@ -22,42 +22,57 @@ Skanda is a desktop app built around real terminals. Start any agent by typing i
 the chats done in it, and chats keep running when the window closes. There is one sidebar and one terminal, and
 nothing else to manage.
 
-## Install it with your agent
+## Install
 
-Paste this into Claude Code or any other coding agent on your computer:
+On Linux or macOS, paste this into a terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/main/install.sh | sh
+```
+
+[`install.sh`](install.sh) finds the package for your system, checks its checksum and installs it. On Linux it uses your
+package manager, which asks for your password. Where there is none for it, the app goes into your home folder. Run it
+again to update.
+
+### Or download it yourself
+
+All files are under [Releases](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases).
+
+| Your system | Intel and AMD | ARM | Install |
+|---|---|---|---|
+| macOS | [`.dmg`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-x64.dmg) | [`.dmg`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-arm64.dmg) (Apple M chips) | Open it and drag Skanda to Applications, then see below |
+| Debian, Ubuntu, Mint | [`.deb`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-amd64.deb) | [`.deb`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-arm64.deb) | `sudo apt install ./skanda-*.deb` |
+| Fedora | [`.rpm`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-x86_64.rpm) | [`.rpm`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-aarch64.rpm) | `sudo dnf install ./skanda-*.rpm` |
+| openSUSE | [`.rpm`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-x86_64.rpm) | [`.rpm`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-aarch64.rpm) | `sudo zypper install --allow-unsigned-rpm ./skanda-*.rpm` |
+| Arch | [`.pacman`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-x64.pacman) | [`.pacman`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-aarch64.pacman) | `sudo pacman -U skanda-*.pacman` |
+| Other Linux | [`.AppImage`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-x86_64.AppImage) | [`.AppImage`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-arm64.AppImage) | `chmod +x skanda-*.AppImage`, then open it |
+
+**On a Mac**, a downloaded Skanda is blocked the first time, because it is not signed with a paid Apple account. Open it
+once, then go to System Settings → Privacy & Security and choose Open Anyway. `install.sh` does not run into this.
+
+**Not possible:** Linux without glibc, such as Alpine, 32-bit systems, and Linux with a glibc older than 2.30. Electron,
+which draws the window, does not run there.
+
+### Or let your agent do it
+
+Paste this into Claude Code or any other coding agent on your computer. It also covers Windows, which has no package
+yet, so there your agent builds the app.
 
 ```text
 Install the Skanda desktop app on this computer from
 https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal
 
 1. Find out my operating system, its version and the processor type. Read the README first.
-2. If the repository has a release with a package for my system, download it from there:
-   .deb for Debian, Ubuntu and Mint, .rpm for Fedora, .pacman for Arch, .AppImage for other
-   Linux systems. Install it with my system's package manager so that its dependencies come too.
-3. If there is no such release, clone the repository and build it:
-   - 64-bit Intel or AMD Linux with Docker: run packaging/linux.sh, then install the package
-     for my system from dist/.
-   - Anything else: follow "Run from source" in the README and in window/README.md. It needs
-     Rust, Node 22 and pnpm 10.
+2. On Linux and macOS, read install.sh from the repository, tell me in one line what it will
+   do, and run it.
+3. On Windows, or if there is no package for my system, clone the repository and follow
+   "Run from source" in the README and in window/README.md. It needs Rust, Node 22 and pnpm 10.
 4. Before you install any other tool, or need my password, tell me what it is for and ask me.
    Do not change my shell's settings, and do not turn off any security feature.
 5. Check that it works: start the app, and make sure its window opens and stays open.
 6. Tell me in plain words what you installed, how to open the app and how to remove it.
    If something failed, show me the error and do not call it done.
 ```
-
-### Or download it yourself
-
-For 64-bit Intel or AMD computers. All files are under [Releases](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases).
-
-| Your system | Download | Install |
-|---|---|---|
-| Debian, Ubuntu, Mint | [`.deb`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.2.0/skanda-0.2.0-amd64.deb) | `sudo apt install ./skanda-0.2.0-amd64.deb` |
-| Fedora | [`.rpm`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.2.0/skanda-0.2.0-x86_64.rpm) | `sudo dnf install ./skanda-0.2.0-x86_64.rpm` |
-| Arch | [`.pacman`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.2.0/skanda-0.2.0-x64.pacman) | `sudo pacman -U skanda-0.2.0-x64.pacman` |
-| Other Linux | [`.AppImage`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.2.0/skanda-0.2.0-x86_64.AppImage) | `chmod +x skanda-0.2.0-x86_64.AppImage`, then open it |
-
-On macOS and Windows there is no package yet, so your agent builds the app on your computer.
 
 ## Features
 
@@ -151,7 +166,8 @@ cd window && pnpm install && pnpm build && pnpm start
 
 | Command | What it does |
 |---|---|
-| `packaging/linux.sh` | Builds the four Linux packages into `dist/`; needs only Docker |
+| `packaging/linux.sh` | Builds the Linux packages for both processors into `dist/`; needs only Docker |
+| `packaging/mac.sh` | Builds the macOS package for the Mac it runs on into `dist/` |
 | `packaging/try.sh` | Installs a package in a clean container and runs a command in the app |
 | `node packaging/notices.mjs` | Updates the library credits after a library was added or updated |
 | `node window/test/readme-pictures.mjs` | Takes the pictures on this page from the built app |
@@ -162,7 +178,8 @@ cd window && pnpm install && pnpm build && pnpm start
 ```text
 core/         the Rust program that runs the shells and keeps the history
 window/       the Electron window
-packaging/    Linux packages and their tests
+install.sh    installs the app on Linux and macOS
+packaging/    Linux and macOS packages and their tests
 docs/         behaviour, protocol, look, and the pictures on this page
 mock/         the first design, as clickable pages
 ```

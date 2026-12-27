@@ -22,6 +22,7 @@ import { pathToFileURL } from 'node:url'
 import type { AppEvent, Connection, ToCore } from '../shared/bridge'
 import { webLink } from '../shared/links'
 import type { Chat, CoreEvent, State } from '../shared/protocol'
+import { inAppImage, keepCore } from './appimage'
 import { agentAtWork, notice } from './attention'
 import { CoreError, CoreLink } from './core'
 import { editors, openFolder } from './editors'
@@ -55,7 +56,10 @@ const chats = new Map<number, Chat>()
 function coreBinary(): string | null {
   const name = process.platform === 'win32' ? 'core.exe' : 'core'
   if (process.env.CORE_BIN) return resolve(process.env.CORE_BIN)
-  if (app.isPackaged) return join(process.resourcesPath, name)
+  if (app.isPackaged) {
+    const bundled = join(process.resourcesPath, name)
+    return inAppImage(process.env, bundled) ? keepCore(bundled, app.getPath('userData')) : bundled
+  }
   const built = ['release', 'debug'].map((kind) => join(root, '..', 'core', 'target', kind, name))
   return built.find((path) => existsSync(path)) ?? built[0]!
 }
