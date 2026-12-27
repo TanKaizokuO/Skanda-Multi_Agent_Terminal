@@ -5,3 +5,13 @@ dist/
 *.log
 .DS_Store
 release/
+
+# Local settings, secrets and caches
+.env
+.env.*
+!.env.example
+.venv/
+.omp/
+.claude/
+__pycache__/
+Thumbs.db
