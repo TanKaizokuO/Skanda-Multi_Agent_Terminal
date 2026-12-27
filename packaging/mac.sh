@@ -26,7 +26,9 @@ cd "$work"
 pnpm install --frozen-lockfile
 pnpm run build
 # Mac apps carry their name with a capital letter; on Linux it is also a command.
-pnpm exec electron-builder --mac "--$arch" --publish never --config electron-builder.yml --config.productName=Skanda
+# The builder signs nothing in pull requests, to protect certificates. There is none here.
+CSC_FOR_PULL_REQUEST=true pnpm exec electron-builder --mac "--$arch" --publish never --config electron-builder.yml --config.productName=Skanda
+codesign --verify --deep --strict release/mac*/Skanda.app
 cp release/*.dmg "$dist/"
 cd "$dist"
 shasum -a 256 skanda-"$(node -p "require('$work/package.json').version")"-* > SHA256SUMS.txt

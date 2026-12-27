@@ -178,11 +178,15 @@ mac() {
   if [ "$(printf '%s\n' "$minimum" "$own" | sort -t. -k1,1n -k2,2n | head -n 1)" != "$minimum" ]; then
     fail "it needs macOS $minimum, and this Mac has $own."
   fi
-  rm -rf "$folder/.Skanda.new"
-  ditto "$work/disk/Skanda.app" "$folder/.Skanda.new"
-  codesign --verify --deep --strict "$folder/.Skanda.new" || { rm -rf "$folder/.Skanda.new"; fail "the app is damaged: its signature is wrong."; }
+  # Copied next to its place first, so that a failure leaves the old app as it was.
+  new=$folder/.skanda-new
+  rm -rf "$new"
+  mkdir "$new"
+  ditto "$work/disk/Skanda.app" "$new/Skanda.app"
+  codesign --verify --deep --strict "$new/Skanda.app" || { rm -rf "$new"; fail "the app is damaged: its signature is wrong."; }
   rm -rf "$folder/Skanda.app"
-  mv "$folder/.Skanda.new" "$folder/Skanda.app"
+  mv "$new/Skanda.app" "$folder/Skanda.app"
+  rmdir "$new"
   done_with "move $folder/Skanda.app to the Trash"
 }
 
