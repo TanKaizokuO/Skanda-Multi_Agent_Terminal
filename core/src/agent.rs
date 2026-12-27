@@ -290,6 +290,7 @@ pub fn hook() {
         &json!({
             "key": key, "event": said["hook_event_name"], "session": said["session_id"],
             "cwd": said["cwd"], "tool": said["tool_name"], "helper": !said["agent_id"].is_null(),
+            "source": said["source"],
         }),
     );
 }

@@ -89,7 +89,7 @@ function Dialogs() {
           <button type="button" className="btn" onClick={closeOverlays}>
             Cancel
           </button>
-          <button type="button" className="btn" title="Ends every shell, then closes" onClick={() => answerClose('stop')}>
+          <button type="button" className="btn" title="Ends every shell, then closes. Your chats open again next time." onClick={() => answerClose('stop')}>
             Stop them
           </button>
           <button type="button" className="btn primary" autoFocus onClick={() => answerClose('keep')}>

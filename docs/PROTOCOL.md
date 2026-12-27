@@ -45,14 +45,14 @@ Paths are absolute. Times are Unix milliseconds.
 | `history.open` | `{key, cols, rows}` | `Chat` |
 | `copy.keep` | `{chat, mark?}` | `Chat`; `conflict` with one file per line, and nothing changed, when both sides changed the same lines and `mark` is not true |
 | `copy.discard` | `{chat}` | `Chat` |
-| `core.shutdown` | `{force}` | refuses with `busy` when agents work and `force` is false |
+| `core.shutdown` | `{force}` | refuses with `busy` when agents work and `force` is false. Used chats stay open for the next start |
 
 ## Agents
-The shell integration starts Claude Code with `--settings <data folder>/shell/claude.json`. Its hooks run `core --hook`, which passes on the event, the session id, the folder and the tool's name, never what was typed or answered:
+The shell integration starts Claude Code with `--settings <data folder>/shell/claude.json`. Its hooks run `core --hook`, which passes on the event, the session id, the folder, the tool's name and how a session started (`source`), never what was typed or answered:
 
 | method | params | result |
 |---|---|---|
-| `agent.report` | `{key, event, session, cwd, tool, helper}` | |
+| `agent.report` | `{key, event, session, cwd, tool, helper, source}` | |
 | `agent.place` | `{key, agent, cwd, old}` | `{folder?}`: where an agent that is about to start has to run, when not here |
 
 `core --place` asks for the second one before any known agent starts. The core then makes a separate copy if another agent is in the same repository.

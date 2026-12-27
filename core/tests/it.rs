@@ -454,7 +454,12 @@ fn pins_and_open_chats_survive_a_restart() {
     let state = w.ok("state.get", json!({}));
     assert_eq!(state["pinned"], json!([b, a]));
     assert_eq!(state["mainFolder"], json!(dir.home()));
-    assert_eq!(state["chats"], json!([]));
+    // Stopped or not, a used chat comes back and an unused one does not.
+    assert_eq!(state["chats"].as_array().unwrap().len(), 1);
+    assert_eq!(state["chats"][0]["folder"], json!(a));
+    assert!(w.history(&dir.home()).is_empty());
+    let used = state["chats"][0]["id"].clone();
+    w.ok("chat.close", json!({"chat": used, "force": true}));
     assert_eq!(w.history(&dir.home()).len(), 1);
     assert_eq!(
         w.ok("folder.unpin", json!({"path": b}))["pinned"],
@@ -916,10 +921,10 @@ fn fake_claude(dir: &Dir) {
     let script = r#"#!/bin/sh
 hook=$(sed 's/.*"command":"\([^"]*\)".*/\1/' "$2")
 echo "args:$3:$4 in $PWD"
-while read -r event session tool; do
+while read -r event session tool source; do
   [ "$event" = quit ] && exit
-  printf '{"hook_event_name":"%s","session_id":"%s","cwd":"%s","tool_name":"%s","prompt":"secret"}' \
-    "$event" "$session" "$PWD" "$tool" | sh -c "$hook"
+  printf '{"hook_event_name":"%s","session_id":"%s","cwd":"%s","tool_name":"%s","source":"%s","prompt":"secret"}' \
+    "$event" "$session" "$PWD" "$tool" "$source" | sh -c "$hook"
 done
 "#;
     let file = format!("{bin}/claude");
@@ -994,6 +999,56 @@ fn an_agent_reports_and_its_conversation_comes_back() {
     // What was typed to the agent is nowhere on the disk.
     let stored = std::fs::read(dir.data().join("core.db")).unwrap();
     assert!(!contains(&stored, "secret"));
+}
+
+/// "Stop them" in the window: the shells end, but nothing is put away.
+#[cfg(unix)]
+#[test]
+fn conversations_come_back_after_a_stop() {
+    let dir = Dir::new();
+    fake_claude(&dir);
+    let folder = dir.folder("app");
+    let mut core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    // One in the middle of its work, one only opened to be read, one new.
+    let mut start = |event: &str, status: &str| {
+        let chat = w.chat(&folder);
+        w.prompts(chat, 1);
+        w.input(chat, "claude\r");
+        w.saw(chat, "args::");
+        w.input(chat, &format!("{event}\r"));
+        w.field(chat, "status", json!(status));
+        chat
+    };
+    start("UserPromptSubmit 11-aa", "working");
+    start("SessionStart 22-bb - resume", "idle");
+    let new = start("SessionStart 33-cc - startup", "idle");
+    // The report of the last one has arrived once this has.
+    w.input(new, "PermissionRequest 33-cc Bash\r");
+    w.field(new, "status", json!("needs_you"));
+    w.ok("core.shutdown", json!({"force": true}));
+    assert!(core.wait().success());
+
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let state = w.ok("state.get", json!({}));
+    let ids: Vec<u64> = state["chats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 3);
+    assert!(w.history(&folder).is_empty());
+    for (&id, session) in ids.iter().zip(["11-aa", "22-bb"]) {
+        w.attach(id);
+        w.saw(id, &format!("args:--resume:{session}"));
+    }
+    // Nothing was said in it, so there is nothing to bring back.
+    w.attach(ids[2]);
+    w.input(ids[2], "echo here-$((1+1))\r");
+    w.saw(ids[2], "here-2");
+    assert!(!contains(&w.output[&ids[2]], "args:"));
 }
 
 /// The shell's own `claude` adds our settings, also in PowerShell and Zsh.

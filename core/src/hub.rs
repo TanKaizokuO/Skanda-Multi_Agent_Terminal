@@ -408,6 +408,22 @@ impl State {
         chat.pty.kill()
     }
 
+    /// Ends the shell of a chat that the next start opens again, as after a
+    /// restart of the computer. One that was never used leaves no trace.
+    fn put_down(&mut self, id: u32) -> Option<JoinHandle<()>> {
+        if !self.chats.get(&id)?.touched {
+            return self.retire(id);
+        }
+        self.save(id);
+        // Off the list first: the prompt that shows once its agent is gone
+        // must not count as the user leaving that agent.
+        let chat = self.chats.remove(&id)?;
+        self.clients.values().for_each(|c| c.discard(id));
+        self.events
+            .push(event("chat.removed", json!({ "chat": id })));
+        chat.pty.kill()
+    }
+
     fn set_cwd(&mut self, id: u32, to: &str) {
         let Ok(chat) = self.chat(id) else { return };
         match PATHS.normalize(to) {
@@ -496,7 +512,8 @@ impl State {
         let stopped = !agent.status.at_work();
         let mut more = chat.record.more.clone();
         // A conversation without a word in it cannot be brought back.
-        if event == "UserPromptSubmit" {
+        let resumed = event == "SessionStart" && p["source"] == "resume";
+        if event == "UserPromptSubmit" || resumed {
             more.agent = Some("claude".into());
             more.session = p["session"].as_str().map(str::to_owned);
             more.live = true;
@@ -809,7 +826,7 @@ impl Hub {
     }
 
     /// Opens the chats of the previous run again: after a restart of the
-    /// computer, say. An agent that was running takes up its conversation.
+    /// computer, or after `shutdown`. An agent that was running takes up its conversation.
     pub fn reopen(self: &Arc<Self>) {
         let mut state = self.lock();
         let left = state.store.left_open().unwrap_or_else(|e| {
@@ -1082,8 +1099,10 @@ impl Hub {
     fn shutdown(&self, mut state: MutexGuard<'_, State>, asking: &Client) {
         state.stopping = true;
         let ids: Vec<u32> = state.chats.keys().copied().collect();
-        let killed: Vec<JoinHandle<()>> =
-            ids.into_iter().filter_map(|id| state.retire(id)).collect();
+        let killed: Vec<JoinHandle<()>> = ids
+            .into_iter()
+            .filter_map(|id| state.put_down(id))
+            .collect();
         state.publish();
         // A named pipe has no file.
         #[cfg(unix)]

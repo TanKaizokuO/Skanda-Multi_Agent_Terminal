@@ -104,7 +104,8 @@ Skanda follows your system's dark or light setting. The button at the top right 
   notification comes when Skanda is not in front. Claude Code reports this by itself; other agents are followed by what
   they print, which is less exact.
 - **Go on where you left off.** An old Claude Code chat in the history takes up its conversation when you click it. After a
-  restart of the computer, all chats open again and running Claude Code agents continue. Other agents have to be started by hand.
+  restart of the computer, or after closing Skanda with *Stop them*, all chats open again and the Claude Code conversations
+  that were open resume. Other agents have to be started by hand.
 - **Two agents, one repository.** A second agent in the same Git repository gets a separate copy, made from the last
   commit and without files Git ignores (such as `.env` or `node_modules`). Then press *Keep changes* or *Discard*. Kept
   changes arrive as uncommitted edits, and where both sides changed the same lines Skanda asks first.
