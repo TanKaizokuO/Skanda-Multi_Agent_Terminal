@@ -46,6 +46,8 @@ struct Chat {
     exited: bool,
     /// The shell integration has reported from this shell.
     integrated: bool,
+    /// A reported command has not come back to the prompt yet.
+    running: bool,
     /// A window has been sent this chat before.
     viewed: bool,
     nonce: String,
@@ -74,6 +76,12 @@ impl Chat {
             created_at: self.record.created_at,
             last_used_at: self.record.at,
         }
+    }
+
+    /// The shell cannot say where it is: it never does, or a command such as
+    /// `cd app && claude` keeps it from the prompt.
+    fn folder_unsaid(&self) -> bool {
+        !self.integrated || self.running
     }
 
     fn replay_frame(&mut self, id: u32) -> Vec<u8> {
@@ -261,6 +269,7 @@ impl State {
             touched,
             exited: false,
             integrated: false,
+            running: false,
             viewed: false,
             nonce,
             size,
@@ -324,10 +333,12 @@ impl State {
         match report {
             Report::Prompt { cwd } => {
                 chat.integrated = true;
+                chat.running = false;
                 self.set_cwd(id, &cwd);
             }
             Report::Command(mut command) => {
                 chat.touched = true;
+                chat.running = true;
                 chat.record.at = now();
                 if rules::stores_command(&command) {
                     let mut end = command.len().min(COMMAND_LIMIT);
@@ -712,13 +723,13 @@ impl Hub {
             }
             state.publish();
         }
-        state.chats.get(&id).map(|c| !c.integrated && !c.exited)
+        state.chats.get(&id).map(|c| c.folder_unsaid() && !c.exited)
     }
 
     pub fn check_cwd(&self, id: u32) {
         let mut state = self.lock();
         let Ok(chat) = state.chat(id) else { return };
-        if chat.integrated || chat.exited {
+        if !chat.folder_unsaid() || chat.exited {
             return;
         }
         if let Some(cwd) = chat.pty.pid.and_then(os::process_cwd) {

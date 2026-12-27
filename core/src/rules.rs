@@ -225,15 +225,31 @@ pub fn stores_command(command: &str) -> bool {
     !command.starts_with(' ') && !command.trim().is_empty()
 }
 
-/// The title a command gives a plain shell, if any.
+/// The title a command gives a plain shell, if any. `cd app && make` goes by
+/// what follows the `cd`.
 pub fn command_title(command: &str) -> Option<String> {
-    const PLAIN: [&str; 8] = [
-        "cd", "ls", "pwd", "clear", "help", "exit", "claude", "codex",
-    ];
-    if !stores_command(command) || PLAIN.contains(&command.split_whitespace().next()?) {
+    const PLAIN: [&str; 6] = ["cd", "ls", "pwd", "clear", "help", "exit"];
+    if !stores_command(command) {
         return None;
     }
-    let line: String = command
+    let mut rest = command;
+    loop {
+        let end = [rest.find("&&"), rest.find([';', '\n'])]
+            .into_iter()
+            .flatten()
+            .min();
+        let first = &rest[..end.unwrap_or(rest.len())];
+        match first.split_whitespace().next().unwrap_or_default() {
+            // An agent goes by its name, whatever it was started with.
+            "claude" => return Some("Claude Code".into()),
+            "codex" => return Some("Codex".into()),
+            name if name.is_empty() || PLAIN.contains(&name) => {
+                rest = rest[end?..].trim_start_matches(['&', ';', '\n']);
+            }
+            _ => break,
+        }
+    }
+    let line: String = rest
         .trim()
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -348,6 +364,19 @@ mod tests {
         assert_eq!(command_title("cargo test").as_deref(), Some("cargo test"));
         assert_eq!(command_title("cd /tmp"), None);
         assert_eq!(command_title(" make"), None);
+        assert_eq!(command_title("claude").as_deref(), Some("Claude Code"));
+        let resumed = command_title("claude --resume 'a b'");
+        assert_eq!(resumed.as_deref(), Some("Claude Code"));
+        assert_eq!(command_title("codex").as_deref(), Some("Codex"));
+        assert_eq!(command_title(" claude"), None);
+        let after_cd = command_title("cd ~/a && claude --resume");
+        assert_eq!(after_cd.as_deref(), Some("Claude Code"));
+        assert_eq!(command_title("clear;codex").as_deref(), Some("Codex"));
+        assert_eq!(command_title("cd a && make").as_deref(), Some("make"));
+        assert_eq!(command_title("cd a && ls;"), None);
+        let quoted = "echo 'x && claude'";
+        assert_eq!(command_title(quoted).as_deref(), Some(quoted));
+        assert_eq!(command_title("claude-x").as_deref(), Some("claude-x"));
         assert_eq!(command_title(&"é".repeat(40)).unwrap().chars().count(), 30);
         assert_eq!(command_title("a\nb").as_deref(), Some("a b"));
     }

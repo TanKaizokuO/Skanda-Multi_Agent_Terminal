@@ -623,6 +623,22 @@ fn a_shell_without_integration_is_still_followed() {
     assert_eq!(w.chats[&chat]["untouched"], false);
 }
 
+/// An agent started this way may not come back to the prompt for hours.
+#[cfg(unix)]
+#[test]
+fn a_command_after_cd_moves_and_names_the_chat() {
+    let dir = Dir::new();
+    let (a, b) = (dir.folder("a"), dir.folder("b"));
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&a);
+    w.input(chat, "claude() { echo started; cat; }\r");
+    w.input(chat, "cd ../b && claude --resume\r");
+    w.field(chat, "title", json!("Claude Code"));
+    w.field(chat, "cwd", json!(b));
+    w.field(chat, "folder", json!(b));
+}
+
 /// There is no zsh on Windows.
 #[cfg(unix)]
 #[test]
