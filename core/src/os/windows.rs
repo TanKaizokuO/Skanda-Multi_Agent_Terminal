@@ -157,6 +157,11 @@ impl Listener {
 
 /// The window starts the core in a new process group, where Ctrl+C is turned
 /// off, and every shell would inherit that. Turns it back on.
+/// The other end of `Listener`, for the hooks of an agent.
+pub fn connect(pipe: &Path) -> io::Result<Stream> {
+    Stream::connect(pipe.to_fs_name::<GenericFilePath>()?)
+}
+
 pub fn prepare_process() {
     // SAFETY: no handler is given; this only clears the "ignore Ctrl+C" flag.
     unsafe { SetConsoleCtrlHandler(None, 0) };

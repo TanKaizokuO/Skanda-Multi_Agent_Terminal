@@ -1,10 +1,11 @@
 //! The one place that holds state: chats, folders, connected windows.
 
+use crate::agent::{self, Agent, Status};
 use crate::client::Client;
 use crate::proto::{Error, event, json_frame, output_frame};
 use crate::rules::PATHS;
 use crate::shell::Pty;
-use crate::store::{Record, Store};
+use crate::store::{More, Record, Store};
 use crate::term::{Replay, Report, Scanner, report};
 use crate::{os, rules};
 use serde::Serialize;
@@ -14,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const PROTOCOL: u64 = 1;
 /// A command longer than this is stored cut short.
@@ -31,7 +32,7 @@ struct Info {
     title_set: bool,
     folder: String,
     cwd: String,
-    agent: Option<String>,
+    agent: Option<&'static str>,
     status: &'static str,
     untouched: bool,
     copy: Option<()>,
@@ -53,6 +54,10 @@ struct Chat {
     running: bool,
     /// A window has been sent this chat before.
     viewed: bool,
+    /// The agent in front of the shell.
+    agent: Option<Agent>,
+    /// Typed at the first prompt.
+    first: Option<String>,
     nonce: String,
     size: (u16, u16),
     pty: Pty,
@@ -73,8 +78,12 @@ impl Chat {
             title_set: self.record.title_set,
             folder: self.listed.clone(),
             cwd: self.record.folder.clone(),
-            agent: None,
-            status: if self.exited { "exited" } else { "shell" },
+            agent: self.agent.as_ref().map(|a| a.id),
+            status: match &self.agent {
+                _ if self.exited => "exited",
+                Some(agent) => agent.status.name(),
+                None => "shell",
+            },
             untouched: !self.touched,
             copy: None,
             created_at: self.record.created_at,
@@ -111,7 +120,6 @@ struct State {
     home: String,
     hostname: String,
     scripts: PathBuf,
-    #[cfg(unix)]
     socket: PathBuf,
     /// Events waiting until the response to the current request is queued.
     events: Vec<Value>,
@@ -178,6 +186,12 @@ fn existing(path: String) -> Result<String, Error> {
     }
 }
 
+/// What brings the conversation of a chat back.
+fn resume(record: &Record) -> Option<String> {
+    let more = &record.more;
+    agent::resume_command(more.agent.as_deref()?, more.session.as_deref()?)
+}
+
 fn no_chat() -> Error {
     Error::new("not_found", "no such chat")
 }
@@ -204,12 +218,12 @@ impl State {
         let open: Vec<String> = self
             .chats
             .values()
-            .map(|c| c.record.folder.clone())
+            .map(|c| c.record.home().to_owned())
             .collect();
         let open: Vec<&str> = open.iter().map(String::as_str).collect();
         for chat in self.chats.values_mut() {
             let main = self.main_folder.as_deref();
-            chat.listed = PATHS.listing(&chat.record.folder, main, &self.pinned, &open);
+            chat.listed = PATHS.listing(chat.record.home(), main, &self.pinned, &open);
         }
     }
 
@@ -257,16 +271,27 @@ impl State {
     fn open_chat(
         &mut self,
         hub: &Arc<Hub>,
-        record: Record,
+        mut record: Record,
         touched: bool,
         size: (u16, u16),
+        first: Option<String>,
     ) -> Result<u32, Error> {
         let id = self
             .last_chat
             .checked_add(1)
             .ok_or_else(|| Error::new("internal", "out of ids"))?;
         let nonce = self.store.uuid()?;
-        let pty = Pty::spawn(hub, id, &self.scripts, &record.folder, size, &nonce)?;
+        let way_back = (record.key.as_str(), self.socket.as_path());
+        let pty = Pty::spawn(
+            hub,
+            id,
+            &self.scripts,
+            &record.folder,
+            size,
+            &nonce,
+            way_back,
+        )?;
+        record.more.place = id;
         if let Err(e) = self.store.save_chat(&record, touched) {
             pty.kill();
             return Err(e.into());
@@ -281,6 +306,8 @@ impl State {
             integrated: false,
             running: false,
             viewed: false,
+            agent: None,
+            first,
             nonce,
             size,
             pty,
@@ -307,8 +334,9 @@ impl State {
             folder: existing(folder)?,
             created_at: now(),
             at: now(),
+            more: More::default(),
         };
-        let id = self.open_chat(hub, record, false, size)?;
+        let id = self.open_chat(hub, record, false, size, None)?;
         self.info(id)
     }
 
@@ -337,18 +365,33 @@ impl State {
         }
     }
 
-    fn shell_report(&mut self, id: u32, report: Report) {
+    fn shell_report(&mut self, hub: &Arc<Hub>, id: u32, report: Report) {
         let hostname = self.hostname.clone();
         let Ok(chat) = self.chat(id) else { return };
         match report {
             Report::Prompt { cwd } => {
                 chat.integrated = true;
                 chat.running = false;
+                chat.agent = None;
+                if let Some(mut first) = chat.first.take() {
+                    first.push('\r');
+                    let hub = hub.clone();
+                    // Once the prompt stands, or the line would show twice.
+                    thread::spawn(move || {
+                        thread::sleep(Duration::from_millis(150));
+                        if let Some(chat) = hub.lock().chats.get(&id) {
+                            chat.pty.write(first.into_bytes());
+                        }
+                    });
+                } else if std::mem::take(&mut chat.record.more.live) {
+                    self.save(id);
+                }
                 self.set_cwd(id, &cwd);
             }
             Report::Command(mut command) => {
                 chat.touched = true;
                 chat.running = true;
+                chat.agent = rules::command_agent(&command).map(Agent::new);
                 chat.record.at = now();
                 if rules::stores_command(&command) {
                     let mut end = command.len().min(COMMAND_LIMIT);
@@ -376,6 +419,45 @@ impl State {
                 }
             }
         }
+    }
+
+    /// What a hook of an agent says. See `agent.rs`.
+    fn agent_report(&mut self, p: &Value) -> Result<Value, Error> {
+        let (key, event) = (text(p, "key")?, text(p, "event")?);
+        let main = self.main_folder.clone();
+        let chats = self.chats.iter_mut();
+        let (&id, chat) = chats
+            .into_iter()
+            .find(|(_, c)| c.record.key == key && !c.exited)
+            .ok_or_else(no_chat)?;
+        let helper = p["helper"].as_bool().unwrap_or(false);
+        let agent = chat.agent.get_or_insert_with(|| Agent::new("claude"));
+        agent.event(event, p["tool"].as_str().unwrap_or_default(), helper);
+        let mut more = chat.record.more.clone();
+        // A conversation without a word in it cannot be brought back.
+        if event == "UserPromptSubmit" {
+            more.agent = Some("claude".into());
+            more.session = p["session"].as_str().map(str::to_owned);
+            more.live = true;
+        }
+        if event != "SessionStart" && !helper {
+            let cwd = p["cwd"].as_str().and_then(|cwd| PATHS.normalize(cwd));
+            // One started at the main folder belongs to where it goes.
+            let at_main = |home: &str| main.as_deref().is_some_and(|m| PATHS.same(home, m));
+            if let Some(cwd) = cwd
+                && more.home.as_deref().is_none_or(at_main)
+            {
+                // The shell's own name for that folder, which may be a link.
+                let shell = &chat.record.folder;
+                let same = std::fs::canonicalize(shell).ok() == std::fs::canonicalize(&cwd).ok();
+                more.home = Some(if same { shell.clone() } else { cwd });
+            }
+        }
+        if more != chat.record.more {
+            chat.record.more = more;
+            self.save(id);
+        }
+        Ok(json!({}))
     }
 
     fn attach(
@@ -460,6 +542,15 @@ impl State {
                     None => self.new_chat(hub, folder, size),
                 }
             }
+            "chat.seen" => {
+                if let Some(agent) = &mut self.chat(chat_id(p)?)?.agent
+                    && agent.status == Status::Finished
+                {
+                    agent.status = Status::Idle;
+                }
+                Ok(json!({}))
+            }
+            "agent.report" => self.agent_report(p),
             "chat.detach" => {
                 let id = chat_id(p)?;
                 self.chat(id)?.viewers.remove(&client.id);
@@ -504,7 +595,10 @@ impl State {
                 }
                 places.sort_unstable();
                 for (&id, place) in ids.iter().zip(places) {
-                    self.chat(id)?.order = place;
+                    let chat = self.chat(id)?;
+                    chat.order = place;
+                    chat.record.more.place = place;
+                    self.save(id);
                 }
                 Ok(json!({}))
             }
@@ -531,7 +625,8 @@ impl State {
                 record.folder = existing(record.folder)?;
                 record.at = now();
                 // Touched, so that closing it again puts it back.
-                let id = self.open_chat(hub, record, true, size)?;
+                let first = resume(&record);
+                let id = self.open_chat(hub, record, true, size, first)?;
                 self.store.remove_history(key)?;
                 self.events.push(event("history.changed", json!({})));
                 self.info(id)
@@ -601,7 +696,7 @@ impl State {
             .into_iter()
             .filter_map(|r| {
                 let listed =
-                    |query| PATHS.in_history(&r.folder, &r.title, &scope, query, &self.home);
+                    |query| PATHS.in_history(r.home(), &r.title, &scope, query, &self.home);
                 if listed(query) {
                     return Some((r, None));
                 }
@@ -611,8 +706,9 @@ impl State {
             })
             .take(limit as usize)
             .map(|(r, command)| {
-                json!({ "command": command, "key": r.key, "title": r.title, "folder": r.folder,
-                        "agent": null, "closedAt": r.at, "outside": false })
+                let agent = r.more.agent.as_ref().filter(|_| r.more.session.is_some());
+                json!({ "command": command, "key": r.key, "title": r.title, "folder": r.home(),
+                        "agent": agent, "closedAt": r.at, "outside": false })
             })
             .collect();
         Ok(Value::Array(items))
@@ -620,11 +716,7 @@ impl State {
 }
 
 impl Hub {
-    pub fn new(mut store: Store, scripts: PathBuf, socket: PathBuf) -> rusqlite::Result<Arc<Self>> {
-        // Removed at shutdown; a named pipe goes away by itself.
-        #[cfg(windows)]
-        let _ = socket;
-        store.close_all(now())?;
+    pub fn new(store: Store, scripts: PathBuf, socket: PathBuf) -> rusqlite::Result<Arc<Self>> {
         let state = State {
             main_folder: store.main_folder()?,
             pinned: store.pins()?,
@@ -636,7 +728,6 @@ impl Hub {
             home: os::home(),
             hostname: os::hostname(),
             scripts,
-            #[cfg(unix)]
             socket,
             events: Vec::new(),
             stopping: false,
@@ -644,6 +735,26 @@ impl Hub {
         Ok(Arc::new(Self {
             state: Mutex::new(state),
         }))
+    }
+
+    /// Opens the chats of the previous run again: after a restart of the
+    /// computer, say. An agent that was running takes up its conversation.
+    pub fn reopen(self: &Arc<Self>) {
+        let mut state = self.lock();
+        let left = state.store.left_open().unwrap_or_else(|e| {
+            eprintln!("core: chats of the last run: {e}");
+            Vec::new()
+        });
+        for record in left {
+            let key = record.key.clone();
+            let first = resume(&record).filter(|_| record.more.live);
+            let opened = existing(record.folder.clone())
+                .and_then(|_| state.open_chat(self, record, true, (80, 24), first));
+            // Its folder is gone.
+            if opened.is_err() {
+                complain(state.store.close_chat(&key, now()));
+            }
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -690,15 +801,18 @@ impl Hub {
                 reply(Err(e));
             }
         } else if method == "core.shutdown" {
-            // No agents yet, so there is nothing to be busy with.
+            let at_work = |c: &Chat| c.agent.as_ref().is_some_and(|a| a.status.at_work());
             match flag(params, "force") {
+                Ok(false) if state.chats.values().any(at_work) => {
+                    reply(Err(Error::new("busy", "agents are working")));
+                }
                 Ok(_) => {
                     reply(Ok(json!({})));
                     self.shutdown(state, client);
+                    return true;
                 }
                 Err(e) => reply(Err(e)),
             }
-            return true;
         } else {
             reply(state.call(self, client, method, params));
         }
@@ -735,22 +849,30 @@ impl Hub {
         let entered =
             !chat.integrated && !chat.touched && data.iter().any(|&c| c == b'\r' || c == b'\n');
         chat.record.at = now();
+        let agent = chat.agent.as_mut();
+        let changed = agent.is_some_and(|a| a.input(&data, Instant::now()));
         chat.pty.write(data);
         if entered {
             chat.touched = true;
             state.save(id);
+        }
+        if entered || changed {
             state.publish();
         }
     }
 
     /// Takes output of a shell. `None` once the chat is gone; otherwise
     /// whether the shell's folder has to be looked up.
-    pub fn output(&self, id: u32, data: &[u8]) -> Option<bool> {
+    pub fn output(self: &Arc<Self>, id: u32, data: &[u8]) -> Option<Option<Duration>> {
         let mut state = self.lock();
         let chat = state.chats.get_mut(&id)?;
         let mut reports = Vec::new();
-        chat.scanner
-            .feed(data, |osc| reports.extend(report(osc, &chat.nonce)));
+        let agent = &mut chat.agent;
+        let mut changed = agent.as_mut().is_some_and(|a| a.output(Instant::now()));
+        chat.scanner.feed(data, |osc| {
+            reports.extend(report(osc, &chat.nonce));
+            changed |= agent.as_mut().is_some_and(|a| a.notified(osc));
+        });
         chat.replay.push(data);
         if !chat.viewers.is_empty() {
             chat.viewed = true;
@@ -762,18 +884,28 @@ impl Hub {
                 }
             }
         }
-        if !reports.is_empty() {
+        if changed || !reports.is_empty() {
             for r in reports {
-                state.shell_report(id, r);
+                state.shell_report(self, id, r);
             }
             state.publish();
         }
-        state.chats.get(&id).map(|c| c.folder_unsaid() && !c.exited)
+        let chat = state.chats.get(&id)?;
+        Some(if chat.folder_unsaid() && !chat.exited {
+            Some(Duration::from_millis(150))
+        } else {
+            chat.agent.as_ref().and_then(Agent::silence)
+        })
     }
 
-    pub fn check_cwd(&self, id: u32) {
+    /// The shell printed nothing for as long as `output` asked for.
+    pub fn silent(&self, id: u32) {
         let mut state = self.lock();
         let Ok(chat) = state.chat(id) else { return };
+        if chat.agent.as_mut().is_some_and(|a| a.tick(Instant::now())) {
+            state.publish();
+            return;
+        }
         if !chat.folder_unsaid() || chat.exited {
             return;
         }

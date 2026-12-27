@@ -34,7 +34,28 @@ if [[ -o interactive ]]; then
     emulate -L zsh
     precmd_functions=(${precmd_functions:#_ta_init} _ta_precmd)
     preexec_functions+=(_ta_preexec)
+    local name
+    for name in $=_ta_agents; do
+      (( $+functions[$name] )) || functions[$name]="_ta_agent $name \"\$@\""
+    done
     _ta_precmd
+  }
+  # Coding agents: Claude Code is asked to report what it does, and a second
+  # agent in a repository starts in a copy of it.
+  typeset -g _ta_agents=$SKANDA_AGENTS
+  _ta_agent() {
+    emulate -L zsh
+    local name=$1 dir
+    shift
+    dir=$("$SKANDA_CORE" --place $name "$@" 2>/dev/null)
+    if [[ $name == claude && -z ${(M)@:#--settings(|=*)} ]]; then
+      set -- --settings "$SKANDA_HOOKS" "$@"
+    fi
+    if [[ -n $dir ]]; then
+      (builtin cd -q -- "$dir" && command $name "$@")
+    else
+      command $name "$@"
+    fi
   }
   typeset -ga precmd_functions preexec_functions
   precmd_functions+=(_ta_init)

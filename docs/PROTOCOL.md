@@ -34,6 +34,7 @@ Paths are absolute. Times are Unix milliseconds.
 | `folder.open` | `{path, cols, rows}` | `Chat`; reuses an untouched shell there |
 | `chat.attach` | `{chat, cols, rows}` | `{chat}`, then one kind 1 frame with the replay, then live output |
 | `chat.detach` | `{chat}` | |
+| `chat.seen` | `{chat}` | ; the user looks at it: `finished` becomes `idle` |
 | `chat.resize` | `{chat, cols, rows}` | |
 | `chat.rename` | `{chat, title}` | `Chat` |
 | `chat.reorder` | `{chats}` | ; these chats, in this order, share out the places they had |
@@ -44,6 +45,17 @@ Paths are absolute. Times are Unix milliseconds.
 | `history.open` | `{key, cols, rows}` | `Chat` |
 | `copy.keep` / `copy.discard` | `{chat}` | `Chat` |
 | `core.shutdown` | `{force}` | refuses with `busy` when agents work and `force` is false |
+
+## Agents
+The shell integration starts Claude Code with `--settings <data folder>/shell/claude.json`. Its hooks run `core --hook`, which passes on the event, the session id, the folder and the tool's name, never what was typed or answered:
+
+| method | params | result |
+|---|---|---|
+| `agent.report` | `{key, event, session, cwd, tool, helper}` | |
+
+`status` of an agent that sends no reports follows its output: steady output after Enter is `working`, 4 s of silence after that `finished`, and a terminal notification that asks something `needs_you`.
+
+`history.open` of a chat with an `agent` types the command that brings its conversation back. At its start the core opens every used chat of the last run again, and does the same for agents that were running.
 
 ## Events
 `chat.updated {chat: Chat}`, `chat.removed {chat: id}`, `pinned.updated {pinned}`, `history.changed {}`.

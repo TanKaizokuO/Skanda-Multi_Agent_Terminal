@@ -145,6 +145,13 @@ fn keep_from_cleanup(paths: Vec<PathBuf>) {
 }
 
 /// The terminal closing must not take the core and its shells with it.
+/// The other end of `Listener`, for the hooks of an agent.
+pub fn connect(socket: &Path) -> io::Result<UnixStream> {
+    let core = UnixStream::connect(socket)?;
+    core.set_write_timeout(Some(std::time::Duration::from_secs(2)))?;
+    Ok(core)
+}
+
 pub fn prepare_process() {
     // SAFETY: setting a signal to "ignore" installs no handler code.
     unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) };

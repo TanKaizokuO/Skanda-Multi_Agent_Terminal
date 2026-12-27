@@ -27,6 +27,7 @@ const SHAPES: Record<Method, Record<string, Check>> = {
   'folder.open': { path, ...size },
   'chat.attach': { ...chat, ...size },
   'chat.detach': chat,
+  'chat.seen': chat,
   'chat.resize': { ...chat, ...size },
   'chat.rename': { ...chat, title },
   'chat.reorder': { chats: ids },

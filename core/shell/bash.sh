@@ -44,6 +44,27 @@ _ta_preexec() {
   _ta_send C "$line"
 }
 
+# Coding agents: Claude Code is asked to report what it does, and a second
+# agent in a repository starts in a copy of it.
+_ta_agent() {
+  local name=$1 dir arg own=
+  shift
+  dir=$("$SKANDA_CORE" --place "$name" "$@" 2>/dev/null)
+  for arg in "$@"; do
+    case $arg in --settings | --settings=*) own=1 ;; esac
+  done
+  if [[ $name == claude && -z $own ]]; then set -- --settings "$SKANDA_HOOKS" "$@"; fi
+  if [[ -n $dir ]]; then
+    (CDPATH= builtin cd -- "$dir" >/dev/null && command "$name" "$@")
+  else
+    command "$name" "$@"
+  fi
+}
+for _ta_name in $SKANDA_AGENTS; do
+  declare -F "$_ta_name" >/dev/null || eval "function $_ta_name { _ta_agent $_ta_name \"\$@\"; }"
+done
+unset _ta_name
+
 # Last, so that history commands of the user's own prompt hook have run.
 if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == 'declare -a'* ]]; then
   PROMPT_COMMAND+=(_ta_precmd)

@@ -1,5 +1,6 @@
 //! `core`: owns the shells and keeps them alive while no window is open.
 
+mod agent;
 mod client;
 mod hub;
 mod os;
@@ -63,7 +64,9 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     let database = data_dir.join("core.db");
     drop(os::private_file(&database)?);
     let store = store::Store::open(&database)?;
-    let hub = hub::Hub::new(store, shell::install_scripts(&data_dir)?, socket)?;
+    let scripts = shell::install_scripts(&data_dir)?;
+    let hub = hub::Hub::new(store, scripts, socket)?;
+    hub.reopen();
     loop {
         match listener.accept() {
             Ok(conn) => client::serve(&hub, conn),
@@ -78,6 +81,21 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() -> ExitCode {
+    let mut words = std::env::args_os()
+        .skip(1)
+        .map(|a| a.to_string_lossy().into_owned());
+    match words.next().as_deref() {
+        Some("--hook") => {
+            agent::hook();
+            return ExitCode::SUCCESS;
+        }
+        Some("--place") => {
+            let name = words.next().unwrap_or_default();
+            agent::place(&name, &words.collect::<Vec<_>>());
+            return ExitCode::SUCCESS;
+        }
+        _ => {}
+    }
     let Some(args) = parse(std::env::args_os().skip(1)) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);

@@ -461,7 +461,8 @@ fn pins_and_open_chats_survive_a_restart() {
         json!([a])
     );
 
-    // Killed outright: the chat is recovered at the next start, over a stale socket.
+    // Killed outright, as by a restart of the computer: the chat is opened
+    // again at the next start, over a stale socket.
     let chat = w.chat(&b);
     w.input(chat, &format!("{}\r", SH.nothing()));
     w.field(chat, "untouched", json!(false));
@@ -470,8 +471,12 @@ fn pins_and_open_chats_survive_a_restart() {
     assert!(dir.socket().exists());
     let _core = Core::start(&dir, &shell());
     let mut w = Window::new(&dir);
-    assert_eq!(w.history(&b).len(), 1);
-    assert_eq!(w.ok("state.get", json!({}))["pinned"], json!([a]));
+    let state = w.ok("state.get", json!({}));
+    assert_eq!(state["pinned"], json!([a]));
+    assert_eq!(state["chats"].as_array().unwrap().len(), 1);
+    assert_eq!(state["chats"][0]["folder"], json!(b));
+    assert_eq!(state["chats"][0]["untouched"], json!(false));
+    assert!(w.history(&b).is_empty());
 }
 
 #[test]
@@ -900,4 +905,129 @@ fn one_core_per_data_folder_and_private_files() {
         .unwrap();
     let printed = String::from_utf8(printed.stdout).unwrap();
     assert_eq!(printed.trim_end(), dir.socket().to_str().unwrap());
+}
+
+/// A stand-in for Claude Code: runs the hooks it was given with `--settings`,
+/// one for each line typed: the event, a session id, and a tool.
+#[cfg(unix)]
+fn fake_claude(dir: &Dir) {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.folder("bin");
+    let script = r#"#!/bin/sh
+hook=$(sed 's/.*"command":"\([^"]*\)".*/\1/' "$2")
+echo "args:$3:$4"
+while read -r event session tool; do
+  [ "$event" = quit ] && exit
+  printf '{"hook_event_name":"%s","session_id":"%s","cwd":"%s","tool_name":"%s","prompt":"secret"}' \
+    "$event" "$session" "$PWD" "$tool" | sh -c "$hook"
+done
+"#;
+    let file = format!("{bin}/claude");
+    std::fs::write(&file, script).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let rc = format!("PATH='{bin}':$PATH\n");
+    std::fs::write(format!("{}/.bashrc", dir.home()), rc).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn an_agent_reports_and_its_conversation_comes_back() {
+    let dir = Dir::new();
+    fake_claude(&dir);
+    let folder = dir.folder("app");
+    let core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&folder);
+    w.prompts(chat, 1);
+    w.input(chat, "claude\r");
+    w.field(chat, "agent", json!("claude"));
+    w.field(chat, "status", json!("idle"));
+    w.saw(chat, "args::");
+    w.input(chat, "UserPromptSubmit 11-aa\r");
+    w.field(chat, "status", json!("working"));
+    let busy = w.call("core.shutdown", json!({"force": false}));
+    assert_eq!(busy, Err("busy".into()));
+    w.input(chat, "PermissionRequest 11-aa Bash\r");
+    w.field(chat, "status", json!("needs_you"));
+    w.input(chat, "Stop 11-aa\r");
+    w.field(chat, "status", json!("finished"));
+    w.ok("chat.seen", json!({"chat": chat}));
+    w.field(chat, "status", json!("idle"));
+
+    // A restart of the computer.
+    drop((w, core));
+    let core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let state = w.ok("state.get", json!({}));
+    let chat = state["chats"][0]["id"].as_u64().unwrap();
+    w.attach(chat);
+    w.saw(chat, "args:--resume:11-aa");
+
+    // Left, and closed: the history brings it back too.
+    w.input(chat, "quit\r");
+    w.field(chat, "agent", Value::Null);
+    w.field(chat, "status", json!("shell"));
+    w.ok("chat.close", json!({"chat": chat, "force": true}));
+    let item = w.history(&folder)[0].clone();
+    assert_eq!(item["agent"], json!("claude"));
+    let mut params = size();
+    params["key"] = item["key"].clone();
+    let chat = w.ok("history.open", params)["id"].as_u64().unwrap();
+    w.attach(chat);
+    w.saw(chat, "args:--resume:11-aa");
+    w.input(chat, "quit\r");
+    w.field(chat, "agent", Value::Null);
+
+    // An agent that was left does not start by itself.
+    drop((w, core));
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let state = w.ok("state.get", json!({}));
+    let chat = state["chats"][0]["id"].as_u64().unwrap();
+    w.attach(chat);
+    w.input(chat, "echo here-$((1+1))\r");
+    w.saw(chat, "here-2");
+    assert!(!contains(&w.output[&chat], "args:"));
+    // What was typed to the agent is nowhere on the disk.
+    let stored = std::fs::read(dir.data().join("core.db")).unwrap();
+    assert!(!contains(&stored, "secret"));
+}
+
+/// The shell's own `claude` adds our settings, also in PowerShell and Zsh.
+#[test]
+fn every_shell_starts_claude_with_our_settings() {
+    let mut shells = vec![shell()];
+    if cfg!(unix) && std::path::Path::new("/bin/zsh").exists() {
+        shells.push("/bin/zsh".into());
+    }
+    for shell in shells {
+        let dir = Dir::new();
+        let bin = dir.folder("bin");
+        #[cfg(windows)]
+        std::fs::write(
+            format!(r"{bin}\claude.cmd"),
+            "@echo first:%~1 last:%~3 %~4\r\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let file = format!("{bin}/claude");
+            std::fs::write(&file, "#!/bin/sh\necho \"first:$1 last:$3 $4\"\n").unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::write(format!("{}/.zshrc", dir.home()), "").unwrap();
+        }
+        let mut command = common::command(&dir, &shell);
+        let old = std::env::var_os("PATH").unwrap();
+        let path = [bin.into()].into_iter().chain(std::env::split_paths(&old));
+        command.env("PATH", std::env::join_paths(path).unwrap());
+        let _core = Core::spawn(&dir, command);
+        let mut w = Window::new(&dir);
+        let chat = w.chat(&dir.folder("a"));
+        w.prompts(chat, 1);
+        w.input(chat, "claude 'fix it' now\r");
+        w.saw(chat, "first:--settings last:fix it now");
+        w.input(chat, "claude --settings=x 1 2\r");
+        w.saw(chat, "first:--settings=x last:2");
+    }
 }

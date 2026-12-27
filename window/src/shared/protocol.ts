@@ -45,6 +45,7 @@ export type Requests = {
   'folder.open': [{ path: string; cols: number; rows: number }, Chat]
   'chat.attach': [{ chat: number; cols: number; rows: number }, { chat: number }]
   'chat.detach': [{ chat: number }, unknown]
+  'chat.seen': [{ chat: number }, unknown]
   'chat.resize': [{ chat: number; cols: number; rows: number }, unknown]
   'chat.rename': [{ chat: number; title: string }, Chat]
   'chat.reorder': [{ chats: number[] }, unknown]

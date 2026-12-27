@@ -1,5 +1,6 @@
 //! The rules of SPEC.md 3 to 8. No I/O here.
 
+use crate::agent;
 /// Whose path rules apply. All three are built everywhere, so that each is
 /// tested on every system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -258,8 +259,9 @@ pub fn command_title(command: &str) -> Option<String> {
         let first = &rest[..end.unwrap_or(rest.len())];
         match first.split_whitespace().next().unwrap_or_default() {
             // An agent goes by its name, whatever it was started with.
-            "claude" => return Some("Claude Code".into()),
-            "codex" => return Some("Codex".into()),
+            name if agent::known(name).is_some() => {
+                return agent::known(name).map(|(_, title)| title.into());
+            }
             name if name.is_empty() || PLAIN.contains(&name) => {
                 rest = rest[end?..].trim_start_matches(['&', ';', '\n']);
             }
@@ -273,6 +275,23 @@ pub fn command_title(command: &str) -> Option<String> {
         .take(30)
         .collect();
     Some(line.trim_end().to_owned())
+}
+
+/// The agent a command line starts, also after a `cd`.
+pub fn command_agent(command: &str) -> Option<&'static str> {
+    let mut rest = command.trim_start();
+    loop {
+        let end = command_end(rest);
+        let first = &rest[..end.unwrap_or(rest.len())];
+        let words = first.split_whitespace();
+        // `KEY=value claude`
+        let name = words.into_iter().find(|w| !w.contains('='))?;
+        let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
+        if let Some((id, _)) = agent::known(name) {
+            return Some(id);
+        }
+        rest = rest[end?..].trim_start_matches(['&', ';', '\n', ' ']);
+    }
 }
 
 /// What happens to a chat whose shell has ended.
@@ -401,6 +420,16 @@ mod tests {
         assert_eq!(command_title("claude-x").as_deref(), Some("claude-x"));
         assert_eq!(command_title(&"é".repeat(40)).unwrap().chars().count(), 30);
         assert_eq!(command_title("a\nb").as_deref(), Some("a b"));
+    }
+
+    #[test]
+    fn commands_that_start_an_agent() {
+        assert_eq!(command_agent("claude --resume"), Some("claude"));
+        assert_eq!(command_agent("cd app && codex 'x; y'"), Some("codex"));
+        assert_eq!(command_agent("KEY=1 ~/.local/bin/claude"), Some("claude"));
+        assert_eq!(command_agent("cat claude"), None);
+        assert_eq!(command_agent("cd claude"), None);
+        assert_eq!(command_agent(""), None);
     }
 
     #[test]

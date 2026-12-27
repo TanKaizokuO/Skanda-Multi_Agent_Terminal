@@ -1,5 +1,6 @@
 //! Starting shells, and the threads that move bytes to and from them.
 
+use crate::agent;
 use crate::hub::Hub;
 use crate::os;
 use crate::proto::Error;
@@ -7,9 +8,9 @@ use crate::term;
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
+use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -20,6 +21,22 @@ const BUSY: usize = 8 << 10;
 const CHUNK: usize = 64 << 10;
 /// Typed input a shell has not yet read, beyond which more is dropped.
 const INPUT_LIMIT: usize = 8 << 20;
+
+/// This program, for the hooks of agents.
+static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
+
+/// Where this program can be found for as long as the core runs. An AppImage
+/// takes its files away when the window closes, so its core leaves a copy.
+fn program(scripts: &Path) -> io::Result<PathBuf> {
+    let own = std::env::current_exe()?;
+    if std::env::var_os("APPIMAGE").is_none() {
+        return Ok(own);
+    }
+    let (copy, new) = (scripts.join("core"), scripts.join("core.new"));
+    std::fs::copy(own, &new)?;
+    std::fs::rename(new, &copy)?;
+    Ok(copy)
+}
 
 /// Writes the shell integration files; returns their folder.
 pub fn install_scripts(data_dir: &Path) -> io::Result<PathBuf> {
@@ -35,6 +52,11 @@ pub fn install_scripts(data_dir: &Path) -> io::Result<PathBuf> {
         file.set_len(0)?;
         file.write_all(text.as_bytes())?;
     }
+    let program = program(&dir)?;
+    let settings = agent::settings(PROGRAM.get_or_init(|| program)).to_string();
+    let mut file = os::private_file(&dir.join("claude.json"))?;
+    file.set_len(0)?;
+    file.write_all(settings.as_bytes())?;
     Ok(dir)
 }
 
@@ -230,6 +252,7 @@ impl Pty {
         cwd: &str,
         (cols, rows): (u16, u16),
         nonce: &str,
+        (key, socket): (&str, &Path),
     ) -> Result<Self, Error> {
         let failed = |e: &dyn std::fmt::Display| Error::new("spawn_failed", e.to_string());
         let pair = native_pty_system()
@@ -241,6 +264,14 @@ impl Pty {
         #[cfg(unix)]
         cmd.env("PWD", cwd);
         cmd.env_remove("OLDPWD");
+        // How an agent started in this shell finds its way back here.
+        cmd.env("SKANDA_CHAT", key);
+        cmd.env("SKANDA_SOCKET", socket);
+        cmd.env("SKANDA_HOOKS", scripts.join("claude.json"));
+        if let Some(program) = PROGRAM.get() {
+            cmd.env("SKANDA_CORE", program);
+        }
+        cmd.env("SKANDA_AGENTS", agent::commands());
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| failed(&e))?;
         drop(pair.slave);
         let pid = child.process_id();
@@ -406,16 +437,16 @@ fn read(shell: &mut dyn Read, output: &SyncSender<Message>, mut answer: Option<i
 
 /// Hands output to the hub: at once while the shell is quiet, in pieces of up
 /// to `COALESCE` while it is busy.
-fn pump(hub: &Hub, chat: u32, messages: &Receiver<Message>) {
+fn pump(hub: &Arc<Hub>, chat: u32, messages: &Receiver<Message>) {
     let (mut window, mut in_window) = (Instant::now(), 0);
-    // Set after output of a shell whose folder has to be looked up.
-    let mut look = false;
+    // How long a silence the hub wants to be told of.
+    let mut silence = None;
     loop {
-        let first = if look {
-            match messages.recv_timeout(Duration::from_millis(150)) {
+        let first = if let Some(length) = silence {
+            match messages.recv_timeout(length) {
                 Err(RecvTimeoutError::Timeout) => {
-                    hub.check_cwd(chat);
-                    look = false;
+                    hub.silent(chat);
+                    silence = None;
                     continue;
                 }
                 other => other.ok(),
@@ -460,7 +491,7 @@ fn pump(hub: &Hub, chat: u32, messages: &Receiver<Message>) {
         in_window += data.len();
         if !data.is_empty() {
             match hub.output(chat, &data) {
-                Some(by_looking) => look = by_looking,
+                Some(wanted) => silence = wanted,
                 None => return,
             }
         }

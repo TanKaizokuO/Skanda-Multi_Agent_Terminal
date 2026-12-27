@@ -17,5 +17,32 @@ if status is-interactive
     function _ta_preexec --on-event fish_preexec
         _ta_send C "$argv[1]"
     end
+
+    # Coding agents: Claude Code is asked to report what it does, and a second
+    # agent in a repository starts in a copy of it.
+    function _ta_agent
+        set -l name $argv[1]
+        set -e argv[1]
+        set -l dir ($SKANDA_CORE --place $name $argv 2>/dev/null)
+        if test $name = claude; and not string match -qr -- '^--settings(=|$)' $argv
+            set argv --settings $SKANDA_HOOKS $argv
+        end
+        if test -n "$dir"
+            set -l here $PWD
+            builtin cd -- $dir; or return
+            command $name $argv
+            set -l result $status
+            builtin cd -- $here
+            return $result
+        end
+        command $name $argv
+    end
+    for name in (string split ' ' -- $SKANDA_AGENTS)
+        if not functions -q $name
+            function $name --wraps $name --inherit-variable name
+                _ta_agent $name $argv
+            end
+        end
+    end
 end
 set -e TA_NONCE

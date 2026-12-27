@@ -206,6 +206,12 @@ const methods = {
     need(p.chat).viewers.delete(client)
     return {}
   },
+  'chat.seen': (p) => {
+    const c = need(p.chat)
+    if (c.status === 'finished') c.status = 'idle'
+    changed(c)
+    return {}
+  },
   'chat.resize': (p) => {
     need(p.chat).size = [p.cols, p.rows]
     return {}

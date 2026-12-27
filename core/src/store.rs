@@ -1,8 +1,24 @@
 //! SQLite: settings, pins, open chats, history and commands. No output is stored.
 
 use rusqlite::{Connection, OptionalExtension, Result, params};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
+
+/// What else is known of a chat. Kept as JSON, so that it can grow.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct More {
+    /// The agent whose conversation can be brought back.
+    pub agent: Option<String>,
+    pub session: Option<String>,
+    /// That agent has not been left.
+    pub live: bool,
+    /// The first folder an agent worked in. The chat stays with it.
+    pub home: Option<String>,
+    /// Its place among the open chats.
+    pub place: u32,
+}
 
 /// An open chat, or a closed one in the history.
 #[derive(Debug, Clone)]
@@ -15,6 +31,14 @@ pub struct Record {
     pub created_at: i64,
     /// Last use (open) or time of closing (history).
     pub at: i64,
+    pub more: More,
+}
+
+impl Record {
+    /// The folder this chat belongs to.
+    pub fn home(&self) -> &str {
+        self.more.home.as_deref().unwrap_or(&self.folder)
+    }
 }
 
 pub struct Store {
@@ -33,10 +57,12 @@ CREATE TABLE IF NOT EXISTS history (key TEXT PRIMARY KEY, title TEXT NOT NULL, t
 CREATE TABLE IF NOT EXISTS commands (chat_key TEXT NOT NULL, folder TEXT NOT NULL, at INTEGER NOT NULL,
   command TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS commands_chat ON commands (chat_key);
+CREATE TABLE IF NOT EXISTS more (key TEXT PRIMARY KEY, data TEXT NOT NULL);
 PRAGMA user_version = 1;
 ";
 
-const COLUMNS: &str = "key, title, title_set, folder, created_at, at";
+const COLUMNS: &str =
+    "key, title, title_set, folder, created_at, at, (SELECT data FROM more WHERE more.key = c.key)";
 
 fn record(row: &rusqlite::Row) -> Result<Record> {
     Ok(Record {
@@ -46,6 +72,10 @@ fn record(row: &rusqlite::Row) -> Result<Record> {
         folder: row.get(3)?,
         created_at: row.get(4)?,
         at: row.get(5)?,
+        more: row
+            .get::<_, Option<String>>(6)?
+            .and_then(|data| serde_json::from_str(&data).ok())
+            .unwrap_or_default(),
     })
 }
 
@@ -112,6 +142,10 @@ impl Store {
                 c.created_at,
                 c.at
             ])?;
+        let data = serde_json::to_string(&c.more).unwrap_or_default();
+        self.db
+            .prepare_cached("INSERT OR REPLACE INTO more VALUES (?1, ?2)")?
+            .execute([&c.key, &data])?;
         Ok(())
     }
 
@@ -130,28 +164,36 @@ impl Store {
              AND EXISTS (SELECT 1 FROM chats WHERE key = ?1 AND NOT touched)",
             [key],
         )?;
+        tx.execute(
+            "DELETE FROM more WHERE key = ?1 AND NOT EXISTS (SELECT 1 FROM history WHERE key = ?1)",
+            [key],
+        )?;
         tx.execute("DELETE FROM chats WHERE key = ?1", [key])?;
         tx.commit()
     }
 
-    /// Chats left open by the previous run.
-    pub fn close_all(&mut self, now: i64) -> Result<()> {
-        let keys: Vec<String> = {
-            let mut q = self.db.prepare("SELECT key FROM chats ORDER BY at")?;
-            q.query_map([], |r| r.get(0))?.collect::<Result<_>>()?
-        };
-        keys.iter().try_for_each(|key| self.close_chat(key, now))
+    /// Chats left open by the previous run, in their order. Those that were
+    /// never used are forgotten.
+    pub fn left_open(&mut self) -> Result<Vec<Record>> {
+        let tx = self.db.transaction()?;
+        tx.execute("DELETE FROM chats WHERE NOT touched", [])?;
+        tx.commit()?;
+        let sql = format!("SELECT {COLUMNS} FROM chats c ORDER BY created_at");
+        let mut q = self.db.prepare(&sql)?;
+        let mut open: Vec<Record> = q.query_map([], record)?.collect::<Result<_>>()?;
+        open.sort_by_key(|r| r.more.place);
+        Ok(open)
     }
 
     /// All closed chats, newest first.
     pub fn history(&self) -> Result<Vec<Record>> {
-        let sql = format!("SELECT {COLUMNS} FROM history ORDER BY at DESC, rowid DESC");
+        let sql = format!("SELECT {COLUMNS} FROM history c ORDER BY at DESC, rowid DESC");
         let mut q = self.db.prepare(&sql)?;
         q.query_map([], record)?.collect()
     }
 
     pub fn history_item(&self, key: &str) -> Result<Option<Record>> {
-        let sql = format!("SELECT {COLUMNS} FROM history WHERE key = ?1");
+        let sql = format!("SELECT {COLUMNS} FROM history c WHERE key = ?1");
         self.db.query_row(&sql, [key], record).optional()
     }
 

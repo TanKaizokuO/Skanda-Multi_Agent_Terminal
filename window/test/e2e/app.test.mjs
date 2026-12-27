@@ -426,6 +426,17 @@ test('a finished copy offers Keep changes and Discard', async () => {
   assert.ok((await calls()).some((c) => c.method === 'copy.discard' && c.params.chat === id))
 })
 
+test('an agent that has finished stays marked until its chat is looked at', async () => {
+  const third = async () => (await chats()).find((c) => c.title === 'third')
+  const { id } = await third()
+  await row('hello there').locator('.open').click()
+  await core.request('test.patch', { chat: id, patch: { status: 'finished' } })
+  await row('third').locator('.mark.ready').waitFor()
+  assert.equal((await third()).status, 'finished')
+  await row('third').locator('.open').click()
+  await waitFor(async () => (await third()).status === 'idle', 'the chat to count as seen')
+})
+
 test('several pasted lines ask first unless the program wants pastes marked', async () => {
   await row('hello there').locator('.open').click()
   await app.evaluate(({ clipboard }) => clipboard.writeText('one\ntwo\x1b\n'))

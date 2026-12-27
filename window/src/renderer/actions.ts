@@ -44,11 +44,19 @@ function upsert(chat: Chat): void {
   set({ core: { ...core, chats } })
 }
 
+/** Tells the core once the user looks at a chat whose agent has finished. */
+function seen(): void {
+  const chat = chatById(get().current)
+  // An older core does not know this one, which is no reason for a message.
+  if (chat?.status === 'finished' && document.hasFocus()) void app.request('chat.seen', { chat: chat.id })
+}
+
 export function select(id: number | null): void {
   if (id !== get().current) set({ current: id, details: false })
   set({ menu: null, dialog: null, find: null })
   terminals.endFind()
   terminals.select(id)
+  seen()
   void loadHistory()
 }
 
@@ -97,6 +105,7 @@ function onEvent(event: AppEvent): void {
       const { chat } = event.data
       const before = chatById(chat.id)
       upsert(chat)
+      if (chat.id === current) seen()
       if (chat.id === current && before?.cwd !== chat.cwd) void loadHistory()
       break
     }
@@ -138,6 +147,7 @@ function onEvent(event: AppEvent): void {
 
 export async function start(): Promise<void> {
   app.onEvent(onEvent)
+  window.addEventListener('focus', seen)
   const hello = await app.ready()
   const chosen = hello.theme
   set({ theme: chosen, maximized: hello.maximized, notifications: hello.notifications, editors: hello.editors })

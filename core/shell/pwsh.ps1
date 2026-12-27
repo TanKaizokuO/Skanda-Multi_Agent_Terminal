@@ -66,3 +66,31 @@ if ($Global:__ta_readline) {
         $line
     }
 }
+
+# Coding agents: Claude Code is asked to report what it does, and a second
+# agent in a repository starts in a copy of it.
+function Global:__ta_agent([string] $name, [object[]] $words, [bool] $piped, $lines) {
+    $real = Get-Command $name -CommandType Application, ExternalScript -ErrorAction Ignore |
+        Select-Object -First 1
+    if (-not $real) {
+        Write-Error "${name}: command not found"
+        return
+    }
+    $words = @($words | Where-Object { $null -ne $_ })
+    $folder = & $env:SKANDA_CORE --place $name @words 2>$null
+    if ($name -eq 'claude' -and -not ($words -match '^--settings(=|$)')) {
+        $words = @('--settings', $env:SKANDA_HOOKS) + $words
+    }
+    if ($folder) { Push-Location -LiteralPath $folder }
+    try {
+        if ($piped) { $lines | & $real @words } else { & $real @words }
+    } finally {
+        if ($folder) { Pop-Location }
+    }
+}
+foreach ($name in "$env:SKANDA_AGENTS".Split(' ')) {
+    if ($name -and -not (Test-Path "Function:$name")) {
+        $body = "__ta_agent '$name' `$args `$MyInvocation.ExpectingInput `$input"
+        Set-Item "Function:Global:$name" ([scriptblock]::Create($body))
+    }
+}
