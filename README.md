@@ -134,7 +134,7 @@ This is an early version.
 | | |
 |---|---|
 | **Linux** | Packages tested on Debian 12, Ubuntu 24.04, Fedora and Arch |
-| **macOS and Windows** | The part that runs the shells is tested, but nobody has opened the window there yet. Git Bash on Windows does not work yet |
+| **macOS and Windows** | The part that runs the shells is tested, but nobody has opened the window there yet |
 | **Newer than the packages** | The tabs, the settings and everything under [Working with agents](#working-with-agents) came after version 0.1.1. Until the next version, run Skanda from source to have them |
 | **Not built yet** | Old chats held outside Skanda in the history, and resuming agents other than Claude Code |
 

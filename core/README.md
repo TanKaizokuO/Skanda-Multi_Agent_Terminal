@@ -35,8 +35,7 @@ To keep both untouched, build with `--no-run` and start the test binary under
 
 - Linux: all tests run and pass, also in bash 3.2.57 built from source.
 - macOS (Apple): all tests pass on GitHub's machine. Intel is only compiled.
-- Windows (msvc): all tests pass on GitHub's machine except Git Bash, which
-  does not report its folder yet.
+- Windows (msvc): all tests pass on GitHub's machine, also in Git Bash.
 - `../.github/workflows/ci.yml` runs all three.
 
 ## Missing
