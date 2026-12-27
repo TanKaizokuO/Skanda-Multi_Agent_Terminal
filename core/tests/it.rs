@@ -1025,12 +1025,19 @@ fn every_shell_starts_claude_with_our_settings() {
         }
         let mut command = common::command(&dir, &shell);
         let old = std::env::var_os("PATH").unwrap();
-        let path = [bin.into()].into_iter().chain(std::env::split_paths(&old));
+        let path = [bin.clone().into()]
+            .into_iter()
+            .chain(std::env::split_paths(&old));
         command.env("PATH", std::env::join_paths(path).unwrap());
         let _core = Core::spawn(&dir, command);
         let mut w = Window::new(&dir);
         let chat = w.chat(&dir.folder("a"));
         w.prompts(chat, 1);
+        // Windows gives a terminal the PATH of the registry, not ours.
+        if cfg!(windows) {
+            w.input(chat, &format!("$env:PATH = '{bin};' + $env:PATH\r"));
+            w.prompts(chat, 3);
+        }
         w.input(chat, "claude 'fix it' now\r");
         w.saw(chat, "first:--settings last:fix it now");
         // The user's own stay as they are.

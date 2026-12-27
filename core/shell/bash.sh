@@ -24,8 +24,9 @@ _ta_send() {
 _ta_precmd() {
   local status=$? dir here=$PWD
   _ta_last=$(HISTTIMEFORMAT= builtin history 1)
-  # Git Bash: Windows knows the folder by another name.
-  if [[ $OSTYPE == msys* ]]; then
+  # Git Bash: Windows knows the folder by another name. Newer ones call
+  # themselves cygwin, which alone would have no `pwd -W`.
+  if [[ $OSTYPE == msys* || ($OSTYPE == cygwin* && -n ${MSYSTEM-}) ]]; then
     if [[ $PWD != "${_ta_seen-}" ]]; then _ta_seen=$PWD _ta_native=$(pwd -W); fi
     here=$_ta_native
   fi
