@@ -79,7 +79,7 @@ try {
 
   for (const f of ['PayFlow', 'Acme_App']) await core.request('folder.pin', { path: at(f) })
   const old = [['Invoice PDF layout', 'PayFlow'], ['Refund rules', 'PayFlow'], ['Webhook signatures', 'PayFlow'], ['Delivery slots', 'Acme_App']]
-  for (const [title, folder] of old) await core.request('chat.close', { chat: await chat(title, folder, [['ls', '']]) })
+  for (const [title, folder] of old) await core.request('chat.close', { chat: await chat(title, folder, [['ls', '']]), force: true })
   await chat('Order totals', 'Acme_App/Acme_Backend', [['cat orders.sql', 'select id']])
   await chat('Landing page', '2048_Game', [['ls', 'index.html']])
   await chat('Release notes', 'PayFlow', [['git log --oneline', 'Send webhooks']])

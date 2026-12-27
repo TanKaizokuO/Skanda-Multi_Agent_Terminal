@@ -6,7 +6,7 @@
 
 **A simple terminal for running and managing many coding agents.**
 
-4 Linux packages · 104 automated tests · no account · no tracking
+4 Linux packages · 130 automated tests · no account · no tracking
 
 [Install](#install-it-with-your-agent) · [Features](#features) · [Look around](#look-around) · [Keys](#keys) · [Status](#status) · [Run from source](#run-from-source) · [License](#license)
 
@@ -75,7 +75,7 @@ On macOS and Windows there is no package yet, so your agent builds the app on yo
 ## Look around
 
 A new chat is a plain terminal in your main folder. Go to a folder with `cd`, and the chat moves under that folder in
-the sidebar. The history at the bottom follows the chat on screen.
+the sidebar. The tabs at the top are the open chats of the folder on screen. The history at the bottom follows that chat.
 
 <table>
 <tr>
@@ -97,6 +97,17 @@ Press <kbd>Enter</kbd> for the first chat.
 </table>
 
 Skanda follows your system's dark or light setting. The button at the top right of the window changes it.
+
+## Working with agents
+
+- **See who needs you.** Each chat shows whether its agent is working, has finished or waits for your answer. A
+  notification comes when Skanda is not in front. Claude Code reports this by itself; other agents are followed by what
+  they print, which is less exact.
+- **Go on where you left off.** An old Claude Code chat in the history takes up its conversation when you click it. After a
+  restart of the computer, all chats open again and running Claude Code agents continue. Other agents have to be started by hand.
+- **Two agents, one repository.** A second agent in the same Git repository gets a separate copy, made from the last
+  commit and without files Git ignores (such as `.env` or `node_modules`). Then press *Keep changes* or *Discard*. Kept
+  changes arrive as uncommitted edits, and where both sides changed the same lines Skanda asks first.
 
 ## Keys
 
@@ -124,7 +135,8 @@ This is an early version.
 |---|---|
 | **Linux** | Packages tested on Debian 12, Ubuntu 24.04, Fedora and Arch |
 | **macOS and Windows** | The part that runs the shells is tested, but nobody has opened the window there yet. Git Bash on Windows does not work yet |
-| **Not built yet** | Noticing what an agent is doing, resuming old agent chats, and separate copies of a folder |
+| **Newer than the packages** | The tabs, the settings and everything under [Working with agents](#working-with-agents) came after version 0.1.1. Until the next version, run Skanda from source to have them |
+| **Not built yet** | Old chats held outside Skanda in the history, and resuming agents other than Claude Code |
 
 ## Run from source
 
