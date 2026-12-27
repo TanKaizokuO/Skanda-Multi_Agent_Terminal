@@ -226,6 +226,7 @@ const methods = {
     return {}
   },
   'chat.close': (p) => {
+    if (need(p.chat).running && !p.force) throw new Refused('busy', 'something is still running')
     close(need(p.chat))
     return {}
   },
@@ -235,7 +236,9 @@ const methods = {
   'history.list': (p) => {
     const q = (p.query ?? '').toLowerCase()
     return state.history
-      .filter((h) => within(h.folder, p.folder) && `${h.title} ${h.folder}`.toLowerCase().includes(q))
+      .filter((h) => within(h.folder, p.folder))
+      .map((h) => ({ ...h, command: `${h.title} ${h.folder}`.toLowerCase().includes(q) ? null : h.commands?.find((c) => c.toLowerCase().includes(q)) }))
+      .filter((h) => h.command !== undefined)
       .slice(0, p.limit ?? 200)
   },
   'history.open': (p) => {

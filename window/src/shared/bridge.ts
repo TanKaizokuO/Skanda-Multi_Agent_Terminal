@@ -2,6 +2,9 @@ import type { CoreEvent, Method, Requests } from './protocol'
 
 export type Theme = 'system' | 'light' | 'dark'
 
+/** An editor found on this computer. */
+export type Editor = { id: string; name: string }
+
 export type Reply<T> = { ok: true; result: T } | { ok: false; code: string; message: string }
 
 export type Connection =
@@ -21,7 +24,7 @@ export type AppEvent =
 export type Bridge = {
   platform: NodeJS.Platform
   testing: boolean
-  ready(): Promise<{ connection: Connection; theme: Theme; maximized: boolean }>
+  ready(): Promise<{ connection: Connection; theme: Theme; maximized: boolean; notifications: boolean; editors: Editor[] }>
   request<M extends Method>(method: M, params: Requests[M][0]): Promise<Reply<Requests[M][1]>>
   onEvent(listener: (event: AppEvent) => void): () => void
   window(action: 'minimize' | 'maximize' | 'close'): void
@@ -31,6 +34,9 @@ export type Bridge = {
   writeClipboard(text: string): void
   openLink(url: string): void
   setTheme(theme: Theme): void
+  setNotifications(on: boolean): void
+  /** Opens a folder in the file manager, or in the editor with this id. */
+  openFolder(path: string, editor: string | null): Promise<boolean>
   retry(): void
 }
 

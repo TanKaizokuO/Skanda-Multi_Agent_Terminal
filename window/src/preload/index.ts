@@ -23,6 +23,8 @@ const bridge: Bridge = {
   writeClipboard: (text) => ipcRenderer.send('write-clipboard', text),
   openLink: (url) => ipcRenderer.send('open-link', url),
   setTheme: (theme) => ipcRenderer.send('set-theme', theme),
+  setNotifications: (on) => ipcRenderer.send('set-notifications', on),
+  openFolder: (path, editor) => ipcRenderer.invoke('open-folder', path, editor),
   retry: () => ipcRenderer.send('retry'),
 }
 

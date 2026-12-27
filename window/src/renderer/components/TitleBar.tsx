@@ -26,6 +26,9 @@ export function TitleBar() {
         <button type="button" className="iconbtn" aria-label="Theme" title="Theme" onClick={themes}>
           <Icon name="theme" />
         </button>
+        <button type="button" className="iconbtn" aria-label="Settings" title={`Settings (${mac ? '⌘,' : 'Ctrl+,'})`} onClick={() => set({ dialog: { type: 'settings' }, menu: null, details: false })}>
+          <Icon name="gear" />
+        </button>
         {!mac && (
           <>
             <button type="button" className="iconbtn" aria-label="Minimise window" title="Minimise" onClick={() => window.app.window('minimize')}>

@@ -15,15 +15,17 @@ import {
   type IpcMainInvokeEvent,
   type MessagePortMain,
 } from 'electron'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { AppEvent, Connection, Theme, ToCore } from '../shared/bridge'
+import type { AppEvent, Connection, ToCore } from '../shared/bridge'
 import { webLink } from '../shared/links'
 import type { Chat, CoreEvent, State } from '../shared/protocol'
 import { agentAtWork, notice } from './attention'
 import { CoreError, CoreLink } from './core'
+import { editors, openFolder } from './editors'
+import { getPrefs, isTheme, lastBounds, loadPrefs, savePrefs } from './prefs'
 import { checkRequest } from './validate'
 
 /** Output sent to the page and not yet drawn, above which the core is held back. */
@@ -41,7 +43,7 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 /** What tests read instead of the desktop: nothing is shown or opened while testing. */
-const recorded = { notifications: [] as { title: string; body: string }[], links: [] as string[] }
+const recorded = { notifications: [] as { title: string; body: string }[], links: [] as string[], folders: [] as unknown[] }
 if (testing) Object.assign(globalThis, { recorded })
 
 let window: BrowserWindow | null = null
@@ -100,7 +102,7 @@ function coreEvent(event: CoreEvent): void {
     const { chat } = event.data
     const text = notice(chats.get(chat.id), chat)
     chats.set(chat.id, chat)
-    if (text && window && !window.isFocused()) notify(text, chat.id)
+    if (text && window && !window.isFocused() && getPrefs().notifications) notify(text, chat.id)
   } else if (event.event === 'chat.removed') chats.delete(event.data.chat)
   send(event)
 }
@@ -143,18 +145,6 @@ function openPort(target: BrowserWindow): void {
   target.webContents.postMessage('data-port', null, [port2])
 }
 
-const prefsFile = () => join(app.getPath('userData'), 'prefs.json')
-const isTheme = (v: unknown): v is Theme => v === 'system' || v === 'light' || v === 'dark'
-
-function loadTheme(): Theme {
-  try {
-    const theme = (JSON.parse(readFileSync(prefsFile(), 'utf8')) as { theme?: unknown }).theme
-    return isTheme(theme) ? theme : 'system'
-  } catch {
-    return 'system'
-  }
-}
-
 const trusted = (event: IpcMainEvent | IpcMainInvokeEvent): boolean =>
   window !== null && event.senderFrame === window.webContents.mainFrame && event.senderFrame.url.startsWith(pageUrl)
 
@@ -174,7 +164,8 @@ function invoke(channel: string, handle: (...args: unknown[]) => unknown): void 
 function registerIpc(): void {
   invoke('ready', () => {
     openPort(window!)
-    return { connection: link.status, theme: nativeTheme.themeSource, maximized: window!.isMaximized() }
+    const { theme, notifications } = getPrefs()
+    return { connection: link.status, theme, notifications, maximized: window!.isMaximized(), editors: testing ? [{ id: 'code', name: 'VS Code' }] : editors() }
   })
   invoke('request', async (method, params) => {
     const clean = checkRequest(method, params)
@@ -213,11 +204,15 @@ function registerIpc(): void {
   on('set-theme', (theme) => {
     if (!isTheme(theme)) return
     nativeTheme.themeSource = theme
-    try {
-      writeFileSync(prefsFile(), JSON.stringify({ theme }))
-    } catch {
-      // The choice then lasts until the window closes.
-    }
+    savePrefs({ theme })
+  })
+  on('set-notifications', (on) => {
+    if (typeof on === 'boolean') savePrefs({ notifications: on })
+  })
+  invoke('open-folder', (path, editor) => {
+    if (!testing) return openFolder(path, editor)
+    recorded.folders.push([path, editor])
+    return true
   })
   on('retry', () => link.retry())
 }
@@ -237,8 +232,7 @@ function createWindow(): void {
   const mac = process.platform === 'darwin'
   closeAllowed = false
   window = new BrowserWindow({
-    width: 1280,
-    height: 820,
+    ...lastBounds(),
     minWidth: 720,
     minHeight: 460,
     show: false,
@@ -257,7 +251,16 @@ function createWindow(): void {
     },
   })
   const win = window
+  if (getPrefs().maximized) win.maximize()
   win.once('ready-to-show', () => win.show())
+  let saving: NodeJS.Timeout | undefined
+  const remember = () => {
+    clearTimeout(saving)
+    saving = setTimeout(() => {
+      if (!win.isDestroyed() && !win.isMinimized() && !win.isFullScreen()) savePrefs({ bounds: win.getNormalBounds(), maximized: win.isMaximized() })
+    }, 400)
+  }
+  for (const change of ['resize', 'move', 'maximize', 'unmaximize'] as const) win.on(change as 'resize', remember)
   win.on('maximize', () => send({ event: 'app.maximized', data: { maximized: true } }))
   win.on('unmaximize', () => send({ event: 'app.maximized', data: { maximized: false } }))
   win.on('close', (event) => {
@@ -319,7 +322,8 @@ app.on('second-instance', () => {
 
 app.whenReady().then(() => {
   if (!first) return
-  nativeTheme.themeSource = loadTheme()
+  loadPrefs()
+  nativeTheme.themeSource = getPrefs().theme
   setMenu()
   servePage()
   link = makeLink()

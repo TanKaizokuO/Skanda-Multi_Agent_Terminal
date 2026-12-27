@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { terminals } from './actions'
 import { FirstLaunch, NoChats, Problem } from './components/Blank'
+import { Find } from './components/Find'
 import { Overlays } from './components/Overlays'
 import { Sidebar } from './components/Sidebar'
 import { TitleBar } from './components/TitleBar'
@@ -37,6 +38,7 @@ function Main() {
   return (
     <main id="main" className={hidden ? 'wide' : ''}>
       {ready && (chat || hidden) && <TopLine />}
+      <Find />
       <div id="terms" ref={host} hidden={!chat} />
       {chosen && !chat && connected && <NoChats />}
       {!connected && <div className="waiting">{ready ? 'Reconnecting…' : ''}</div>}

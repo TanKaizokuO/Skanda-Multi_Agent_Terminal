@@ -25,6 +25,8 @@ export type HistoryItem = {
   agent: string | null
   closedAt: number
   outside: boolean
+  /** The command that a search found it by, when its name and folder do not match. */
+  command?: string | null
 }
 
 export type State = { mainFolder: string | null; pinned: string[]; chats: Chat[]; home: string }
@@ -46,7 +48,8 @@ export type Requests = {
   'chat.resize': [{ chat: number; cols: number; rows: number }, unknown]
   'chat.rename': [{ chat: number; title: string }, Chat]
   'chat.reorder': [{ chats: number[] }, unknown]
-  'chat.close': [{ chat: number }, unknown]
+  /** Refused with `busy` while something runs in it, unless forced. */
+  'chat.close': [{ chat: number; force?: boolean }, unknown]
   'folder.pin': [{ path: string }, { pinned: string[] }]
   'folder.unpin': [{ path: string }, { pinned: string[] }]
   'folder.reorder': [{ pinned: string[] }, { pinned: string[] }]

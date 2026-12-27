@@ -1,5 +1,5 @@
 import { closeChat, keepChanges, toggleSidebar } from '../actions'
-import { KEYS } from '../keys'
+import { useKey } from '../keys'
 import { baseName, tilde } from '../paths'
 import { set, useView } from '../store'
 import { Icon } from './Icon'
@@ -10,12 +10,13 @@ export function TopLine() {
   const home = useView((v) => v.core?.home ?? '')
   const hidden = useView((v) => v.sidebarHidden)
   const details = useView((v) => v.details)
+  const sideKey = useKey('sidebar')
   const copy = chat?.copy
   const state = chat?.status === 'needs_you' ? 'needs' : copy?.ready ? 'ready' : ''
   return (
     <div id="topline" className={state}>
       {hidden && (
-        <button type="button" className="iconbtn" title={`Show sidebar (${KEYS.sidebar})`} aria-label="Show sidebar" onClick={toggleSidebar}>
+        <button type="button" className="iconbtn" title={`Show sidebar (${sideKey})`} aria-label="Show sidebar" onClick={toggleSidebar}>
           <Icon name="sidebar" />
         </button>
       )}
@@ -38,7 +39,7 @@ export function TopLine() {
             <>
               <span className="note">The shell has ended. What it printed is still here.</span>
               <span className="review">
-                <button type="button" className="btn plain" onClick={() => closeChat(chat.id)}>
+                <button type="button" className="btn plain" onClick={() => void closeChat(chat.id)}>
                   Close chat
                 </button>
               </span>

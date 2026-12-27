@@ -28,6 +28,7 @@ pub fn install_scripts(data_dir: &Path) -> io::Result<PathBuf> {
     for (name, text) in [
         ("zsh/.zshenv", include_str!("../shell/zsh.zsh")),
         ("bash.sh", include_str!("../shell/bash.sh")),
+        ("fish.fish", include_str!("../shell/fish.fish")),
         ("pwsh.ps1", include_str!("../shell/pwsh.ps1")),
     ] {
         let mut file = os::private_file(&dir.join(name))?;
@@ -42,6 +43,7 @@ pub fn install_scripts(data_dir: &Path) -> io::Result<PathBuf> {
 enum Kind {
     Zsh,
     Bash,
+    Fish,
     PowerShell,
     Cmd,
     Other,
@@ -53,6 +55,7 @@ fn kind(shell: &str) -> Kind {
     match name.strip_suffix(".exe").unwrap_or(&name) {
         "zsh" => Kind::Zsh,
         "bash" => Kind::Bash,
+        "fish" => Kind::Fish,
         "pwsh" | "powershell" => Kind::PowerShell,
         "cmd" => Kind::Cmd,
         _ => Kind::Other,
@@ -107,6 +110,18 @@ fn command(scripts: &Path, nonce: &str) -> CommandBuilder {
             if cfg!(windows) {
                 cmd.env("CHERE_INVOKING", "1");
             }
+            cmd.env("TA_NONCE", nonce);
+            cmd
+        }
+        Kind::Fish => {
+            let mut cmd = CommandBuilder::new(&shell);
+            if login {
+                cmd.arg("-l");
+            }
+            // Runs after the user's configuration.
+            cmd.arg("--init-command");
+            cmd.arg("source $TA_SCRIPT; set -e TA_SCRIPT");
+            cmd.env("TA_SCRIPT", scripts.join("fish.fish"));
             cmd.env("TA_NONCE", nonce);
             cmd
         }
@@ -300,6 +315,19 @@ impl Pty {
         let _ = self.master.resize(size(cols, rows));
     }
 
+    /// Is a program other than the shell itself in front?
+    #[cfg(unix)]
+    pub fn busy(&self) -> bool {
+        let front = self.master.process_group_leader();
+        front.is_some() && front != self.pid.and_then(|p| i32::try_from(p).ok())
+    }
+
+    /// Only the shell integration can tell here.
+    #[cfg(windows)]
+    pub fn busy(&self) -> bool {
+        false
+    }
+
     /// Hangs up the shell and its foreground program, and kills them if they
     /// are still there a second later. The thread ends when that is settled.
     #[cfg(unix)]
@@ -457,7 +485,7 @@ mod tests {
         );
         assert_eq!(kind(r"C:\Windows\System32\cmd.exe"), Kind::Cmd);
         assert_eq!(kind("/bin/sh"), Kind::Other);
-        assert_eq!(kind("/usr/bin/fish"), Kind::Other);
+        assert_eq!(kind("/usr/bin/fish"), Kind::Fish);
     }
 
     #[test]

@@ -1,8 +1,8 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Chat } from '../../shared/protocol'
-import { closeChat, movePin, newChat, openFolder, select, terminals, togglePin } from '../actions'
+import { closeChat, folderItems, movePin, newChat, openFolder, select, terminals, togglePin } from '../actions'
 import { groups, numbers, type Group } from '../groups'
-import { KEYS } from '../keys'
+import { useKey } from '../keys'
 import { tilde, baseName, within } from '../paths'
 import { get, set, useView } from '../store'
 import { History } from './History'
@@ -18,6 +18,7 @@ export function Sidebar() {
   const list = useMemo(() => (core ? groups(core) : []), [core])
   const same = useMemo(() => (core ? numbers(core) : new Map<number, number>()), [core])
   const scroller = useGlide()
+  const newKey = useKey('newChat')
   if (!core) return null
   const pinned = list.filter((g) => g.pinned)
   const others = list.filter((g) => !g.pinned)
@@ -36,7 +37,7 @@ export function Sidebar() {
         <button type="button" className="newchat" title={`New chat at ${tilde(main, core.home)}`} onClick={() => void newChat()}>
           <Icon name="plus" />
           <span>New chat</span>
-          <kbd>{KEYS.newChat}</kbd>
+          <kbd>{newKey}</kbd>
         </button>
         <div className="folders" ref={scroller}>
           {pinned.map(folder)}
@@ -69,6 +70,7 @@ function Folder({ group, current, home, same }: { group: Group; current: number 
           { label: group.pinned ? 'Unpin folder' : 'Pin folder', run: () => togglePin(group.path) },
           ...(at > 0 ? [{ label: 'Move up', run: () => movePin(group.path, pins[at - 1]!) }] : []),
           ...(at >= 0 && at < pins.length - 1 ? [{ label: 'Move down', run: () => movePin(group.path, pins[at + 1]!) }] : []),
+          ...folderItems(group.path),
         ],
       },
     })
@@ -141,7 +143,8 @@ function Row({ chat, folder, selected, home, number }: { chat: Chat; folder: str
         y: event.clientY,
         items: [
           { label: 'Rename', run: () => set({ renaming: { chat: chat.id, where: 'side' } }) },
-          { label: 'Close chat', run: () => closeChat(chat.id) },
+          ...folderItems(chat.cwd),
+          { label: 'Close chat', run: () => void closeChat(chat.id) },
         ],
       },
     })
@@ -168,7 +171,7 @@ function Row({ chat, folder, selected, home, number }: { chat: Chat; folder: str
           {inner && <span className="in">{inner}</span>}
         </button>
       )}
-      <button type="button" className="iconbtn" title="Close chat" aria-label={`Close ${name}`} onClick={() => closeChat(chat.id)}>
+      <button type="button" className="iconbtn" title="Close chat" aria-label={`Close ${name}`} onClick={() => void closeChat(chat.id)}>
         <Icon name="x" />
       </button>
     </div>

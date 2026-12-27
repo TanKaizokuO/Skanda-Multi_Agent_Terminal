@@ -20,6 +20,7 @@ export function History() {
     <button type="button" className="hrow" key={item.key} title={`Resume in ${tilde(item.folder, core.home)}`} onClick={() => void openHistory(item.key)}>
       <span className="nm">
         {item.title}
+        {item.command && <code className="sub">{item.command}</code>}
         {item.folder !== folder && <span className="sub">{baseName(item.folder, core.home)}</span>}
       </span>
       <span className="age">{age(item.closedAt)}</span>
@@ -37,7 +38,7 @@ export function History() {
             <Icon name="search" />
             <input
               value={query}
-              placeholder="Search history"
+              placeholder="Search names and commands"
               aria-label="Search history"
               autoComplete="off"
               spellCheck={false}

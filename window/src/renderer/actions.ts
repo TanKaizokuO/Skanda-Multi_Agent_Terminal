@@ -3,7 +3,7 @@ import type { AppEvent, Connection, Theme } from '../shared/bridge'
 import type { Chat, Method, Requests, State } from '../shared/protocol'
 import { mates, moved, neighbour, reordered } from './groups'
 import { cleanPaste, pastedLines } from './paste'
-import { get, set } from './store'
+import { get, set, type MenuItem } from './store'
 import { Terminals } from './terminals'
 
 const app = window.app
@@ -26,7 +26,10 @@ async function call<M extends Method>(method: M, params: Requests[M][0]): Promis
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? '' : '.')
 
-export const terminals = new Terminals(call, (url) => app.openLink(url), paste)
+export const terminals = new Terminals(call, (url) => app.openLink(url), paste, (at, count) => {
+  const { find } = get()
+  if (find && (find.at !== at || find.count !== count)) set({ find: { ...find, at, count } })
+})
 
 export const chatById = (id: number | null): Chat | undefined => get().core?.chats.find((c) => c.id === id)
 
@@ -43,7 +46,8 @@ function upsert(chat: Chat): void {
 
 export function select(id: number | null): void {
   if (id !== get().current) set({ current: id, details: false })
-  set({ menu: null, dialog: null })
+  set({ menu: null, dialog: null, find: null })
+  terminals.endFind()
   terminals.select(id)
   void loadHistory()
 }
@@ -82,7 +86,7 @@ function connection(next: Connection): void {
     // Chat ids start again with the next core, so nothing of these can be kept.
     terminals.clear()
     removed.clear()
-    set({ current: null, dialog: null, menu: null, details: false, renaming: null })
+    set({ find: null, current: null, dialog: null, menu: null, details: false, renaming: null })
   }
 }
 
@@ -98,6 +102,8 @@ function onEvent(event: AppEvent): void {
     }
     case 'chat.removed': {
       const id = event.data.chat
+      const gone = chatById(id)
+      if (gone && !gone.untouched) closed.push(gone.key)
       removed.add(id)
       if (!core) break
       const next = current === id ? neighbour(core, id) : current
@@ -134,7 +140,8 @@ export async function start(): Promise<void> {
   app.onEvent(onEvent)
   const hello = await app.ready()
   const chosen = hello.theme
-  set({ theme: chosen, maximized: hello.maximized })
+  set({ theme: chosen, maximized: hello.maximized, notifications: hello.notifications, editors: hello.editors })
+  terminals.setFontSize(get().fontSize)
   connection(hello.connection)
 }
 
@@ -157,7 +164,70 @@ export const openFolder = async (path: string): Promise<void> =>
 export const openHistory = async (key: string): Promise<void> =>
   show(await call('history.open', { key, ...terminals.size() }))
 
-export const closeChat = (id: number): void => void call('chat.close', { chat: id })
+/** Asks first when that would stop something. */
+export async function closeChat(id: number | null, force = false): Promise<void> {
+  if (id === null) return
+  const reply = await app.request('chat.close', { chat: id, ...(force ? { force } : {}) })
+  if (reply.ok || reply.code === 'disconnected' || reply.code === 'not_found') return
+  if (reply.code === 'busy') set({ dialog: { type: 'stop', chat: id }, menu: null, details: false })
+  else toast(sentence(reply.message))
+}
+
+/** Keys of the chats closed since the window opened, the latest last. */
+const closed: string[] = []
+
+/** Brings back the last closed chat, in its folder. */
+export async function reopen(): Promise<void> {
+  for (let key = closed.pop(); key; key = closed.pop()) {
+    const reply = await app.request('history.open', { key, ...terminals.size() })
+    if (reply.ok) return show(reply.result)
+    // Opened from History meanwhile, or deleted: the one before it, then.
+    if (reply.code !== 'not_found') return toast(sentence(reply.message))
+  }
+  toast('There is no closed chat to bring back.')
+}
+
+/** What can be done with a folder, for the right click menus. */
+export function folderItems(path: string): MenuItem[] {
+  const manager = { darwin: 'Finder', win32: 'File Explorer' }[app.platform as string] ?? 'file manager'
+  const open = (editor: string | null) => async () => {
+    if (!(await app.openFolder(path, editor))) toast('That folder could not be opened.')
+  }
+  return [
+    { label: 'Copy path', run: () => app.writeClipboard(path) },
+    { label: `Open in ${manager}`, run: open(null) },
+    ...get().editors.map(({ id, name }) => ({ label: `Open in ${name}`, run: open(id) })),
+  ]
+}
+
+export function setFontSize(size: number): void {
+  const fontSize = Math.max(8, Math.min(32, size))
+  set({ fontSize })
+  terminals.setFontSize(fontSize)
+}
+
+export function setNotifications(on: boolean): void {
+  app.setNotifications(on)
+  set({ notifications: on })
+}
+
+export function openFind(): void {
+  const { find: open, current } = get()
+  if (current !== null) set({ find: { query: open?.query ?? '', at: open?.at ?? 0, count: open?.count ?? 0, asked: (open?.asked ?? 0) + 1 } })
+}
+
+/** `by` is 0 while typing, -1 for the match before and 1 for the one after. */
+export function find(query: string, by: -1 | 0 | 1): void {
+  const state = get().find
+  if (state) set({ find: { ...state, query, ...(query ? {} : { at: 0, count: 0 }) } })
+  terminals.find(query, by)
+}
+
+export function closeFind(): void {
+  set({ find: null })
+  terminals.endFind()
+  terminals.focus()
+}
 
 export async function rename(id: number, title: string): Promise<void> {
   set({ renaming: null })
@@ -269,5 +339,5 @@ export async function chooseMainFolder(path?: string): Promise<void> {
 export function setTheme(theme: Theme): void {
   app.setTheme(theme)
   set({ theme })
-  terminals.focus()
+  if (!get().dialog) terminals.focus()
 }

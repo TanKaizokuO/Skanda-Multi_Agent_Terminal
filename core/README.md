@@ -42,4 +42,4 @@ To keep both untouched, build with `--no-run` and start the test binary under
 ## Missing
 
 Agents (detection, status, resume), separate copies (`copy.*`), outside sessions.
-Other shells (fish, sh) record no commands, and Windows cannot follow their folder.
+Other shells (sh and the like) record no commands, and Windows cannot follow their folder.

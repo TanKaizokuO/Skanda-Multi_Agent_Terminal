@@ -4,6 +4,7 @@
  * here passes through React.
  */
 import { FitAddon } from '@xterm/addon-fit'
+import { SearchAddon, type ISearchOptions } from '@xterm/addon-search'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
@@ -22,6 +23,7 @@ type Entry = {
   chat: number
   term: Terminal
   fit: FitAddon
+  search: SearchAddon
   element: HTMLDivElement
   webgl: WebglAddon | null
   /** The size the core was last told. */
@@ -29,6 +31,12 @@ type Entry = {
   attached: boolean
   /** Bytes given to the terminal and not yet drawn. */
   owed: number
+}
+
+/** Colours of the matches; xterm only takes them in this form. */
+const FOUND = {
+  dark: { matchBackground: '#4a3a22', matchOverviewRuler: '#8a6a3a', activeMatchBackground: '#b8742f', activeMatchColorOverviewRuler: '#f0a35d' },
+  light: { matchBackground: '#f7e3cf', matchOverviewRuler: '#d9a877', activeMatchBackground: '#f0b27a', activeMatchColorOverviewRuler: '#bb5a14' },
 }
 
 type Send = <M extends Method>(method: M, params: Requests[M][0]) => Promise<unknown>
@@ -48,11 +56,13 @@ export class Terminals {
   private readonly encoder = new TextEncoder()
   private readonly dark = matchMedia('(prefers-color-scheme: dark)')
   private fonts: Promise<unknown> | null = null
+  private fontSize = FONT_SIZE
 
   constructor(
     private readonly send: Send,
     private readonly openLink: (url: string) => void,
     private readonly paste: (text: string) => void,
+    private readonly found: (at: number, count: number) => void,
   ) {
     this.dark.addEventListener('change', () => {
       for (const { term } of this.pool) term.options.theme = this.theme()
@@ -68,6 +78,28 @@ export class Terminals {
     return (this.fonts ??= Promise.all(
       ['400', '700'].map((weight) => document.fonts.load(`${weight} ${FONT_SIZE}px "JetBrains Mono Variable"`)),
     ))
+  }
+
+  setFontSize(size: number): void {
+    if (size === this.fontSize) return
+    this.fontSize = size
+    for (const { term } of this.pool) term.options.fontSize = size
+    this.resize()
+  }
+
+  /** Marks every match and goes to one: the latest while typing, then up or down from there. */
+  find(text: string, by: -1 | 0 | 1): void {
+    const search = this.current?.search
+    if (!search) return
+    if (!text) return search.clearDecorations()
+    const options: ISearchOptions = { incremental: by === 0, decorations: this.dark.matches ? FOUND.dark : FOUND.light }
+    if (by === 1) search.findNext(text, options)
+    else search.findPrevious(text, options)
+  }
+
+  endFind(): void {
+    this.current?.search.clearDecorations()
+    this.current?.term.clearSelection()
   }
 
   setPort(port: MessagePort): void {
@@ -97,8 +129,8 @@ export class Terminals {
     const width = this.host?.clientWidth || 900
     const height = this.host?.clientHeight || 600
     return {
-      cols: clamp(Math.floor((width - 36) / (FONT_SIZE * 0.6)), 20, 1000),
-      rows: clamp(Math.floor((height - 24) / (FONT_SIZE * LINE_HEIGHT * 1.32)), 5, 1000),
+      cols: clamp(Math.floor((width - 36) / (this.fontSize * 0.6)), 20, 1000),
+      rows: clamp(Math.floor((height - 24) / (this.fontSize * LINE_HEIGHT * 1.32)), 5, 1000),
     }
   }
 
@@ -170,7 +202,7 @@ export class Terminals {
       cursorWidth: 2,
       cursorInactiveStyle: 'outline',
       fontFamily: FONT,
-      fontSize: FONT_SIZE,
+      fontSize: this.fontSize,
       lineHeight: LINE_HEIGHT,
       scrollback: 10000,
       minimumContrastRatio: 3,
@@ -180,12 +212,17 @@ export class Terminals {
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
+    const search = new SearchAddon()
+    term.loadAddon(search)
+    search.onDidChangeResults(({ resultIndex, resultCount }) => {
+      if (this.current?.term === term) this.found(resultIndex + 1, resultCount)
+    })
     term.loadAddon(new Unicode11Addon())
     term.unicode.activeVersion = '11'
     term.loadAddon(new WebLinksAddon(open))
     term.open(element)
     quietScrollbar(term)
-    const entry: Entry = { chat, term, fit, element, webgl: null, told: null, attached: false, owed: 0 }
+    const entry: Entry = { chat, term, fit, search, element, webgl: null, told: null, attached: false, owed: 0 }
     try {
       const webgl = new WebglAddon()
       // A lost graphics context leaves xterm's own slower renderer in its place.

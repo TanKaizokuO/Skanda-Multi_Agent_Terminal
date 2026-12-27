@@ -21,4 +21,10 @@ The mock used browser-safe keys. The real app must not take keys that shells use
 | Tab 1 to 9 | Ctrl+1 to Ctrl+9 | Cmd+1 to Cmd+9 |
 | Hide sidebar | Ctrl+Shift+B | Cmd+B |
 | Close chat | Ctrl+Shift+W | Cmd+W |
+| Bring back the last closed chat | Ctrl+Shift+T | Cmd+T |
+| Find in this chat | Ctrl+Shift+F | Cmd+F |
+| Bigger / smaller / usual text | Ctrl++ / Ctrl+- / Ctrl+0 | Cmd++ / Cmd+- / Cmd+0 |
+| Settings | Ctrl+, | Cmd+, |
 | Copy / paste | Ctrl+Shift+C / V | Cmd+C / V |
+
+The letters can be changed in Settings; the keys held with them cannot, so that no shell key is ever taken. Copy and paste stay as they are. Ctrl+Shift+- is undo in shells and is left to them.

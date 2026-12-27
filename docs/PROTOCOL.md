@@ -37,10 +37,10 @@ Paths are absolute. Times are Unix milliseconds.
 | `chat.resize` | `{chat, cols, rows}` | |
 | `chat.rename` | `{chat, title}` | `Chat` |
 | `chat.reorder` | `{chats}` | ; these chats, in this order, share out the places they had |
-| `chat.close` | `{chat}` | |
+| `chat.close` | `{chat, force?}` | refuses with `busy` when something runs in it and `force` is not true |
 | `folder.pin` / `folder.unpin` | `{path}` | `{pinned}` |
 | `folder.reorder` | `{pinned}` | `{pinned}` |
-| `history.list` | `{folder, query?, limit?}` | `HistoryItem[]`, newest first |
+| `history.list` | `{folder, query?, limit?}` | `HistoryItem[]`, newest first. An item found only by a command that ran in it carries that `command` |
 | `history.open` | `{key, cols, rows}` | `Chat` |
 | `copy.keep` / `copy.discard` | `{chat}` | `Chat` |
 | `core.shutdown` | `{force}` | refuses with `busy` when agents work and `force` is false |

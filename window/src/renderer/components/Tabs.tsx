@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Chat } from '../../shared/protocol'
-import { closeChat, moveChat, newTab, select, terminals } from '../actions'
+import { closeChat, folderItems, moveChat, newTab, select, terminals } from '../actions'
 import { mates, numbers } from '../groups'
 import { baseName } from '../paths'
 import { set, useView } from '../store'
@@ -72,7 +72,8 @@ function Tab({ chat, at, tabs, selected, number }: { chat: Chat; at: number; tab
               { label: 'Rename', run: rename },
               ...(left ? [{ label: 'Move left', run: () => moveChat(chat.id, left.id) }] : []),
               ...(right ? [{ label: 'Move right', run: () => moveChat(chat.id, right.id) }] : []),
-              { label: 'Close chat', run: () => closeChat(chat.id) },
+              ...folderItems(chat.cwd),
+              { label: 'Close chat', run: () => void closeChat(chat.id) },
             ],
           },
         })
@@ -118,7 +119,7 @@ function Tab({ chat, at, tabs, selected, number }: { chat: Chat; at: number; tab
         </button>
       )}
       {!renaming && (
-        <button type="button" className="iconbtn" title="Close chat" aria-label={`Close ${name}`} onClick={() => closeChat(chat.id)}>
+        <button type="button" className="iconbtn" title="Close chat" aria-label={`Close ${name}`} onClick={() => void closeChat(chat.id)}>
           <Icon name="x" />
         </button>
       )}

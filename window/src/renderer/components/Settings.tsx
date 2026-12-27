@@ -1,0 +1,111 @@
+import { useState } from 'react'
+import { chooseMainFolder, closeOverlays, setFontSize, setNotifications, setTheme } from '../actions'
+import { ACTIONS, FIXED, keyLabel, mac, setKey, type Action } from '../keys'
+import { tilde } from '../paths'
+import { useView } from '../store'
+import { FONT_SIZE } from '../theme'
+import { Icon } from './Icon'
+import { Scrim } from './Overlays'
+
+const THEMES = [
+  ['system', 'System'],
+  ['light', 'Light'],
+  ['dark', 'Dark'],
+] as const
+
+export function Settings() {
+  const core = useView((v) => v.core)!
+  const theme = useView((v) => v.theme)
+  const size = useView((v) => v.fontSize)
+  const notifications = useView((v) => v.notifications)
+  return (
+    <Scrim label="Settings" className="settings">
+      <header>
+        <h2>Settings</h2>
+        <button type="button" className="iconbtn" aria-label="Close settings" title="Close (Esc)" autoFocus onClick={closeOverlays}>
+          <Icon name="x" />
+        </button>
+      </header>
+      <div className="body">
+        <div className="set">
+          <span>
+            Main folder
+            <small title={core.mainFolder ?? ''}>{tilde(core.mainFolder ?? core.home, core.home)}</small>
+          </span>
+          <button type="button" className="btn" onClick={() => void chooseMainFolder()}>
+            Choose…
+          </button>
+        </div>
+        <div className="set">
+          <span>Text size</span>
+          <span className="picks">
+            <button type="button" className="btn" aria-label="Smaller text" onClick={() => setFontSize(size - 1)}>
+              −
+            </button>
+            <button type="button" className="btn size" title={`Back to ${FONT_SIZE}`} aria-label={`Text size ${size}`} onClick={() => setFontSize(FONT_SIZE)}>
+              {size}
+            </button>
+            <button type="button" className="btn" aria-label="Bigger text" onClick={() => setFontSize(size + 1)}>
+              +
+            </button>
+          </span>
+        </div>
+        <div className="set">
+          <span>Theme</span>
+          <span className="picks">
+            {THEMES.map(([id, name]) => (
+              <button type="button" className="btn" key={id} aria-pressed={theme === id} onClick={() => setTheme(id)}>
+                {name}
+              </button>
+            ))}
+          </span>
+        </div>
+        <div className="set">
+          <span>
+            Notifications
+            <small>When an agent finishes or needs you, and Skanda is not in front</small>
+          </span>
+          <button type="button" role="switch" className="switch" aria-label="Notifications" aria-checked={notifications} onClick={() => setNotifications(!notifications)} />
+        </div>
+        <h3>Keys</h3>
+        {ACTIONS.map((action) => (
+          <Key key={action.id} action={action} />
+        ))}
+        {FIXED.map(([name, key]) => (
+          <div className="set key" key={name}>
+            <span>{name}</span>
+            <kbd>{key}</kbd>
+          </div>
+        ))}
+      </div>
+    </Scrim>
+  )
+}
+
+/** A key with a letter of the user's choice. The keys held with it stay, so that no shell key is ever taken. */
+function Key({ action }: { action: Action }) {
+  const [asking, setAsking] = useState(false)
+  const label = useView((v) => keyLabel(action.id, v.keys))
+  return (
+    <div className="set key">
+      <span>{action.name}</span>
+      <button
+        type="button"
+        className="keybtn"
+        aria-label={`Change the key for ${action.name}, now ${label}`}
+        title="Change this key"
+        onClick={() => setAsking(true)}
+        onBlur={() => setAsking(false)}
+        onKeyDown={(e) => {
+          if (!asking || !/^[a-z]$/i.test(e.key)) return
+          e.preventDefault()
+          e.stopPropagation()
+          setKey(action.id, e.key.toLowerCase())
+          setAsking(false)
+        }}
+      >
+        <kbd>{asking ? `${mac ? '⌘' : 'Ctrl+Shift+'} press a letter` : label}</kbd>
+      </button>
+    </div>
+  )
+}

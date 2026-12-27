@@ -88,7 +88,7 @@ fn closing_keeps_touched_chats_and_history_is_scoped() {
     let _core = Core::start(&dir, &shell());
     let mut w = Window::new(&dir);
     let untouched = w.chat(&b);
-    w.ok("chat.close", json!({"chat": untouched}));
+    w.ok("chat.close", json!({"chat": untouched, "force": true}));
     assert!(w.history(&b).is_empty());
     assert_eq!(
         w.call("chat.close", json!({"chat": untouched})),
@@ -99,7 +99,7 @@ fn closing_keeps_touched_chats_and_history_is_scoped() {
         let chat = w.chat(folder);
         w.input(chat, "echo hello\r");
         w.field(chat, "title", json!("echo hello"));
-        w.ok("chat.close", json!({"chat": chat}));
+        w.ok("chat.close", json!({"chat": chat, "force": true}));
     }
     let items = w.history(&b);
     assert_eq!(items.len(), 1, "a/bc is not inside a/b");
@@ -121,7 +121,7 @@ fn closing_keeps_touched_chats_and_history_is_scoped() {
     );
     assert_eq!(again["cwd"], json!(inner));
     assert!(w.history(&b).is_empty(), "open chats are not history");
-    w.ok("chat.close", json!({"chat": again["id"]}));
+    w.ok("chat.close", json!({"chat": again["id"], "force": true}));
     assert_eq!(w.history(&b).len(), 1, "closing it again keeps it");
 }
 
@@ -264,7 +264,7 @@ fn closing_chats_leaves_no_shells_behind() {
         let chat = w.chat(&folder);
         w.input(chat, &format!("{}\r", SH.pid(&format!("up{n}"))));
         let pid = number_after(&mut w, chat, &format!("up{n}"));
-        w.ok("chat.close", json!({"chat": chat}));
+        w.ok("chat.close", json!({"chat": chat, "force": true}));
         gone(pid);
     }
 }
@@ -292,7 +292,7 @@ fn closing_chats_leaves_no_threads_or_files_behind() {
         let chat = w.chat(&folder);
         w.input(chat, &format!("echo up{n}-$((1+1))\r"));
         w.saw(chat, &format!("up{n}-2"));
-        w.ok("chat.close", json!({"chat": chat}));
+        w.ok("chat.close", json!({"chat": chat, "force": true}));
     }
     // The threads of a closed chat end on their own; asking the core for its
     // state meanwhile is a real wait on it, with a limit.
@@ -305,6 +305,100 @@ fn closing_chats_leaves_no_threads_or_files_behind() {
         );
         w.ok("state.get", json!({}));
     }
+}
+
+#[test]
+fn closing_a_busy_chat_needs_force() {
+    let dir = Dir::new();
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&dir.folder("a"));
+    w.prompts(chat, 1);
+    w.input(
+        chat,
+        if cfg!(windows) {
+            "Read-Host\r"
+        } else {
+            "cat\r"
+        },
+    );
+    w.field(chat, "untouched", json!(false));
+    assert_eq!(
+        w.call("chat.close", json!({"chat": chat})),
+        Err("busy".into())
+    );
+    w.ok("chat.close", json!({"chat": chat, "force": true}));
+}
+
+#[test]
+fn history_is_searched_by_command() {
+    let dir = Dir::new();
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&dir.folder("a"));
+    // Each command is a report, and so is the prompt after it.
+    w.prompts(chat, 1);
+    w.input(chat, "echo Migrate-Users\r");
+    w.prompts(chat, 3);
+    w.ok("chat.rename", json!({"chat": chat, "title": "database"}));
+    w.ok("chat.close", json!({"chat": chat}));
+    let mut find = |query: &str| {
+        w.ok(
+            "history.list",
+            json!({"folder": dir.home(), "query": query}),
+        )
+    };
+    assert_eq!(find("migrate-users")[0]["command"], "echo Migrate-Users");
+    assert_eq!(find("DATABASE")[0]["command"], Value::Null);
+    assert_eq!(find("100%"), json!([]));
+}
+
+/// `CORE_TEST_FISH` names a fish that is not installed for everyone.
+#[cfg(unix)]
+#[test]
+fn fish_reports_its_folder_and_commands() {
+    let own = std::env::var("CORE_TEST_FISH").ok();
+    let known = [
+        "/usr/bin/fish",
+        "/usr/local/bin/fish",
+        "/opt/homebrew/bin/fish",
+    ];
+    let Some(fish) = own.or_else(|| {
+        let mut known = known.into_iter();
+        known
+            .find(|p| std::path::Path::new(p).exists())
+            .map(str::to_owned)
+    }) else {
+        return;
+    };
+    let dir = Dir::new();
+    let (a, b) = (dir.folder("a"), dir.folder("b c"));
+    let config = std::path::PathBuf::from(dir.folder(".config/fish"));
+    std::fs::write(config.join("config.fish"), "set -g mine yes\n").unwrap();
+    let _core = Core::start(&dir, &fish);
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&a);
+    // It asks what terminal this is at the start and at each prompt, and waits
+    // for the answer.
+    let answer = |w: &mut Window, count: usize| {
+        w.until("its question", |w| {
+            let printed = w.output.get(&chat).map(|o| String::from_utf8_lossy(o));
+            printed.is_some_and(|o| o.matches("\x1b[0c").count() >= count)
+        });
+        w.input(chat, "\x1b[?62;22c");
+    };
+    answer(&mut w, 1);
+    answer(&mut w, 2);
+    w.input(chat, &format!("cd '{b}'; echo \"mine:$mine:$TA_NONCE:\"\r"));
+    w.saw(chat, "mine:yes::");
+    w.field(chat, "cwd", json!(b));
+    answer(&mut w, 3);
+    w.input(chat, "echo 'back\\slash'\r");
+    w.field(chat, "title", json!("echo 'back\\slash'"));
+    answer(&mut w, 4);
+    w.input(chat, "exit\r");
+    w.until("the chat to close", |w| !w.chats.contains_key(&chat));
+    assert_eq!(w.history(&b).len(), 1);
 }
 
 #[test]
@@ -439,7 +533,7 @@ fn a_window_that_never_reads_blocks_nobody() {
                 .any(|(i, x)| i > 0 && x == b"\x1bc")
         })
     });
-    good.ok("chat.close", json!({"chat": flood}));
+    good.ok("chat.close", json!({"chat": flood, "force": true}));
 }
 
 #[test]
@@ -490,7 +584,7 @@ fn a_half_typed_command_is_not_run_by_closing() {
     };
     w.input(chat, half);
     w.saw(chat, "ran-anyway");
-    w.ok("chat.close", json!({"chat": chat}));
+    w.ok("chat.close", json!({"chat": chat, "force": true}));
     gone(pid);
     assert!(!std::path::Path::new(&folder).join("ran-anyway").exists());
 }
@@ -603,7 +697,7 @@ fn closing_a_chat_ends_what_its_shell_started() {
     w.input(chat, start);
     let child = number_after(&mut w, chat, "child");
     assert!(alive(child));
-    w.ok("chat.close", json!({"chat": chat}));
+    w.ok("chat.close", json!({"chat": chat, "force": true}));
     gone(child);
 }
 

@@ -1,6 +1,7 @@
 //! SQLite: settings, pins, open chats, history and commands. No output is stored.
 
 use rusqlite::{Connection, OptionalExtension, Result, params};
+use std::collections::HashMap;
 use std::path::Path;
 
 /// An open chat, or a closed one in the history.
@@ -152,6 +153,16 @@ impl Store {
     pub fn history_item(&self, key: &str) -> Result<Option<Record>> {
         let sql = format!("SELECT {COLUMNS} FROM history WHERE key = ?1");
         self.db.query_row(&sql, [key], record).optional()
+    }
+
+    /// For each chat that ran a command containing `text`, the latest such command.
+    pub fn commands_with(&self, text: &str) -> Result<HashMap<String, String>> {
+        let mut q = self.db.prepare_cached(
+            "SELECT chat_key, command, MAX(at) FROM commands
+             WHERE instr(lower(command), lower(?1)) GROUP BY chat_key",
+        )?;
+        q.query_map([text], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect()
     }
 
     pub fn remove_history(&self, key: &str) -> Result<()> {

@@ -9,7 +9,7 @@ use crate::term::{Replay, Report, Scanner, report};
 use crate::{os, rules};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -86,6 +86,11 @@ impl Chat {
     /// `cd app && claude` keeps it from the prompt.
     fn folder_unsaid(&self) -> bool {
         !self.integrated || self.running
+    }
+
+    /// Closing it now would stop something the user started.
+    fn busy(&self) -> bool {
+        self.touched && !self.exited && (self.running || self.pty.busy())
     }
 
     fn replay_frame(&mut self, id: u32) -> Vec<u8> {
@@ -505,7 +510,10 @@ impl State {
             }
             "chat.close" => {
                 let id = chat_id(p)?;
-                self.chat(id)?;
+                let force = !p["force"].is_null() && flag(p, "force")?;
+                if self.chat(id)?.busy() && !force {
+                    return Err(Error::new("busy", "something is still running"));
+                }
                 self.retire(id);
                 Ok(json!({}))
             }
@@ -582,14 +590,28 @@ impl State {
                 .filter(|n| (1..=1000).contains(n))
                 .ok_or_else(|| Error::invalid("limit must be from 1 to 1000"))?,
         };
+        let commands = if query.is_empty() {
+            HashMap::new()
+        } else {
+            self.store.commands_with(query)?
+        };
         let items: Vec<Value> = self
             .store
             .history()?
             .into_iter()
-            .filter(|r| PATHS.in_history(&r.folder, &r.title, &scope, query, &self.home))
+            .filter_map(|r| {
+                let listed =
+                    |query| PATHS.in_history(&r.folder, &r.title, &scope, query, &self.home);
+                if listed(query) {
+                    return Some((r, None));
+                }
+                // Not by its name or folder; perhaps by what was run in it.
+                let command = commands.get(&r.key).filter(|_| listed(""))?.clone();
+                Some((r, Some(command)))
+            })
             .take(limit as usize)
-            .map(|r| {
-                json!({ "key": r.key, "title": r.title, "folder": r.folder,
+            .map(|(r, command)| {
+                json!({ "command": command, "key": r.key, "title": r.title, "folder": r.folder,
                         "agent": null, "closedAt": r.at, "outside": false })
             })
             .collect();

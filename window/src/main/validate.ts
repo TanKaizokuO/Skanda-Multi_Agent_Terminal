@@ -30,7 +30,7 @@ const SHAPES: Record<Method, Record<string, Check>> = {
   'chat.resize': { ...chat, ...size },
   'chat.rename': { ...chat, title },
   'chat.reorder': { chats: ids },
-  'chat.close': chat,
+  'chat.close': { ...chat, force: optional((v) => typeof v === 'boolean') },
   'folder.pin': { path },
   'folder.unpin': { path },
   'folder.reorder': { pinned: paths },

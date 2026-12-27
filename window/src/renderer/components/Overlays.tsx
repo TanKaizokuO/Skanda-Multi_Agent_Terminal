@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { answerClose, closeOverlays, confirmPaste, discardChanges } from '../actions'
+import { answerClose, closeChat, closeOverlays, confirmPaste, discardChanges } from '../actions'
 import { baseName, tilde } from '../paths'
 import { set, useView, type MenuItem } from '../store'
 import { Mark } from './Mark'
+import { Settings } from './Settings'
 import { Switcher } from './Switcher'
 
 export function Overlays() {
@@ -47,6 +48,25 @@ function Dialogs() {
   const core = useView((v) => v.core)
   if (!dialog || !core) return null
   if (dialog.type === 'switcher') return <Switcher />
+  if (dialog.type === 'settings') return core.mainFolder ? <Settings /> : null
+  if (dialog.type === 'stop') {
+    const chat = core.chats.find((c) => c.id === dialog.chat)
+    if (!chat) return null
+    return (
+      <Scrim label="Close chat">
+        <h2>Close {chat.title}?</h2>
+        <p>Something is still running in it. Closing the chat stops it.</p>
+        <div className="acts">
+          <button type="button" className="btn" autoFocus onClick={closeOverlays}>
+            Cancel
+          </button>
+          <button type="button" className="btn danger" onClick={() => (closeOverlays(), void closeChat(chat.id, true))}>
+            Close chat
+          </button>
+        </div>
+      </Scrim>
+    )
+  }
   if (dialog.type === 'close') {
     const busy = core.chats.filter((c) => c.agent && (c.status === 'working' || c.status === 'needs_you'))
     return (

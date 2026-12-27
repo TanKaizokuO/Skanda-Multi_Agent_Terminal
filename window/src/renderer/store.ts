@@ -1,15 +1,20 @@
 /** What the window shows. Terminal output never comes here. */
 import { useSyncExternalStore } from 'react'
-import type { Connection, Theme } from '../shared/bridge'
+import type { Connection, Editor, Theme } from '../shared/bridge'
 import type { HistoryItem, State } from '../shared/protocol'
+import { FONT_SIZE } from './theme'
 
 export type MenuItem = { label: string; run(): void }
 
 export type Dialog =
   | { type: 'switcher' }
   | { type: 'close' }
+  | { type: 'settings' }
+  | { type: 'stop'; chat: number }
   | { type: 'discard'; chat: number }
   | { type: 'paste'; text: string; lines: number; chat: number }
+
+export type ActionId = 'newChat' | 'switcher' | 'find' | 'close' | 'reopen' | 'sidebar'
 
 export type View = {
   connection: Connection
@@ -28,8 +33,17 @@ export type View = {
   theme: Theme
   maximized: boolean
   toast: string | null
+  fontSize: number
+  /** Letters the user has changed. */
+  keys: Partial<Record<ActionId, string>>
+  notifications: boolean
+  editors: Editor[]
+  /** `asked` counts how often it was opened. */
+  find: { query: string; at: number; count: number; asked: number } | null
 }
 
+/** Remembered for the next start. */
+const KEPT = ['sidebarWidth', 'sidebarHidden', 'historyOpen', 'fontSize', 'keys'] as const
 const saved = readPrefs()
 
 let view: View = {
@@ -49,6 +63,11 @@ let view: View = {
   theme: 'system',
   maximized: false,
   toast: null,
+  fontSize: saved.fontSize ?? FONT_SIZE,
+  keys: saved.keys ?? {},
+  notifications: true,
+  editors: [],
+  find: null,
 }
 
 const listeners = new Set<() => void>()
@@ -57,7 +76,7 @@ export const get = (): View => view
 
 export function set(patch: Partial<View>): void {
   view = { ...view, ...patch }
-  if ('sidebarWidth' in patch || 'sidebarHidden' in patch || 'historyOpen' in patch) writePrefs()
+  if (KEPT.some((name) => name in patch)) writePrefs()
   for (const listener of listeners) listener()
 }
 
@@ -78,6 +97,5 @@ function readPrefs(): Partial<View> {
 }
 
 function writePrefs(): void {
-  const { sidebarWidth, sidebarHidden, historyOpen } = view
-  localStorage.setItem('prefs', JSON.stringify({ sidebarWidth, sidebarHidden, historyOpen }))
+  localStorage.setItem('prefs', JSON.stringify(Object.fromEntries(KEPT.map((name) => [name, view[name]]))))
 }

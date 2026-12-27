@@ -1,11 +1,12 @@
 import { chooseMainFolder, newChat } from '../actions'
-import { KEYS } from '../keys'
+import { useKey } from '../keys'
 import { tilde } from '../paths'
 import { useView } from '../store'
 import { Art } from './Art'
 
 export function NoChats() {
   const core = useView((v) => v.core)!
+  const newKey = useKey('newChat')
   return (
     <div className="blank">
       <Art kind="lens" />
@@ -18,7 +19,7 @@ export function NoChats() {
         New chat
       </button>
       <p className="faint">
-        or press <kbd>{KEYS.newChat}</kbd>
+        or press <kbd>{newKey}</kbd>
       </p>
     </div>
   )

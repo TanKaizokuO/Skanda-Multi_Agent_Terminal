@@ -1,15 +1,43 @@
 /** The keys of docs/LOOK.md. Every other key reaches the shell. */
-import { closeChat, closeOverlays, copySelection, newChat, pasteClipboard, select, step, toggleSidebar } from './actions'
+import { closeChat, closeFind, closeOverlays, copySelection, newChat, openFind, pasteClipboard, reopen, select, setFontSize, step, toggleSidebar } from './actions'
 import { mates } from './groups'
-import { get, set } from './store'
+import { get, set, useView, type ActionId } from './store'
+import { FONT_SIZE } from './theme'
 
 export const mac = window.app.platform === 'darwin'
 
-export const KEYS = {
-  newChat: mac ? '⌘N' : 'Ctrl+Shift+N',
-  switcher: mac ? '⌘K' : 'Ctrl+Shift+K',
-  sidebar: mac ? '⌘B' : 'Ctrl+Shift+B',
-  close: mac ? '⌘W' : 'Ctrl+Shift+W',
+/** Letters the user can change. They are always held with Ctrl+Shift, or ⌘ on macOS. */
+export const ACTIONS = [
+  { id: 'newChat', name: 'New chat', letter: 'n', run: () => void newChat() },
+  { id: 'switcher', name: 'Find a chat or folder', letter: 'k', run: () => set({ dialog: { type: 'switcher' }, menu: null, details: false }) },
+  { id: 'find', name: 'Find in this chat', letter: 'f', run: openFind },
+  { id: 'close', name: 'Close chat', letter: 'w', run: () => closeChat(get().current) },
+  { id: 'reopen', name: 'Bring back the last closed chat', letter: 't', run: () => void reopen() },
+  { id: 'sidebar', name: 'Show or hide the sidebar', letter: 'b', run: toggleSidebar },
+] as const satisfies { id: ActionId; name: string; letter: string; run(): void }[]
+export type Action = (typeof ACTIONS)[number]
+
+/** Keys that stay as they are, for the list in Settings. */
+export const FIXED: [string, string][] = [
+  ['Next or previous tab', 'Ctrl+Tab, Ctrl+Shift+Tab'],
+  ['A tab by its place', mac ? '⌘1–9' : 'Ctrl+1–9'],
+  ['Bigger, smaller, usual text', mac ? '⌘+, ⌘−, ⌘0' : 'Ctrl++, Ctrl+−, Ctrl+0'],
+  ['Copy, paste', mac ? '⌘C, ⌘V' : 'Ctrl+Shift+C, Ctrl+Shift+V'],
+  ['Settings', mac ? '⌘,' : 'Ctrl+,'],
+]
+
+type Letters = Partial<Record<ActionId, string>>
+const letterOf = (id: ActionId, keys: Letters): string => keys[id] ?? ACTIONS.find((a) => a.id === id)!.letter
+export const keyLabel = (id: ActionId, keys: Letters): string => (mac ? '⌘' : 'Ctrl+Shift+') + letterOf(id, keys).toUpperCase()
+export const useKey = (id: ActionId): string => useView((v) => keyLabel(id, v.keys))
+
+/** Gives an action another letter. An action that had it takes the old one. */
+export function setKey(id: ActionId, letter: string): void {
+  if (letter === 'c' || letter === 'v') return
+  const { keys } = get()
+  const old = letterOf(id, keys)
+  const holder = ACTIONS.find((a) => a.id !== id && letterOf(a.id, keys) === letter)
+  set({ keys: { ...keys, [id]: letter, ...(holder ? { [holder.id]: old } : {}) } })
 }
 
 export function installKeys(): void {
@@ -27,33 +55,33 @@ export function installKeys(): void {
 }
 
 function shortcut(event: KeyboardEvent): (() => void) | null {
-  const { dialog, menu, details, core, current, connection } = get()
-  if (event.key === 'Escape') return dialog || menu || details ? closeOverlays : null
+  const { dialog, menu, details, core, current, connection, keys, fontSize } = get()
+  if (event.key === 'Escape') {
+    if (dialog || menu || details) return closeOverlays
+    return (event.target as HTMLElement).closest?.('.find') ? closeFind : null
+  }
   if (connection.state !== 'connected' || !core?.mainFolder) return null
   if (event.ctrlKey && event.key === 'Tab') return dialog ? null : () => step(event.shiftKey ? -1 : 1)
+  const alone = !event.altKey && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
+  // Ctrl+Shift+− is undo in shells, and is left to them.
+  if (alone && (event.key === '+' || event.key === '=')) return () => setFontSize(fontSize + 1)
+  if (alone && !event.shiftKey && event.key === '-') return () => setFontSize(fontSize - 1)
+  if (alone && !event.shiftKey && event.code === 'Digit0') return () => setFontSize(FONT_SIZE)
+  if (alone && !event.shiftKey && event.key === ',') {
+    return dialog?.type === 'settings' ? closeOverlays : dialog ? null : () => set({ dialog: { type: 'settings' }, menu: null, details: false })
+  }
   // A tab by its number. Without such a tab the key goes to the shell, where Ctrl+6 and others mean something.
   const digit = /^Digit([1-9])$/.exec(event.code)?.[1]
-  if (digit && !event.altKey && !event.shiftKey && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) {
+  if (digit && alone && !event.shiftKey) {
     const tab = mates(core, current)[Number(digit) - 1]
     return tab && !dialog ? () => select(tab.id) : null
   }
-  const held = mac
-    ? event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
-    : event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey
-  if (!held) return null
+  if (!alone || event.shiftKey === mac) return null
   // Letters follow the keyboard's layout; layouts without Latin letters fall back to the key's place.
   const letter = /^[a-z]$/i.test(event.key) ? event.key.toLowerCase() : event.code.replace('Key', '').toLowerCase()
-  if (letter === 'k') {
-    return dialog?.type === 'switcher'
-      ? closeOverlays
-      : dialog
-        ? null
-        : () => set({ dialog: { type: 'switcher' }, menu: null, details: false })
-  }
-  if (dialog) return null
-  if (letter === 'n') return () => void newChat()
-  if (letter === 'b') return toggleSidebar
-  if (letter === 'w') return () => current !== null && closeChat(current)
+  const action = ACTIONS.find((a) => letterOf(a.id, keys) === letter)
+  if (dialog) return action?.id === 'switcher' && dialog.type === 'switcher' ? closeOverlays : null
+  if (action) return action.run
   // On macOS the system's own copy and paste already do this.
   if (mac || !inTerminal(event.target)) return null
   if (letter === 'c') return copySelection
