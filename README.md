@@ -52,10 +52,10 @@ For 64-bit Intel or AMD computers. All files are under [Releases](https://github
 
 | Your system | Download | Install |
 |---|---|---|
-| Debian, Ubuntu, Mint | [`.deb`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.1.0/skanda-0.1.0-amd64.deb) | `sudo apt install ./skanda-0.1.0-amd64.deb` |
-| Fedora | [`.rpm`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.1.0/skanda-0.1.0-x86_64.rpm) | `sudo dnf install ./skanda-0.1.0-x86_64.rpm` |
-| Arch | [`.pacman`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.1.0/skanda-0.1.0-x64.pacman) | `sudo pacman -U skanda-0.1.0-x64.pacman` |
-| Other Linux | [`.AppImage`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.1.0/skanda-0.1.0-x86_64.AppImage) | `chmod +x skanda-0.1.0-x86_64.AppImage`, then open it |
+| Debian, Ubuntu, Mint | [`.deb`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.1.1/skanda-0.1.1-amd64.deb) | `sudo apt install ./skanda-0.1.1-amd64.deb` |
+| Fedora | [`.rpm`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.1.1/skanda-0.1.1-x86_64.rpm) | `sudo dnf install ./skanda-0.1.1-x86_64.rpm` |
+| Arch | [`.pacman`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.1.1/skanda-0.1.1-x64.pacman) | `sudo pacman -U skanda-0.1.1-x64.pacman` |
+| Other Linux | [`.AppImage`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.1.1/skanda-0.1.1-x86_64.AppImage) | `chmod +x skanda-0.1.1-x86_64.AppImage`, then open it |
 
 On macOS and Windows there is no package yet, so your agent builds the app on your computer.
 
