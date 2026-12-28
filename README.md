@@ -6,7 +6,7 @@
 
 **A simple terminal for running and managing many coding agents.**
 
-Linux and macOS · 136 automated tests · no account · no tracking
+Linux and macOS · 140 automated tests · no account · no tracking
 
 [Install](#install) · [Features](#features) · [Look around](#look-around) · [Keys](#keys) · [Status](#status) · [Run from source](#run-from-source) · [License](#license)
 
@@ -90,7 +90,8 @@ https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal
 ## Look around
 
 A new chat is a plain terminal in your main folder. Go to a folder with `cd`, and the chat moves under that folder in
-the sidebar. The tabs at the top are the open chats of the folder on screen. The history at the bottom follows that chat.
+the sidebar. Your other chats stay where they are. Only a folder you pin also gathers the chats of the folders inside it.
+The tabs at the top are the open chats of the folder on screen. The history at the bottom follows that chat.
 
 <table>
 <tr>
