@@ -78,6 +78,25 @@ fn folder_open_reuses_the_untouched_shell() {
 }
 
 #[test]
+fn a_chat_in_an_outer_folder_takes_in_no_others() {
+    let dir = Dir::new();
+    let (outer, one, two) = (
+        dir.folder("code"),
+        dir.folder("code/one"),
+        dir.folder("code/two"),
+    );
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let chats = [w.chat(&one), w.chat(&two), w.chat(&outer)];
+    let state = w.ok("state.get", json!({}));
+    let listed = |id: u64| {
+        let all = state["chats"].as_array().unwrap();
+        all.iter().find(|c| c["id"] == json!(id)).unwrap()["folder"].clone()
+    };
+    assert_eq!(chats.map(listed), [json!(one), json!(two), json!(outer)]);
+}
+
+#[test]
 fn closing_keeps_touched_chats_and_history_is_scoped() {
     let dir = Dir::new();
     let (b, inner, bc) = (

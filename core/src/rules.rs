@@ -118,9 +118,10 @@ impl Paths {
         Some(out)
     }
 
-    /// The sidebar folder a chat in `folder` is listed under. Pinned folders win,
-    /// then the outermost folder of another open chat. The main folder and the
-    /// folders above it never swallow what is inside them.
+    /// The sidebar folder a chat in `folder` is listed under: the nearest pinned
+    /// one that holds it, else its own. Other chats never change that; `open`,
+    /// their folders, only settles how a folder's name is written. The main
+    /// folder does not swallow what is inside it, even when pinned.
     pub fn listing(
         self,
         folder: &str,
@@ -140,8 +141,7 @@ impl Paths {
             return pin.clone();
         }
         open.iter()
-            .filter(|o| self.within(folder, o) && !main.is_some_and(|m| self.within(m, o)))
-            .min_by_key(|o| o.len())
+            .find(|o| self.same(folder, o))
             .map_or_else(|| folder.to_owned(), |o| (*o).to_owned())
     }
 
@@ -351,19 +351,22 @@ mod tests {
     }
 
     #[test]
-    fn listed_under_pins_and_outer_folders() {
+    fn listed_under_pins_and_own_folders() {
         let main = Some("/h/p");
         let pinned = pins(&["/h/p/app", "/h/p/app/back"]);
         let open = ["/h/p/app/back/src", "/h/p/flow", "/h/p/flow/api"];
         let list = |f| Unix.listing(f, main, &pinned, &open);
         assert_eq!(list("/h/p/app/back/src"), "/h/p/app/back", "nearest pin");
         assert_eq!(list("/h/p/app/mobile"), "/h/p/app");
-        assert_eq!(list("/h/p/flow/api"), "/h/p/flow", "outer chat folder");
+        assert_eq!(list("/h/p/flow/api"), "/h/p/flow/api", "its own folder");
         assert_eq!(list("/h/p/flowers"), "/h/p/flowers");
         assert_eq!(list("/h/p"), "/h/p");
         assert_eq!(list("/h/p/new"), "/h/p/new", "main does not swallow");
         let open = ["/h", "/h/p", "/h/p/new"];
-        assert_eq!(Unix.listing("/h/p/new", main, &[], &open), "/h/p/new");
+        for main in [main, Some("/h"), None] {
+            let listed = Unix.listing("/h/p/new", main, &[], &open);
+            assert_eq!(listed, "/h/p/new", "a chat further out takes nothing in");
+        }
         assert_eq!(Unix.listing("/h/p", main, &pins(&["/h"]), &open), "/h/p");
     }
 
@@ -499,10 +502,11 @@ mod tests {
         );
         assert_eq!(list(r"C:\Users\me\p\app\mobile"), pinned[0]);
         assert_eq!(
-            list(r"C:\Users\me\p\FLOW\api"),
+            list(r"C:\Users\me\p\FLOW"),
             open[0],
-            "outer chat folder"
+            "one folder, two cases"
         );
+        assert_eq!(list(r"C:\Users\me\p\flow\api"), open[1], "its own folder");
         assert_eq!(
             list(r"C:\Users\me\P"),
             r"C:\Users\me\p",

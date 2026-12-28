@@ -298,9 +298,7 @@ const running = () => S.chats.filter(c => c.inAgent && (c.state === 'working' ||
 function groupOf(f){
   if (f === S.main) return f;
   const pinned = S.pinned.filter(p => p !== S.main && within(f, p)).sort((a,b) => b.length - a.length)[0];
-  if (pinned) return pinned;
-  const outer = S.chats.map(folderOf).filter(o => within(f, o) && !within(S.main, o)).sort((a,b) => a.length - b.length)[0];
-  return outer || f;
+  return pinned || f;
 }
 function groups(){
   const map = new Map(S.pinned.map(p => [p, []]));
