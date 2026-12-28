@@ -24,6 +24,29 @@ nothing else to manage.
 
 ## Install
 
+### Let your agent do it
+
+Paste this into Claude Code or any other coding agent on your computer. It also covers Windows, which has no package
+yet, so there your agent builds the app.
+
+```text
+Install the Skanda desktop app on this computer from
+https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal
+
+1. Find out my operating system, its version and the processor type. Read the README first.
+2. On Linux and macOS, read install.sh from the repository, tell me in one line what it will
+   do, and run it.
+3. On Windows, or if there is no package for my system, clone the repository and follow
+   "Run from source" in the README and in window/README.md. It needs Rust, Node 22 and pnpm 10.
+4. Before you install any other tool, or need my password, tell me what it is for and ask me.
+   Do not change my shell's settings, and do not turn off any security feature.
+5. Check that it works: start the app, and make sure its window opens and stays open.
+6. Tell me in plain words what you installed, how to open the app and how to remove it.
+   If something failed, show me the error and do not call it done.
+```
+
+### Or run one command
+
 On Linux or macOS, paste this into a terminal:
 
 ```sh
@@ -52,27 +75,6 @@ once, then go to System Settings → Privacy & Security and choose Open Anyway. 
 
 **Not possible:** Linux without glibc, such as Alpine, 32-bit systems, and Linux with a glibc older than 2.30. Electron,
 which draws the window, does not run there.
-
-### Or let your agent do it
-
-Paste this into Claude Code or any other coding agent on your computer. It also covers Windows, which has no package
-yet, so there your agent builds the app.
-
-```text
-Install the Skanda desktop app on this computer from
-https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal
-
-1. Find out my operating system, its version and the processor type. Read the README first.
-2. On Linux and macOS, read install.sh from the repository, tell me in one line what it will
-   do, and run it.
-3. On Windows, or if there is no package for my system, clone the repository and follow
-   "Run from source" in the README and in window/README.md. It needs Rust, Node 22 and pnpm 10.
-4. Before you install any other tool, or need my password, tell me what it is for and ask me.
-   Do not change my shell's settings, and do not turn off any security feature.
-5. Check that it works: start the app, and make sure its window opens and stays open.
-6. Tell me in plain words what you installed, how to open the app and how to remove it.
-   If something failed, show me the error and do not call it done.
-```
 
 ## Features
 
