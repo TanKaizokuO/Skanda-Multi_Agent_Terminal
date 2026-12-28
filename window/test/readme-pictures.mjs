@@ -84,6 +84,7 @@ try {
   await chat('Landing page', '2048_Game', [['ls', 'index.html']])
   await chat('Release notes', 'PayFlow', [['git log --oneline', 'Send webhooks']])
   await chat('Retry failed webhooks', 'PayFlow', [['git diff', 'not delivered'], ['node --test', 'duration_ms']])
+  await page.locator('.history > .hhead').click()
   await shot('home')
 
   await page.keyboard.press('Control+Shift+K')

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { HistoryItem } from '../../shared/protocol'
-import { closeOverlays, openFolder, openHistory, select } from '../actions'
-import { numbers, ordered } from '../groups'
+import { closeOverlays, goToFolder, openHistory, recentChats, select } from '../actions'
+import { numbers } from '../groups'
 import { get, useView } from '../store'
 import { Icon, type IconName } from './Icon'
 import { Scrim } from './Overlays'
@@ -12,7 +12,10 @@ type Item = { kind: 'Chat' | 'Folder' | 'History'; key: string; name: string; su
 const ICONS: Record<Item['kind'], IconName> = { Chat: 'chat', Folder: 'folder', History: 'clock' }
 const SHOWN = 60
 
-/** One box that finds a chat, a folder or an old chat. */
+/**
+ * One box that goes to a chat, a folder or an old chat. The latest chats come first and the one
+ * on screen after them, so that opening it and pressing Enter goes back to the chat before.
+ */
 export function Switcher() {
   const core = useView((v) => v.core)!
   const [query, setQuery] = useState('')
@@ -27,12 +30,15 @@ export function Switcher() {
   }, [])
 
   const all = useMemo<Item[]>(() => {
-    const { home, mainFolder, pinned, chats } = core
+    const { home, mainFolder, pinned } = core
     const same = numbers(core)
-    const folders = new Set([mainFolder ?? home, ...pinned, ...chats.map((c) => c.folder), ...old.map((h) => h.folder)])
+    const latest = recentChats()
+    const { current } = get()
+    const open = [...latest.filter((c) => c.id !== current), ...latest.filter((c) => c.id === current)]
+    const folders = new Set([...open.map((c) => c.folder), mainFolder ?? home, ...pinned, ...old.map((h) => h.folder)])
     return [
-      ...ordered(core).map((c) => ({ kind: 'Chat' as const, key: `c${c.id}`, name: same.has(c.id) ? `${c.title} ${same.get(c.id)}` : c.title, sub: tilde(c.cwd, home), open: () => select(c.id) })),
-      ...[...folders].map((f) => ({ kind: 'Folder' as const, key: f, name: baseName(f, home), sub: tilde(f, home), open: () => void openFolder(f) })),
+      ...open.map((c) => ({ kind: 'Chat' as const, key: `c${c.id}`, name: same.has(c.id) ? `${c.title} ${same.get(c.id)}` : c.title, sub: tilde(c.cwd, home), open: () => select(c.id) })),
+      ...[...folders].map((f) => ({ kind: 'Folder' as const, key: f, name: baseName(f, home), sub: tilde(f, home), open: () => void goToFolder(f) })),
       ...old.map((h) => ({ kind: 'History' as const, key: h.key, name: h.title, sub: `${tilde(h.folder, home)} · ${age(h.closedAt)}`, open: () => void openHistory(h.key) })),
     ]
   }, [core, old])

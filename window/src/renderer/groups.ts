@@ -27,6 +27,12 @@ function label(path: string, listed: string[], home: string): string {
 /** The chats from top to bottom. */
 export const ordered = (state: State): Chat[] => groups(state).flatMap((g) => g.chats)
 
+/** The chats, the one on screen last first. `shown` has the ids of those shown since the start, latest first. */
+export function recent(state: State, shown: number[]): Chat[] {
+  const rank = ({ id }: Chat) => (shown.includes(id) ? shown.indexOf(id) : shown.length)
+  return state.chats.toSorted((a, b) => rank(a) - rank(b) || b.lastUsedAt - a.lastUsedAt)
+}
+
 /** The chats listed in the same folder as `id`, itself included: the tabs. */
 export function mates(state: State, id: number | null): Chat[] {
   const folder = state.chats.find((c) => c.id === id)?.folder

@@ -78,12 +78,34 @@ test('cd moves the chat to its folder and shows the inner folder', async () => {
   await page.locator('#topline .path', { hasText: 'Nakama' }).waitFor()
 })
 
-test('clicking a folder name opens a chat there', async () => {
+test('+ beside a folder opens a chat there; its name hides and shows its chats', async () => {
+  const nakama = page.locator('#side .group', { has: page.locator(`.fhead[data-folder="${folder('Nakama')}"]`) })
+  const name = head(folder('Nakama')).locator('.fname')
   const count = (await chats()).length
-  await head(folder('Nakama')).locator('.fname').click()
+  const inside = await nakama.locator('.row').count()
+  await head(folder('Nakama')).hover()
+  await head(folder('Nakama')).getByRole('button', { name: 'New chat in Nakama' }).click()
   await waitFor(async () => (await chats()).length === count + 1, 'a chat in the folder')
   await page.locator('#topline .path', { hasText: 'Nakama' }).waitFor()
-  assert.ok((await calls()).some((c) => c.method === 'folder.open' && c.params.path === folder('Nakama')))
+  await waitFor(async () => (await nakama.locator('.row').count()) === inside + 1, 'its row')
+
+  const id = await current()
+  await name.click()
+  await waitFor(async () => (await nakama.locator('.row').count()) === 0, 'the rows to hide')
+  assert.equal(await name.getAttribute('aria-expanded'), 'false')
+  assert.equal(await name.locator('.num').textContent(), String(inside + 1))
+  assert.equal((await chats()).length, count + 1, 'no chat was opened')
+  assert.equal(await current(), id, 'the chat stays on screen')
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('prefs')).folded), [folder('Nakama')])
+
+  // What a hidden chat is doing still shows.
+  await core.request('test.patch', { chat: id, patch: { agent: 'claude', status: 'working' } })
+  await name.locator('.mark.working').waitFor()
+  await core.request('test.patch', { chat: id, patch: { agent: null, status: 'shell' } })
+  await name.locator('.mark').waitFor({ state: 'detached' })
+
+  await name.click()
+  await waitFor(async () => (await nakama.locator('.row').count()) === inside + 1, 'the rows to come back')
 })
 
 test('pin and unpin by right click and by the button', async () => {
@@ -131,7 +153,10 @@ test('closing a used chat moves it to history; hover shows the close button', as
   await row('Fix the login').getByRole('button', { name: 'Close Fix the login' }).click()
   await waitFor(async () => (await chats()).length === count - 1, 'one chat fewer')
   await row('Fix the login').waitFor({ state: 'detached' })
-  await head(sb.main).locator('.fname').click()
+  await head(sb.main).hover()
+  await head(sb.main).getByRole('button', { name: 'New chat in projects' }).click()
+  assert.equal(await page.locator('.hlist').count(), 0, 'history starts closed')
+  await page.locator('.history > .hhead').click()
   await page.locator('.hlist .hrow', { hasText: 'Fix the login' }).waitFor()
 })
 
@@ -178,15 +203,51 @@ test('the quick switcher finds a chat, a folder and an old chat', async () => {
   await page.locator('.scrim').waitFor({ state: 'detached' })
 })
 
+test('the quick switcher goes between folders: back with Enter, and to the chat last used in one', async () => {
+  const at = (id) => page.waitForFunction((i) => window.__test.view().current === i, id)
+  const all = await chats()
+  const [first, second] = all.filter((c) => c.folder === folder('Nakama'))
+  assert.ok(first && second, 'two chats in Nakama')
+  const open = (id) => page.locator(`#topline .tab[data-chat="${id}"] .open`).click()
+  await row('hello there').locator('.open').click()
+  const hello = await current()
+  await page.keyboard.press('Control+Shift+K')
+  const box = page.getByRole('textbox', { name: 'Find a chat, folder or old chat' })
+  await box.fill('nakama')
+  await page.locator('.res .hrow', { hasText: 'Folder' }).first().click()
+  await page.waitForFunction((f) => window.__test.view().core.chats.find((c) => c.id === window.__test.view().current)?.folder === f, folder('Nakama'))
+  await open(second.id)
+  await open(first.id)
+  await at(first.id)
+  await row('hello there').locator('.open').click()
+  await at(hello)
+
+  // There and back, from the button and from the key.
+  await page.locator('#side .goto').click()
+  await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Find a chat, folder or old chat')
+  await page.keyboard.press('Enter')
+  await at(first.id)
+
+  await page.keyboard.press('Control+Shift+K')
+  await page.keyboard.press('Enter')
+  await at(hello)
+  const count = (await chats()).length
+  await page.keyboard.press('Control+Shift+K')
+  await box.fill('nakama')
+  await page.locator('.res .hrow', { hasText: 'Folder' }).first().click()
+  await at(first.id)
+  assert.equal((await chats()).length, count, 'no new shell')
+})
+
 test('keys the app does not use reach the shell', async () => {
   const sent = async () => (await calls()).filter((c) => c.method === 'input').map((c) => c.data).join('')
   const before = (await sent()).length
-  for (const key of ['Control+K', 'Control+B', 'Control+W', 'Control+N', 'Control+R', 'Escape', 'F5']) await page.keyboard.press(key)
+  for (const key of ['Control+K', 'Control+B', 'Control+W', 'Control+N', 'Control+R', 'Control+ArrowLeft', 'Control+ArrowRight', 'Control+Delete', 'Control+Backspace', 'Control+H', 'Backspace', 'Escape', 'F5']) await page.keyboard.press(key)
   const got = await waitFor(async () => {
     const all = (await sent()).slice(before)
     return all.includes('\x1b[15~') && all
   }, 'the keys')
-  assert.equal(got, '\x0b\x02\x17\x0e\x12\x1b\x1b[15~')
+  assert.equal(got, '\x0b\x02\x17\x0e\x12\x1b[1;5D\x1b[1;5C\x1b[3;5~\x17\x08\x7f\x1b\x1b[15~')
   await page.keyboard.press('Control+C')
 })
 
@@ -204,7 +265,7 @@ test('tabs show the chats of this folder: switch, add, move and close', async ()
   assert.equal(await current(), before[0])
 
   // Even beside an untouched shell, + makes another one, and the two are told apart.
-  await page.getByRole('button', { name: 'New chat in Nakama' }).click()
+  await page.locator('#topline').getByRole('button', { name: 'New chat in Nakama' }).click()
   await waitFor(async () => (await tabs()).length === before.length + 1, 'a new tab')
   const added = (await tabs()).at(-1)
   await page.waitForFunction((id) => window.__test.view().current === id, added)

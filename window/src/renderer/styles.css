@@ -84,24 +84,30 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 #grip::after { content: ''; position: absolute; left: 2.5px; top: 50%; margin-top: -22px; width: 3px; height: 44px; border-radius: 3px; background: var(--edge2); opacity: 0; transition: opacity .15s; }
 #grip:hover::after, #grip.on::after, #grip:focus-visible::after { opacity: 1; }
 #grip:focus-visible { outline: 0; }
-.newchat { display: flex; align-items: center; gap: 9px; margin: 2px 4px 14px 10px; padding: 8px 8px 8px 11px; border-radius: 10px; flex: none; font-weight: 600; white-space: nowrap; background-color: var(--on); background-image: linear-gradient(180deg, var(--hi), transparent 75%); border: 1px solid var(--edge); border-top-color: var(--rim); box-shadow: var(--s1); transition: transform .12s var(--ease); }
+.newchat { display: flex; align-items: center; gap: 9px; margin: 2px 4px 4px 10px; padding: 8px 8px 8px 11px; border-radius: 10px; flex: none; font-weight: 600; white-space: nowrap; background-color: var(--on); background-image: linear-gradient(180deg, var(--hi), transparent 75%); border: 1px solid var(--edge); border-top-color: var(--rim); box-shadow: var(--s1); transition: transform .12s var(--ease); }
 .newchat:hover { background-color: var(--press); }
 .newchat:active { transform: scale(.98); }
 .newchat .ic svg { stroke-width: 1.8; }
-.newchat kbd { margin-left: auto; color: var(--muted); background: var(--well); font-size: 11.5px; }
+.newchat kbd, .goto kbd { margin-left: auto; color: var(--muted); background: var(--well); font-size: 11.5px; }
+.goto { display: flex; align-items: center; gap: 9px; margin: 0 4px 12px 10px; padding: 6px 9px 6px 12px; border-radius: 10px; flex: none; color: var(--muted); white-space: nowrap; }
+.goto:hover { background: var(--hover); color: var(--text); }
+.goto:active { background: var(--press); }
 .folders { flex: 1; overflow: auto; padding: 0 4px 10px 10px; min-height: 60px; position: relative; }
 .group { margin-bottom: 12px; }
 .sep { height: 1px; background: linear-gradient(90deg, transparent, var(--edge2) 18%, var(--edge2) 82%, transparent); margin: 2px 2px 13px; }
 .fhead { display: flex; align-items: center; gap: 2px; border-radius: 8px; padding-right: 2px; margin-bottom: 2px; }
 .fhead:hover { background: var(--hover); }
 .fname { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 8px; white-space: nowrap; font-weight: 600; letter-spacing: .002em; }
-.fname > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.fname .nm { overflow: hidden; text-overflow: ellipsis; }
+.fname .num { margin: 0; font-weight: 400; }
+.folded { margin-bottom: 4px; }
+.fhead.sel { background: var(--sel); }
 .fname:active { background: var(--press); }
 .fg { width: 14px; display: inline-flex; justify-content: center; color: var(--quiet); flex: none; }
 .pinned .fg { color: var(--pin); }
 .pinned .fg svg { fill: currentColor; stroke-width: 1.2; }
 .fhead .iconbtn, .row .iconbtn { opacity: 0; }
-.fhead:hover .iconbtn, .fhead:focus-within .iconbtn, .row:hover .iconbtn, .row:focus-within .iconbtn { opacity: 1; }
+.fhead:hover .iconbtn, .fhead:focus-within .iconbtn, .row:hover .iconbtn, .row:focus-within .iconbtn, .bare .iconbtn.add { opacity: 1; }
 .fhead.dragover { box-shadow: 0 -2px 0 var(--amber-fill); }
 .row { display: flex; align-items: center; border-radius: 9px; gap: 2px; padding-right: 3px; margin-bottom: 1px; border: 1px solid transparent; position: relative; }
 .row:hover { background: var(--hover); }

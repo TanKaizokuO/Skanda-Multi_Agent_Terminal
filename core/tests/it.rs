@@ -816,6 +816,70 @@ fn zsh_loads_the_users_files_and_reports() {
     assert_eq!(w.chats[&chat]["title"], "echo from-zsh");
 }
 
+/// Ctrl+Left, Ctrl+Right and Ctrl+Delete, as the window sends them, in shells
+/// that bind none of them; and a key the user has bound keeps its meaning.
+#[cfg(unix)]
+#[test]
+fn ctrl_with_arrows_and_delete_goes_by_the_word() {
+    const LEFT: &str = "\x1b[1;5D";
+    const RIGHT: &str = "\x1b[1;5C";
+    const DELETE: &str = "\x1b[3;5~";
+    let zsh = ["/usr/bin/zsh", "/bin/zsh"]
+        .into_iter()
+        .find(|p| std::path::Path::new(p).exists());
+    let own = "bindkey -s '^[[3;5~' own";
+    let mut cases = vec![
+        (shell(), "", false),
+        (shell(), "set -o vi", false),
+        (shell(), "bind '\"\\e[3;5~\": \"own\"'", true),
+    ];
+    if let Some(zsh) = zsh {
+        cases.push((zsh.into(), "bindkey -e", false));
+        cases.push((zsh.into(), "bindkey -v", false));
+        cases.push((zsh.into(), own, true));
+    }
+    for (shell, setup, bound) in cases {
+        let dir = Dir::new();
+        let folder = dir.folder("a");
+        // Nothing of the system's: some bind the arrows for bash.
+        std::fs::write(format!("{}/.inputrc", dir.home()), "").unwrap();
+        std::fs::write(
+            format!("{}/.zshenv", dir.home()),
+            "setopt no_global_rcs\nskip_global_compinit=1\n",
+        )
+        .unwrap();
+        for file in [".bash_profile", ".bashrc", ".zshrc"] {
+            let text = format!("PS1='keys> '\n{setup}\n");
+            std::fs::write(format!("{}/{file}", dir.home()), text).unwrap();
+        }
+        let _core = Core::start(&dir, &shell);
+        let mut w = Window::new(&dir);
+        let chat = w.chat(&folder);
+        w.saw(chat, "keys> ");
+        // To "two", over it, back again, and it is deleted.
+        w.input(
+            chat,
+            &format!("echo one two three{LEFT}{LEFT}{RIGHT}{LEFT}{DELETE}X\r"),
+        );
+        let line = if bound {
+            "echo one ownXtwo three"
+        } else {
+            "echo one X three"
+        };
+        w.field(chat, "title", json!(line));
+        // Ctrl+Backspace, as the window sends it, over text typed before Escape.
+        if setup == "bindkey -v" {
+            w.input(chat, "echo four five six");
+            w.saw(chat, "four five six");
+            w.input(chat, "\x1b");
+            // Longer than zsh waits for the rest of a key.
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            w.input(chat, "a\x17Y\r");
+            w.field(chat, "title", json!("echo four five Y"));
+        }
+    }
+}
+
 #[test]
 fn rules_of_the_connection() {
     let dir = Dir::new();

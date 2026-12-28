@@ -1,5 +1,5 @@
 /** The keys of docs/LOOK.md. Every other key reaches the shell. */
-import { closeChat, closeFind, closeOverlays, copySelection, newChat, openFind, pasteClipboard, reopen, select, setFontSize, step, toggleSidebar } from './actions'
+import { closeChat, closeFind, closeOverlays, copySelection, newChat, openFind, openSwitcher, pasteClipboard, reopen, select, setFontSize, step, toggleSidebar } from './actions'
 import { mates } from './groups'
 import { get, set, useView, type ActionId } from './store'
 import { FONT_SIZE } from './theme'
@@ -9,7 +9,7 @@ export const mac = window.app.platform === 'darwin'
 /** Letters the user can change. They are always held with Ctrl+Shift, or ⌘ on macOS. */
 export const ACTIONS = [
   { id: 'newChat', name: 'New chat', letter: 'n', run: () => void newChat() },
-  { id: 'switcher', name: 'Find a chat or folder', letter: 'k', run: () => set({ dialog: { type: 'switcher' }, menu: null, details: false }) },
+  { id: 'switcher', name: 'Go to a chat or folder', letter: 'k', run: openSwitcher },
   { id: 'find', name: 'Find in this chat', letter: 'f', run: openFind },
   { id: 'close', name: 'Close chat', letter: 'w', run: () => closeChat(get().current) },
   { id: 'reopen', name: 'Bring back the last closed chat', letter: 't', run: () => void reopen() },

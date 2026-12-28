@@ -78,6 +78,17 @@ test('cd moves the chat to the folder', { skip }, async () => {
   await page.locator('#topline .path', { hasText: '~/Code/projects/Nakama' }).waitFor()
 })
 
+test('Ctrl with an arrow, Delete or Backspace goes by the word', { skip }, async () => {
+  await page.keyboard.type('echo one two three')
+  for (const key of ['ArrowLeft', 'ArrowLeft', 'ArrowRight', 'ArrowLeft', 'Delete']) await page.keyboard.press(`Control+${key}`)
+  await run('X')
+  await onScreen(page, '\none X three\n')
+  await page.keyboard.type('echo four five six')
+  await page.keyboard.press('Control+Backspace')
+  await run('Y')
+  await onScreen(page, '\nfour five Y\n')
+})
+
 test('colour, wide characters and emoji arrive intact', { skip }, async () => {
   await run("printf '\\e[38;2;255;100;0mtrue\\e[0m 中文 🚀 end\\n'")
   await onScreen(page, 'true 中文 🚀 end')

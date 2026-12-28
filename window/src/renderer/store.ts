@@ -23,6 +23,8 @@ export type View = {
   sidebarWidth: number
   sidebarHidden: boolean
   historyOpen: boolean
+  /** Folders whose chats are hidden in the sidebar. */
+  folded: string[]
   outsideOpen: boolean
   query: string
   history: HistoryItem[]
@@ -43,7 +45,7 @@ export type View = {
 }
 
 /** Remembered for the next start. */
-const KEPT = ['sidebarWidth', 'sidebarHidden', 'historyOpen', 'fontSize', 'keys'] as const
+const KEPT = ['sidebarWidth', 'sidebarHidden', 'folded', 'fontSize', 'keys'] as const
 const saved = readPrefs()
 
 let view: View = {
@@ -52,7 +54,9 @@ let view: View = {
   current: null,
   sidebarWidth: saved.sidebarWidth ?? 256,
   sidebarHidden: saved.sidebarHidden ?? false,
-  historyOpen: saved.historyOpen ?? true,
+  // Closed at every start.
+  historyOpen: false,
+  folded: saved.folded ?? [],
   outsideOpen: false,
   query: '',
   history: [],
