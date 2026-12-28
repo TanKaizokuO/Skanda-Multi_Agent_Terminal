@@ -1,13 +1,13 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Chat } from '../../shared/protocol'
-import { closeChat, folderItems, movePin, newChat, openFolder, select, terminals, togglePin } from '../actions'
+import { closeChat, fold, folderItems, movePin, newChat, newTab, openFolder, openSwitcher, select, terminals, togglePin } from '../actions'
 import { groups, numbers, type Group } from '../groups'
 import { useKey } from '../keys'
 import { tilde, baseName, within } from '../paths'
 import { get, set, useView } from '../store'
 import { History } from './History'
 import { Icon } from './Icon'
-import { Mark, statusLabel } from './Mark'
+import { Mark, statusLabel, statusOf } from './Mark'
 import { Rename } from './Rename'
 
 export function Sidebar() {
@@ -19,6 +19,7 @@ export function Sidebar() {
   const same = useMemo(() => (core ? numbers(core) : new Map<number, number>()), [core])
   const scroller = useGlide()
   const newKey = useKey('newChat')
+  const goKey = useKey('switcher')
   if (!core) return null
   const pinned = list.filter((g) => g.pinned)
   const others = list.filter((g) => !g.pinned)
@@ -39,6 +40,11 @@ export function Sidebar() {
           <span>New chat</span>
           <kbd>{newKey}</kbd>
         </button>
+        <button type="button" className="goto" title="Go to an open chat, a folder or an old chat" onClick={openSwitcher}>
+          <Icon name="search" />
+          <span>Go to…</span>
+          <kbd>{goKey}</kbd>
+        </button>
         <div className="folders" ref={scroller}>
           {pinned.map(folder)}
           {pinned.length > 0 && others.length > 0 && <div className="sep" />}
@@ -56,6 +62,11 @@ let dragging: string | null = null
 
 function Folder({ group, current, home, same }: { group: Group; current: number | null; home: string; same: Map<number, number> }) {
   const [over, setOver] = useState(false)
+  const { path, chats } = group
+  // Without chats there is nothing to hide.
+  const folded = useView((v) => v.folded.includes(path)) && chats.length > 0
+  // What a folded folder must not hide: a chat that asks, else one that is done, else one at work.
+  const telling = folded ? (['needs', 'ready', 'working'] as const).map((s) => chats.find((c) => statusOf(c) === s)).find(Boolean) : undefined
   const menu = (event: React.MouseEvent) => {
     event.preventDefault()
     const pins = group.pinned ? (get().core?.pinned ?? []) : []
@@ -76,9 +87,9 @@ function Folder({ group, current, home, same }: { group: Group; current: number 
     })
   }
   return (
-    <div className={`group${group.pinned ? ' pinned' : ''}`}>
+    <div className={`group${group.pinned ? ' pinned' : ''}${folded ? ' folded' : ''}${chats.length ? '' : ' bare'}`}>
       <div
-        className={`fhead${over ? ' dragover' : ''}`}
+        className={`fhead${over ? ' dragover' : ''}${folded && chats.some((c) => c.id === current) ? ' sel' : ''}`}
         data-folder={group.path}
         data-flip={group.path}
         draggable={group.pinned}
@@ -104,11 +115,19 @@ function Folder({ group, current, home, same }: { group: Group; current: number 
           dragging = null
         }}
       >
-        <button type="button" className="fname" title={`New chat in ${tilde(group.path, home)}`} onClick={() => void openFolder(group.path)}>
+        <button
+          type="button"
+          className="fname"
+          title={tilde(path, home)}
+          aria-expanded={chats.length ? !folded : undefined}
+          onClick={() => chats.length > 0 && fold(path, !folded)}
+        >
           <span className="fg">
             <Icon name={group.pinned ? 'pin' : 'folder'} />
           </span>
-          <span>{group.label}</span>
+          <span className="nm">{group.label}</span>
+          {folded && <span className="num">{chats.length}</span>}
+          {telling && <Mark chat={telling} />}
         </button>
         <button
           type="button"
@@ -120,8 +139,20 @@ function Folder({ group, current, home, same }: { group: Group; current: number 
         >
           <Icon name="pin" />
         </button>
+        <button
+          type="button"
+          className="iconbtn add"
+          title={`New chat in ${group.label}`}
+          aria-label={`New chat in ${group.label}`}
+          onClick={() => {
+            fold(path, false)
+            void newTab(path)
+          }}
+        >
+          <Icon name="plus" />
+        </button>
       </div>
-      {group.chats.map((chat) => (
+      {!folded && chats.map((chat) => (
         <Row key={chat.id} chat={chat} folder={group.path} selected={chat.id === current} home={home} number={same.get(chat.id)} />
       ))}
     </div>

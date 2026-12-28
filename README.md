@@ -40,12 +40,12 @@ All files are under [Releases](https://github.com/TanKaizokuO/Skanda-Multi_Agent
 
 | Your system | Intel and AMD | ARM | Install |
 |---|---|---|---|
-| macOS 13 or newer | [`.dmg`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-x64.dmg) | [`.dmg`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-arm64.dmg) (Apple M chips) | Open it and drag Skanda to Applications, then see below |
-| Debian, Ubuntu, Mint | [`.deb`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-amd64.deb) | [`.deb`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-arm64.deb) | `sudo apt install ./skanda-*.deb` |
-| Fedora | [`.rpm`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-x86_64.rpm) | [`.rpm`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-aarch64.rpm) | `sudo dnf install ./skanda-*.rpm` |
-| openSUSE | [`.rpm`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-x86_64.rpm) | [`.rpm`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-aarch64.rpm) | `sudo zypper install --allow-unsigned-rpm ./skanda-*.rpm` |
-| Arch | [`.pacman`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-x64.pacman) | [`.pacman`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-aarch64.pacman) | `sudo pacman -U skanda-*.pacman` |
-| Other Linux | [`.AppImage`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-x86_64.AppImage) | [`.AppImage`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.3.0/skanda-0.3.0-arm64.AppImage) | `chmod +x skanda-*.AppImage`, then open it |
+| macOS 13 or newer | [`.dmg`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.4.0/skanda-0.4.0-x64.dmg) | [`.dmg`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.4.0/skanda-0.4.0-arm64.dmg) (Apple M chips) | Open it and drag Skanda to Applications, then see below |
+| Debian, Ubuntu, Mint | [`.deb`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.4.0/skanda-0.4.0-amd64.deb) | [`.deb`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.4.0/skanda-0.4.0-arm64.deb) | `sudo apt install ./skanda-*.deb` |
+| Fedora | [`.rpm`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.4.0/skanda-0.4.0-x86_64.rpm) | [`.rpm`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.4.0/skanda-0.4.0-aarch64.rpm) | `sudo dnf install ./skanda-*.rpm` |
+| openSUSE | [`.rpm`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.4.0/skanda-0.4.0-x86_64.rpm) | [`.rpm`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.4.0/skanda-0.4.0-aarch64.rpm) | `sudo zypper install --allow-unsigned-rpm ./skanda-*.rpm` |
+| Arch | [`.pacman`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.4.0/skanda-0.4.0-x64.pacman) | [`.pacman`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.4.0/skanda-0.4.0-aarch64.pacman) | `sudo pacman -U skanda-*.pacman` |
+| Other Linux | [`.AppImage`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.4.0/skanda-0.4.0-x86_64.AppImage) | [`.AppImage`](https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal/releases/download/v0.4.0/skanda-0.4.0-arm64.AppImage) | `chmod +x skanda-*.AppImage`, then open it |
 
 **On a Mac**, a downloaded Skanda is blocked the first time, because it is not signed with a paid Apple account. Open it
 once, then go to System Settings → Privacy & Security and choose Open Anyway. `install.sh` does not run into this.
@@ -80,7 +80,7 @@ https://github.com/TanKaizokuO/Skanda-Multi_Agent_Terminal
 
 <a href="core/"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/cards/terminals-dark.svg"><img src="docs/cards/terminals-light.svg" width="264" alt="Real terminals: Type claude, codex or any other agent, as in your own shell. Any command-line agent."></picture></a>
 <a href="docs/SPEC.md#behaviour"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/cards/folders-dark.svg"><img src="docs/cards/folders-light.svg" width="264" alt="Folders remember: Each folder keeps a list of the chats done in it and inside it. History with search."></picture></a>
-<a href="docs/SPEC.md#behaviour"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/cards/pins-dark.svg"><img src="docs/cards/pins-light.svg" width="264" alt="Pinned folders: Keep the folders you use most on top; click one for a new chat. Drag to reorder."></picture></a>
+<a href="docs/SPEC.md#behaviour"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/cards/pins-dark.svg"><img src="docs/cards/pins-light.svg" width="264" alt="Pinned folders: Keep the folders you use most on top; click one to hide its chats. Drag to reorder."></picture></a>
 <a href="docs/SPEC.md#architecture"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/cards/running-dark.svg"><img src="docs/cards/running-light.svg" width="264" alt="Keeps running: Close the window and your chats carry on; open it to return. Same shells, same output."></picture></a>
 <a href="docs/LOOK.md#keys"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/cards/switcher-dark.svg"><img src="docs/cards/switcher-light.svg" width="264" alt="Quick switcher: Find an open chat, a folder or an old chat by typing a few letters. Ctrl + Shift + K."></picture></a>
 <a href="docs/SPEC.md#privacy"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/cards/private-dark.svg"><img src="docs/cards/private-light.svg" width="264" alt="Stays with you: No account and no tracking; your chats stay on your computer. Output is never saved."></picture></a>
@@ -98,6 +98,7 @@ the sidebar. The tabs at the top are the open chats of the folder on screen. The
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/switcher-dark.webp"><img src="docs/images/switcher-light.webp" alt="The quick switcher over the terminal, with one open chat and one old chat found for the letters web"></picture>
 <br><b>Quick switcher</b><br>
 Press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>K</kbd> and type a few letters to find an open chat, a folder or an old chat.
+With nothing typed, <kbd>Enter</kbd> goes back to the chat before.
 </td>
 <td width="50%" valign="top">
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/empty-dark.webp"><img src="docs/images/empty-light.webp" alt="The empty window: a round mountain picture, the words No open chats and a New chat button"></picture>
@@ -130,7 +131,8 @@ Skanda follows your system's dark or light setting. The button at the top right 
 | Keys | What they do |
 |---|---|
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>N</kbd> | New chat |
-| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>K</kbd> | Quick switcher |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>K</kbd> | Quick switcher: go to any chat or folder; <kbd>Enter</kbd> alone goes back to the chat before |
+| <kbd>Ctrl</kbd> <kbd>←</kbd> / <kbd>→</kbd> / <kbd>Del</kbd> / <kbd>Backspace</kbd> | Move or delete by the word, in zsh and bash |
 | <kbd>Ctrl</kbd> <kbd>Tab</kbd> | Next chat in this folder; add <kbd>Shift</kbd> for the one before |
 | <kbd>Ctrl</kbd> <kbd>1</kbd> to <kbd>9</kbd> | A chat in this folder by the number of its tab |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>B</kbd> | Hide or show the sidebar |

@@ -66,6 +66,20 @@ for _ta_name in $SKANDA_AGENTS; do
 done
 unset _ta_name
 
+# Ctrl with an arrow or Delete goes by the word, where neither the system nor
+# the user has bound them.
+_ta_keys() {
+  local map bound bind
+  for map in emacs vi-insert; do
+    bound=$(builtin bind -m $map -p; builtin bind -m $map -s; builtin bind -m $map -X)
+    for bind in '"\e[1;5C": forward-word' '"\e[1;5D": backward-word' '"\e[3;5~": kill-word'; do
+      [[ $bound == *"${bind%%:*}"* ]] || builtin bind -m $map "$bind"
+    done
+  done
+}
+_ta_keys 2>/dev/null
+unset -f _ta_keys
+
 # Last, so that history commands of the user's own prompt hook have run.
 if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == 'declare -a'* ]]; then
   PROMPT_COMMAND+=(_ta_precmd)

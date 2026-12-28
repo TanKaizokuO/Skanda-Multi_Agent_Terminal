@@ -100,6 +100,7 @@ try {
     await waitFor(() => page.evaluate(() => window.__test.screen().trim().length > 0), 'the output')
   }
   await open('Fix order sync')
+  await page.locator('.history > .hhead').click()
   await both('main')
   await open('Sandbox tests')
   await both('copy-ready')

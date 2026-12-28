@@ -222,6 +222,14 @@ export class Terminals {
     term.loadAddon(new WebLinksAddon(open))
     term.open(element)
     quietScrollbar(term)
+    // Ctrl+Backspace would arrive as Ctrl+H and delete one letter. As Ctrl+W it deletes the word,
+    // in shells and in agents.
+    term.attachCustomKeyEventHandler((event) => {
+      if (event.key !== 'Backspace' || !event.ctrlKey || event.altKey || event.metaKey) return true
+      event.preventDefault()
+      if (event.type === 'keydown') term.input('\x17')
+      return false
+    })
     const entry: Entry = { chat, term, fit, search, element, webgl: null, told: null, attached: false, owed: 0 }
     try {
       const webgl = new WebglAddon()

@@ -203,6 +203,7 @@ try {
   await page.waitForFunction(() => window.__test.view().history.length >= 100, null, { timeout: 8000 }).catch(() => {})
   result.historyEntries = await page.evaluate(() => window.__test.view().history.length)
   const searches = []
+  await page.locator('.history > .hhead').click()
   const box = page.getByRole('textbox', { name: 'Search history' })
   await box.focus()
   await page.evaluate(() => {

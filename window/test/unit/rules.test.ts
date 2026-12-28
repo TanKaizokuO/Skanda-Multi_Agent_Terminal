@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { notice } from '../../src/main/attention'
 import { checkRequest } from '../../src/main/validate'
-import { groups, mates, moved, neighbour, numbers, reordered } from '../../src/renderer/groups'
+import { groups, mates, moved, neighbour, numbers, recent, reordered } from '../../src/renderer/groups'
 import { cleanPaste, pastedLines } from '../../src/renderer/paste'
 import { age, baseName, tilde, within } from '../../src/renderer/paths'
 import { DARK, LIGHT } from '../../src/renderer/theme'
@@ -35,6 +35,9 @@ describe('sidebar layout', () => {
     expect(neighbour(state, 1)).toBe(4)
     expect(neighbour(state, 4)).toBe(1)
     expect(neighbour(state, 3)).toBe(2)
+  })
+  it('puts the chats shown last first, then those used last', () => {
+    expect(recent(state, [2, 1]).map((c) => c.id)).toEqual([2, 1, 4, 3])
   })
   it('moves a pin up or down', () => {
     expect(moved(['a', 'b', 'c'], 'a', 'c')).toEqual(['b', 'c', 'a'])

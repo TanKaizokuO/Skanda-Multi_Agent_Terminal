@@ -11,6 +11,8 @@ Chosen by the owner on 2026-12-27. Reference: `mock/looks/glass.html`, dark them
 - Fonts: Inter and JetBrains Mono, bundled with their licences.
 
 ## Keys
+Ctrl with an arrow or Delete goes by the word in zsh and bash: the app binds these where neither the system nor the user has. Ctrl+Backspace is sent as Ctrl+W, which deletes the word before.
+
 The mock used browser-safe keys. The real app must not take keys that shells use (Ctrl+K, Alt+B, Alt+N). Ctrl with a number is taken only while there is a tab with that number.
 
 | Action | Linux, Windows | macOS |

@@ -30,6 +30,23 @@ if [[ -o interactive ]]; then
   # $1 is the line as typed, with its leading space. It is empty when zsh does
   # not say what was typed, and then nothing is recorded.
   _ta_preexec() { _ta_send C "$1" }
+  # Ctrl with an arrow or Delete goes by the word. Zsh binds none of these, and
+  # in vi mode reads them as Escape and commands. Keys the user bound stay.
+  _ta_keys() {
+    emulate -L zsh
+    local map bound code widget
+    for map in emacs viins vicmd; do
+      bound=$(bindkey -M $map)
+      for code widget in '^[[1;5C' forward-word '^[[1;5D' backward-word '^[[3;5~' kill-word; do
+        [[ $bound == *"\"$code\""* ]] || bindkey -M $map $code $widget
+      done
+    done
+    # Ctrl+Backspace arrives as Ctrl+W. The one of vi mode stops where typing
+    # last began, so after Escape it would delete nothing.
+    if [[ $(bindkey -M viins '^W') == *' vi-backward-kill-word' ]]; then
+      bindkey -M viins '^W' backward-kill-word
+    fi
+  }
   _ta_init() {
     emulate -L zsh
     precmd_functions=(${precmd_functions:#_ta_init} _ta_precmd)
@@ -38,6 +55,8 @@ if [[ -o interactive ]]; then
     for name in $=_ta_agents; do
       (( $+functions[$name] )) || functions[$name]="_ta_agent $name \"\$@\""
     done
+    _ta_keys
+    unfunction _ta_keys
     _ta_precmd
   }
   # Coding agents: Claude Code is asked to report what it does, and a second

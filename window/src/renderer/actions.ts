@@ -1,7 +1,7 @@
 /** Everything the user can do, and what the window does with what the core says. */
 import type { AppEvent, Connection, Theme } from '../shared/bridge'
 import type { Chat, Method, Requests, State } from '../shared/protocol'
-import { mates, moved, neighbour, reordered } from './groups'
+import { mates, moved, neighbour, recent, reordered } from './groups'
 import { cleanPaste, pastedLines } from './paste'
 import { get, set, type MenuItem } from './store'
 import { Terminals } from './terminals'
@@ -51,7 +51,15 @@ function seen(): void {
   if (chat?.status === 'finished' && document.hasFocus()) void app.request('chat.seen', { chat: chat.id })
 }
 
+/** The chats shown since the connection was made, latest first. */
+let shown: number[] = []
+export const recentChats = (): Chat[] => {
+  const { core } = get()
+  return core ? recent(core, shown) : []
+}
+
 export function select(id: number | null): void {
+  if (id !== null) shown = [id, ...shown.filter((s) => s !== id)]
   if (id !== get().current) set({ current: id, details: false })
   set({ menu: null, dialog: null, find: null })
   terminals.endFind()
@@ -94,6 +102,7 @@ function connection(next: Connection): void {
     // Chat ids start again with the next core, so nothing of these can be kept.
     terminals.clear()
     removed.clear()
+    shown = []
     set({ find: null, current: null, dialog: null, menu: null, details: false, renaming: null })
   }
 }
@@ -114,6 +123,7 @@ function onEvent(event: AppEvent): void {
       const gone = chatById(id)
       if (gone && !gone.untouched) closed.push(gone.key)
       removed.add(id)
+      shown = shown.filter((s) => s !== id)
       if (!core) break
       const next = current === id ? neighbour(core, id) : current
       set({ core: { ...core, chats: core.chats.filter((c) => c.id !== id) } })
@@ -171,6 +181,13 @@ export const newTab = async (folder: string): Promise<void> => show(await call('
 export const openFolder = async (path: string): Promise<void> =>
   show(await call('folder.open', { path, ...terminals.size() }))
 
+/** Goes to the chat last used in a folder; opens one only when it has none. */
+export async function goToFolder(path: string): Promise<void> {
+  const chat = recentChats().find((c) => c.folder === path)
+  if (chat) select(chat.id)
+  else await openFolder(path)
+}
+
 export const openHistory = async (key: string): Promise<void> =>
   show(await call('history.open', { key, ...terminals.size() }))
 
@@ -221,6 +238,8 @@ export function setNotifications(on: boolean): void {
   set({ notifications: on })
 }
 
+export const openSwitcher = (): void => set({ dialog: { type: 'switcher' }, menu: null, details: false })
+
 export function openFind(): void {
   const { find: open, current } = get()
   if (current !== null) set({ find: { query: open?.query ?? '', at: open?.at ?? 0, count: open?.count ?? 0, asked: (open?.asked ?? 0) + 1 } })
@@ -248,6 +267,12 @@ export async function rename(id: number, title: string): Promise<void> {
     if (updated) upsert(updated)
   }
   terminals.focus()
+}
+
+/** Hides or shows a folder's chats in the sidebar. */
+export function fold(path: string, on: boolean): void {
+  const others = get().folded.filter((p) => p !== path)
+  set({ folded: on ? [...others, path] : others })
 }
 
 export function togglePin(path: string): void {
