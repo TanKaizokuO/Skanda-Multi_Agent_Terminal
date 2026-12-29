@@ -136,6 +136,7 @@ Skanda follows your system's dark or light setting. The button at the top right 
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>N</kbd> | New chat |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>K</kbd> | Quick switcher: go to any chat or folder; <kbd>Enter</kbd> alone goes back to the chat before |
 | <kbd>Ctrl</kbd> <kbd>←</kbd> / <kbd>→</kbd> / <kbd>Del</kbd> / <kbd>Backspace</kbd> | Move or delete by the word, in zsh and bash |
+| <kbd>Shift</kbd> <kbd>Enter</kbd> | New line in an agent's message, without sending it |
 | <kbd>Ctrl</kbd> <kbd>Tab</kbd> | Next chat in this folder; add <kbd>Shift</kbd> for the one before |
 | <kbd>Ctrl</kbd> <kbd>1</kbd> to <kbd>9</kbd> | A chat in this folder by the number of its tab |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>B</kbd> | Hide or show the sidebar |
