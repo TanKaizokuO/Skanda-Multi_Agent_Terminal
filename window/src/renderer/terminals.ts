@@ -224,10 +224,15 @@ export class Terminals {
     quietScrollbar(term)
     // Ctrl+Backspace would arrive as Ctrl+H and delete one letter. As Ctrl+W it deletes the word,
     // in shells and in agents.
+    // Shift+Enter would arrive as Enter and send the message. As Ctrl+J it starts a new line in
+    // agents, and still runs the command in shells.
     term.attachCustomKeyEventHandler((event) => {
-      if (event.key !== 'Backspace' || !event.ctrlKey || event.altKey || event.metaKey) return true
+      if (event.altKey || event.metaKey || event.isComposing) return true
+      const { key, ctrlKey, shiftKey } = event
+      const sent = key === 'Backspace' && ctrlKey ? '\x17' : key === 'Enter' && shiftKey && !ctrlKey ? '\n' : null
+      if (!sent) return true
       event.preventDefault()
-      if (event.type === 'keydown') term.input('\x17')
+      if (event.type === 'keydown') term.input(sent)
       return false
     })
     const entry: Entry = { chat, term, fit, search, element, webgl: null, told: null, attached: false, owed: 0 }

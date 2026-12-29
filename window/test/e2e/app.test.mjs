@@ -242,12 +242,12 @@ test('the quick switcher goes between folders: back with Enter, and to the chat 
 test('keys the app does not use reach the shell', async () => {
   const sent = async () => (await calls()).filter((c) => c.method === 'input').map((c) => c.data).join('')
   const before = (await sent()).length
-  for (const key of ['Control+K', 'Control+B', 'Control+W', 'Control+N', 'Control+R', 'Control+ArrowLeft', 'Control+ArrowRight', 'Control+Delete', 'Control+Backspace', 'Control+H', 'Backspace', 'Escape', 'F5']) await page.keyboard.press(key)
+  for (const key of ['Control+K', 'Control+B', 'Control+W', 'Control+N', 'Control+R', 'Control+ArrowLeft', 'Control+ArrowRight', 'Control+Delete', 'Control+Backspace', 'Control+H', 'Backspace', 'Enter', 'Shift+Enter', 'Escape', 'F5']) await page.keyboard.press(key)
   const got = await waitFor(async () => {
     const all = (await sent()).slice(before)
     return all.includes('\x1b[15~') && all
   }, 'the keys')
-  assert.equal(got, '\x0b\x02\x17\x0e\x12\x1b[1;5D\x1b[1;5C\x1b[3;5~\x17\x08\x7f\x1b\x1b[15~')
+  assert.equal(got, '\x0b\x02\x17\x0e\x12\x1b[1;5D\x1b[1;5C\x1b[3;5~\x17\x08\x7f\r\n\x1b\x1b[15~')
   await page.keyboard.press('Control+C')
 })
 
