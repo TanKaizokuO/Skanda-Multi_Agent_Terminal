@@ -8,6 +8,7 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - .github/workflows/packages.yml
       - install.sh
@@ -22,12 +23,14 @@ on:
 permissions:
   contents: read
 
+# Only a pull request's older run is cancelled, never a release.
 concurrency:
   group: packages-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   linux:
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -41,6 +44,7 @@ jobs:
           path: dist
           compression-level: 0
           if-no-files-found: error
+          retention-days: 7
 
   try-linux:
     needs: linux
@@ -80,8 +84,10 @@ jobs:
         with:
           name: picture-linux-${{ strategy.job-index }}
           path: shots
+          retention-days: 7
 
   mac:
+    if: github.event.pull_request.draft != true
     strategy:
       fail-fast: false
       matrix:
@@ -118,12 +124,14 @@ jobs:
         with:
           name: picture-mac-${{ matrix.arch }}
           path: shots
+          retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mac-${{ matrix.arch }}
           path: dist/*.dmg
           compression-level: 0
           if-no-files-found: error
+          retention-days: 7
 
   packages:
     needs: [try-linux, mac]
@@ -142,6 +150,7 @@ jobs:
           path: dist
           compression-level: 0
           if-no-files-found: error
+          retention-days: 7
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
