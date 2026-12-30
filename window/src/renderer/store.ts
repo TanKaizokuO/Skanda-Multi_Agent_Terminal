@@ -14,7 +14,7 @@ export type Dialog =
   | { type: 'discard'; chat: number } | { type: 'conflict'; chat: number; files: string[] }
   | { type: 'paste'; text: string; lines: number; chat: number }
 
-export type ActionId = 'newChat' | 'switcher' | 'find' | 'close' | 'reopen' | 'sidebar'
+export type ActionId = 'newChat' | 'newHere' | 'switcher' | 'find' | 'close' | 'reopen' | 'sidebar'
 
 export type View = {
   connection: Connection

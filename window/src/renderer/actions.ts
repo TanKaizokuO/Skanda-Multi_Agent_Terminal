@@ -178,6 +178,18 @@ export const newChat = async (): Promise<void> => {
 /** Another chat beside the one on screen, even when that one is still untouched. */
 export const newTab = async (folder: string): Promise<void> => show(await call('chat.create', { folder, ...terminals.size() }))
 
+/** The + beside a folder's name: a new chat there, its chats shown. */
+export function newIn(folder: string): Promise<void> {
+  fold(folder, false)
+  return newTab(folder)
+}
+
+/** The same for the folder on screen. */
+export function newHere(): Promise<void> {
+  const folder = chatById(get().current)?.folder
+  return folder ? newIn(folder) : newChat()
+}
+
 export const openFolder = async (path: string): Promise<void> =>
   show(await call('folder.open', { path, ...terminals.size() }))
 

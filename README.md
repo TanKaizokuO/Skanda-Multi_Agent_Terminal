@@ -133,7 +133,8 @@ Skanda follows your system's dark or light setting. The button at the top right 
 
 | Keys | What they do |
 |---|---|
-| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>N</kbd> | New chat |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>N</kbd> | New chat in your main folder |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>D</kbd> | New chat in the folder on screen, as the + beside its name does |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>K</kbd> | Quick switcher: go to any chat or folder; <kbd>Enter</kbd> alone goes back to the chat before |
 | <kbd>Ctrl</kbd> <kbd>←</kbd> / <kbd>→</kbd> / <kbd>Del</kbd> / <kbd>Backspace</kbd> | Move or delete by the word, in zsh and bash |
 | <kbd>Shift</kbd> <kbd>Enter</kbd> | New line in an agent's message, without sending it |
