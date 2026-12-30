@@ -1,5 +1,5 @@
 /** The keys of docs/LOOK.md. Every other key reaches the shell. */
-import { closeChat, closeFind, closeOverlays, copySelection, newChat, openFind, openSwitcher, pasteClipboard, reopen, select, setFontSize, step, toggleSidebar } from './actions'
+import { closeChat, closeFind, closeOverlays, copySelection, newChat, newHere, openFind, openSwitcher, pasteClipboard, reopen, select, setFontSize, step, toggleSidebar } from './actions'
 import { mates } from './groups'
 import { get, set, useView, type ActionId } from './store'
 import { FONT_SIZE } from './theme'
@@ -9,6 +9,7 @@ export const mac = window.app.platform === 'darwin'
 /** Letters the user can change. They are always held with Ctrl+Shift, or ⌘ on macOS. */
 export const ACTIONS = [
   { id: 'newChat', name: 'New chat', letter: 'n', run: () => void newChat() },
+  { id: 'newHere', name: 'New chat in this folder', letter: 'd', run: () => void newHere() },
   { id: 'switcher', name: 'Go to a chat or folder', letter: 'k', run: openSwitcher },
   { id: 'find', name: 'Find in this chat', letter: 'f', run: openFind },
   { id: 'close', name: 'Close chat', letter: 'w', run: () => closeChat(get().current) },
@@ -79,7 +80,8 @@ function shortcut(event: KeyboardEvent): (() => void) | null {
   if (!alone || event.shiftKey === mac) return null
   // Letters follow the keyboard's layout; layouts without Latin letters fall back to the key's place.
   const letter = /^[a-z]$/i.test(event.key) ? event.key.toLowerCase() : event.code.replace('Key', '').toLowerCase()
-  const action = ACTIONS.find((a) => letterOf(a.id, keys) === letter)
+  // A letter the user chose goes before the usual one of an action that came with an update.
+  const action = ACTIONS.find((a) => keys[a.id] === letter) ?? ACTIONS.find((a) => letterOf(a.id, keys) === letter)
   if (dialog) return action?.id === 'switcher' && dialog.type === 'switcher' ? closeOverlays : null
   if (action) return action.run
   // On macOS the system's own copy and paste already do this.

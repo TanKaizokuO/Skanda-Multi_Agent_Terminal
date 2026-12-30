@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Chat } from '../../shared/protocol'
 import { closeChat, folderItems, moveChat, newTab, select, terminals } from '../actions'
 import { mates, numbers } from '../groups'
+import { useKey } from '../keys'
 import { baseName } from '../paths'
 import { set, useView } from '../store'
 import { Icon } from './Icon'
@@ -17,6 +18,7 @@ export function Tabs() {
   const current = useView((v) => v.current)
   const tabs = useMemo(() => mates(core, current), [core, current])
   const same = useMemo(() => numbers(core), [core])
+  const hereKey = useKey('newHere')
   const line = useRef<HTMLElement>(null)
   useEffect(() => {
     line.current?.querySelector('.sel')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -41,7 +43,7 @@ export function Tabs() {
           <Tab key={chat.id} chat={chat} at={at} tabs={tabs} selected={chat.id === current} number={same.get(chat.id)} />
         ))}
       </nav>
-      <button type="button" className="iconbtn newtab" title={`New chat in ${name}`} aria-label={`New chat in ${name}`} onClick={() => void newTab(folder)}>
+      <button type="button" className="iconbtn newtab" title={`New chat in ${name} (${hereKey})`} aria-label={`New chat in ${name}`} onClick={() => void newTab(folder)}>
         <Icon name="plus" />
       </button>
     </>

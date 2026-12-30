@@ -18,6 +18,7 @@ The mock used browser-safe keys. The real app must not take keys that shells use
 | Action | Linux, Windows | macOS |
 |---|---|---|
 | New chat | Ctrl+Shift+N | Cmd+N |
+| New chat in the folder on screen | Ctrl+Shift+D | Cmd+D |
 | Switcher | Ctrl+Shift+K | Cmd+K |
 | Next / previous tab (chats of this folder) | Ctrl+Tab / Ctrl+Shift+Tab | same |
 | Tab 1 to 9 | Ctrl+1 to Ctrl+9 | Cmd+1 to Cmd+9 |

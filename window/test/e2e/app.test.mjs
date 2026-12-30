@@ -106,6 +106,17 @@ test('+ beside a folder opens a chat there; its name hides and shows its chats',
 
   await name.click()
   await waitFor(async () => (await nakama.locator('.row').count()) === inside + 1, 'the rows to come back')
+
+  // The key does what the + does, for the folder on screen, also when it is folded.
+  await name.click()
+  await waitFor(async () => (await nakama.locator('.row').count()) === 0, 'the rows to hide again')
+  await page.keyboard.press('Control+Shift+D')
+  await waitFor(async () => (await nakama.locator('.row').count()) === inside + 2, 'a chat from the key, and the rows shown')
+  const added = await current()
+  assert.notEqual(added, id)
+  assert.equal((await chats()).find((c) => c.id === added).cwd, folder('Nakama'))
+  await core.request('chat.close', { chat: added })
+  await waitFor(async () => (await nakama.locator('.row').count()) === inside + 1, 'the row to go')
 })
 
 test('pin and unpin by right click and by the button', async () => {
@@ -320,6 +331,8 @@ test('closing a chat where something runs asks first, and a key brings a closed 
 test('text is found in the chat on screen', async () => {
   await newChat()
   for (const word of ['apple', 'pear', 'apple']) await run(`${word} pie`)
+  // Output that comes in after the search would leave it at an earlier match.
+  await page.waitForFunction(() => /(apple: ran[^]*){2}\$\s*$/.test(window.__test.screen()))
   await page.keyboard.press('Control+Shift+F')
   const box = page.getByRole('textbox', { name: 'Find in this chat' })
   await box.fill('apple')

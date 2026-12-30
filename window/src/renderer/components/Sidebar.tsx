@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Chat } from '../../shared/protocol'
-import { closeChat, fold, folderItems, movePin, newChat, newTab, openFolder, openSwitcher, select, terminals, togglePin } from '../actions'
+import { closeChat, fold, folderItems, movePin, newChat, newIn, openFolder, openSwitcher, select, terminals, togglePin } from '../actions'
 import { groups, numbers, type Group } from '../groups'
 import { useKey } from '../keys'
 import { tilde, baseName, within } from '../paths'
@@ -63,6 +63,9 @@ let dragging: string | null = null
 function Folder({ group, current, home, same }: { group: Group; current: number | null; home: string; same: Map<number, number> }) {
   const [over, setOver] = useState(false)
   const { path, chats } = group
+  const hereKey = useKey('newHere')
+  // The key opens a chat in the folder on screen, so only that one names it.
+  const here = chats.some((c) => c.id === current)
   // Without chats there is nothing to hide.
   const folded = useView((v) => v.folded.includes(path)) && chats.length > 0
   // What a folded folder must not hide: a chat that asks, else one that is done, else one at work.
@@ -89,7 +92,7 @@ function Folder({ group, current, home, same }: { group: Group; current: number 
   return (
     <div className={`group${group.pinned ? ' pinned' : ''}${folded ? ' folded' : ''}${chats.length ? '' : ' bare'}`}>
       <div
-        className={`fhead${over ? ' dragover' : ''}${folded && chats.some((c) => c.id === current) ? ' sel' : ''}`}
+        className={`fhead${over ? ' dragover' : ''}${folded && here ? ' sel' : ''}`}
         data-folder={group.path}
         data-flip={group.path}
         draggable={group.pinned}
@@ -142,12 +145,9 @@ function Folder({ group, current, home, same }: { group: Group; current: number 
         <button
           type="button"
           className="iconbtn add"
-          title={`New chat in ${group.label}`}
+          title={`New chat in ${group.label}${here ? ` (${hereKey})` : ''}`}
           aria-label={`New chat in ${group.label}`}
-          onClick={() => {
-            fold(path, false)
-            void newTab(path)
-          }}
+          onClick={() => void newIn(path)}
         >
           <Icon name="plus" />
         </button>
