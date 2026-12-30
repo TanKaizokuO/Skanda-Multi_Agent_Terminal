@@ -1,9 +1,9 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Chat } from '../../shared/protocol'
-import { closeChat, fold, folderItems, movePin, newChat, newIn, openFolder, openSwitcher, select, terminals, togglePin } from '../actions'
-import { groups, numbers, type Group } from '../groups'
+import { closeChat, fold, folderItems, joinFolder, movePin, newChat, newIn, openFolder, openSwitcher, select, splitFolder, terminals, togglePin } from '../actions'
+import { groups, numbers, pins, whereIn, type Group } from '../groups'
 import { useKey } from '../keys'
-import { tilde, baseName, within } from '../paths'
+import { tilde } from '../paths'
 import { get, set, useView } from '../store'
 import { History } from './History'
 import { Icon } from './Icon'
@@ -60,8 +60,22 @@ export function Sidebar() {
 /** The folder being dragged; a drag only ever starts and ends in this list. */
 let dragging: string | null = null
 
+/** What a drop does: puts the folder into this one, or moves a pin before or after it. */
+type Drop = 'into' | 'before' | 'after'
+const EDGE = 8
+
+function dropOn(group: Group, event: React.DragEvent<HTMLElement>): Drop | null {
+  const { core } = get()
+  if (!core || !dragging || dragging === group.path) return null
+  // Only pins have an order of their own.
+  if (!group.pinned || !pins(core).includes(dragging)) return 'into'
+  const top = event.currentTarget.getBoundingClientRect().top
+  const bottom = event.currentTarget.lastElementChild!.getBoundingClientRect().bottom
+  return event.clientY < top + EDGE ? 'before' : event.clientY > bottom - EDGE ? 'after' : 'into'
+}
+
 function Folder({ group, current, home, same }: { group: Group; current: number | null; home: string; same: Map<number, number> }) {
-  const [over, setOver] = useState(false)
+  const [over, setOver] = useState<Drop | null>(null)
   const { path, chats } = group
   const hereKey = useKey('newHere')
   // The key opens a chat in the folder on screen, so only that one names it.
@@ -72,8 +86,9 @@ function Folder({ group, current, home, same }: { group: Group; current: number 
   const telling = folded ? (['needs', 'ready', 'working'] as const).map((s) => chats.find((c) => statusOf(c) === s)).find(Boolean) : undefined
   const menu = (event: React.MouseEvent) => {
     event.preventDefault()
-    const pins = group.pinned ? (get().core?.pinned ?? []) : []
-    const at = pins.indexOf(group.path)
+    const { core } = get()
+    const order = core ? pins(core) : []
+    const at = order.indexOf(group.path)
     set({
       details: false,
       menu: {
@@ -81,21 +96,39 @@ function Folder({ group, current, home, same }: { group: Group; current: number 
         y: event.clientY,
         items: [
           { label: 'New chat here', run: () => void openFolder(group.path) },
+          ...group.parts.map((p) => ({ label: `New chat in ${p.label}`, run: () => void openFolder(p.path) })),
+          ...group.parts.map((p) => ({ label: `Take ${p.label} out`, run: () => void splitFolder(p.path) })),
           { label: group.pinned ? 'Unpin folder' : 'Pin folder', run: () => togglePin(group.path) },
-          ...(at > 0 ? [{ label: 'Move up', run: () => movePin(group.path, pins[at - 1]!) }] : []),
-          ...(at >= 0 && at < pins.length - 1 ? [{ label: 'Move down', run: () => movePin(group.path, pins[at + 1]!) }] : []),
+          ...(at > 0 ? [{ label: 'Move up', run: () => movePin(group.path, order[at - 1]!) }] : []),
+          ...(at >= 0 && at < order.length - 1 ? [{ label: 'Move down', run: () => movePin(group.path, order[at + 1]!) }] : []),
           ...folderItems(group.path),
         ],
       },
     })
   }
   return (
-    <div className={`group${group.pinned ? ' pinned' : ''}${folded ? ' folded' : ''}${chats.length ? '' : ' bare'}`}>
+    <div
+      className={`group${group.pinned ? ' pinned' : ''}${folded ? ' folded' : ''}${chats.length ? '' : ' bare'}${over ? ` ${over}` : ''}`}
+      onDragOver={(e) => {
+        const drop = dropOn(group, e)
+        setOver(drop)
+        if (drop) e.preventDefault()
+      }}
+      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(null)}
+      onDrop={(e) => {
+        e.preventDefault()
+        const drop = dropOn(group, e)
+        setOver(null)
+        if (dragging && drop === 'into') void joinFolder(dragging, group.path)
+        else if (dragging && drop) movePin(dragging, group.path, drop === 'after')
+        dragging = null
+      }}
+    >
       <div
-        className={`fhead${over ? ' dragover' : ''}${folded && here ? ' sel' : ''}`}
+        className={`fhead${folded && here ? ' sel' : ''}`}
         data-folder={group.path}
         data-flip={group.path}
-        draggable={group.pinned}
+        draggable
         onContextMenu={menu}
         onDragStart={(e) => {
           dragging = group.path
@@ -103,18 +136,6 @@ function Folder({ group, current, home, same }: { group: Group; current: number 
           e.dataTransfer.setData('text/plain', group.label)
         }}
         onDragEnd={() => {
-          dragging = null
-        }}
-        onDragOver={(e) => {
-          if (!dragging || !group.pinned || dragging === group.path) return
-          e.preventDefault()
-          setOver(true)
-        }}
-        onDragLeave={() => setOver(false)}
-        onDrop={(e) => {
-          e.preventDefault()
-          setOver(false)
-          if (dragging) movePin(dragging, group.path)
           dragging = null
         }}
       >
@@ -153,18 +174,18 @@ function Folder({ group, current, home, same }: { group: Group; current: number 
         </button>
       </div>
       {!folded && chats.map((chat) => (
-        <Row key={chat.id} chat={chat} folder={group.path} selected={chat.id === current} home={home} number={same.get(chat.id)} />
+        <Row key={chat.id} chat={chat} group={group} selected={chat.id === current} home={home} number={same.get(chat.id)} />
       ))}
     </div>
   )
 }
 
-function Row({ chat, folder, selected, home, number }: { chat: Chat; folder: string; selected: boolean; home: string; number: number | undefined }) {
+function Row({ chat, group, selected, home, number }: { chat: Chat; group: Group; selected: boolean; home: string; number: number | undefined }) {
   const renaming = useView((v) => v.renaming?.where === 'side' && v.renaming.chat === chat.id)
   const label = statusLabel(chat)
   const name = number ? `${chat.title} ${number}` : chat.title
   const asks = chat.status === 'needs_you' || !!chat.copy?.ready
-  const inner = chat.cwd === folder ? null : within(chat.cwd, folder) ? baseName(chat.cwd, home) : tilde(chat.cwd, home)
+  const inner = whereIn(group, chat, home)
   const menu = (event: React.MouseEvent) => {
     event.preventDefault()
     set({

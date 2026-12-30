@@ -447,6 +447,42 @@ fn reordering_moves_only_the_named_chats() {
 }
 
 #[test]
+fn folders_are_put_together_by_hand_and_stay_so() {
+    let dir = Dir::new();
+    let (a, b, c) = (dir.folder("a"), dir.folder("outer/b"), dir.folder("c"));
+    let outer = dir.folder("outer");
+    let mut core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    w.ok("settings.setMainFolder", json!({"path": dir.home()}));
+    assert_eq!(w.ok("state.get", json!({}))["joined"], json!([]));
+    let itself = w.call("folder.join", json!({"path": a, "into": a}));
+    assert_eq!(itself, Err("invalid_params".into()));
+    let both = json!([{"path": b, "into": a}]);
+    let joined = w.ok("folder.join", json!({"path": b, "into": a}));
+    assert_eq!(joined["joined"], both);
+
+    // The chat keeps its real folder; a pin around it changes nothing.
+    let chat = w.chat(&b);
+    w.input(chat, &format!("{}\r", SH.nothing()));
+    w.field(chat, "untouched", json!(false));
+    w.ok("folder.pin", json!({"path": outer}));
+    assert_eq!(w.ok("state.get", json!({}))["chats"][0]["folder"], json!(b));
+    w.ok("chat.close", json!({"chat": chat, "force": true}));
+    assert_eq!(w.history(&a).len(), 1, "one history for both");
+    assert!(w.history(&c).is_empty());
+
+    w.ok("core.shutdown", json!({"force": false}));
+    assert!(core.wait().success());
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    assert_eq!(w.ok("state.get", json!({}))["joined"], both);
+    let joined = w.ok("folder.split", json!({"path": b}));
+    assert_eq!(joined["joined"], json!([]));
+    assert!(w.history(&a).is_empty());
+    assert_eq!(w.history(&b).len(), 1);
+}
+
+#[test]
 fn pins_and_open_chats_survive_a_restart() {
     let dir = Dir::new();
     let (a, b) = (dir.folder("a"), dir.folder("b"));

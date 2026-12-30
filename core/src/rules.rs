@@ -1,6 +1,15 @@
 //! The rules of SPEC.md 3 to 8. No I/O here.
 
 use crate::agent;
+use serde::Serialize;
+
+/// A folder that the user has put into another one, to have both as one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Join {
+    pub path: String,
+    pub into: String,
+}
+
 /// Whose path rules apply. All three are built everywhere, so that each is
 /// tested on every system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,6 +152,50 @@ impl Paths {
         open.iter()
             .find(|o| self.same(folder, o))
             .map_or_else(|| folder.to_owned(), |o| (*o).to_owned())
+    }
+
+    /// `folder` as a join names it. Such a folder is listed as itself, so that
+    /// a later pin around it does not take apart what the user put together.
+    pub fn named(self, folder: &str, joined: &[Join]) -> Option<String> {
+        let mut names = joined.iter().flat_map(|j| [&j.path, &j.into]);
+        names.find(|p| self.same(folder, p)).cloned()
+    }
+
+    /// The joins after `path` was put into `into`. They stay one deep: what was
+    /// in `path` moves along. `None` when both are one already.
+    pub fn join(self, joined: &[Join], path: &str, into: &str) -> Option<Vec<Join>> {
+        let host = joined.iter().find(|j| self.same(&j.path, into));
+        let into = host.map_or(into, |j| &j.into);
+        if self.same(path, into) {
+            return None;
+        }
+        let mut next = self.split_off(joined, path);
+        for join in &mut next {
+            if self.same(&join.into, path) {
+                into.clone_into(&mut join.into);
+            }
+        }
+        next.push(Join {
+            path: path.to_owned(),
+            into: into.to_owned(),
+        });
+        Some(next)
+    }
+
+    /// The joins after `path` was taken out again.
+    pub fn split_off(self, joined: &[Join], path: &str) -> Vec<Join> {
+        let stay = joined.iter().filter(|j| !self.same(&j.path, path));
+        stay.cloned().collect()
+    }
+
+    /// `folder` and all that is one with it.
+    pub fn together(self, folder: &str, joined: &[Join]) -> Vec<String> {
+        let host = joined.iter().find(|j| self.same(&j.path, folder));
+        let host = host.map_or(folder, |j| &j.into);
+        let parts = joined.iter().filter(|j| self.same(&j.into, host));
+        std::iter::once(host.to_owned())
+            .chain(parts.map(|j| j.path.clone()))
+            .collect()
     }
 
     /// The shell to show instead of opening another one in `folder`:
@@ -441,6 +494,40 @@ mod tests {
         assert_eq!(on_exit(false, 1, true), ExitAction::Close);
         assert_eq!(on_exit(false, 1, false), ExitAction::Keep);
         assert_eq!(on_exit(true, 1, true), ExitAction::Keep);
+    }
+
+    #[test]
+    fn folders_put_together_stay_one_deep() {
+        let of = |pairs: &[(&str, &str)]| -> Vec<Join> {
+            let join = |&(path, into): &(&str, &str)| Join {
+                path: path.into(),
+                into: into.into(),
+            };
+            pairs.iter().map(join).collect()
+        };
+        let one = Unix.join(&[], "/b", "/a").unwrap();
+        assert_eq!(one, of(&[("/b", "/a")]));
+        assert_eq!(Unix.join(&one, "/b", "/a").unwrap(), one, "twice");
+        assert_eq!(Unix.join(&one, "/a", "/a"), None);
+        assert_eq!(Unix.join(&one, "/a", "/b"), None, "no circle");
+        let host = of(&[("/b", "/a"), ("/c", "/a")]);
+        assert_eq!(Unix.join(&one, "/c", "/b").unwrap(), host, "into a part");
+        let moved = of(&[("/b", "/c"), ("/a", "/c")]);
+        assert_eq!(Unix.join(&one, "/a", "/c").unwrap(), moved, "with parts");
+        let other = of(&[("/b", "/c")]);
+        assert_eq!(Unix.join(&one, "/b", "/c").unwrap(), other, "elsewhere");
+
+        assert_eq!(Unix.together("/b", &host), ["/a", "/b", "/c"]);
+        assert_eq!(Unix.together("/a", &host), ["/a", "/b", "/c"]);
+        assert_eq!(Unix.together("/b/src", &host), ["/b/src"]);
+        assert_eq!(Unix.split_off(&host, "/b"), of(&[("/c", "/a")]));
+        assert_eq!(Unix.split_off(&host, "/a"), host);
+
+        assert_eq!(Unix.named("/b", &one).as_deref(), Some("/b"));
+        assert_eq!(Unix.named("/a", &one).as_deref(), Some("/a"));
+        assert_eq!(Unix.named("/b/src", &one), None);
+        assert_eq!(Mac.named("/B", &one).as_deref(), Some("/b"));
+        assert_eq!(Mac.join(&one, "/A", "/b"), None);
     }
 
     #[test]

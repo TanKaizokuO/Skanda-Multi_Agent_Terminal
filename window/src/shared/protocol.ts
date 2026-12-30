@@ -29,12 +29,17 @@ export type HistoryItem = {
   command?: string | null
 }
 
-export type State = { mainFolder: string | null; pinned: string[]; chats: Chat[]; home: string }
+/** A folder that the user has put into another one, to have both as one. */
+export type Join = { path: string; into: string }
+
+/** `joined` is missing from a core older than it, which may still be running. */
+export type State = { mainFolder: string | null; pinned: string[]; joined?: Join[]; chats: Chat[]; home: string }
 
 export type CoreEvent =
   | { event: 'chat.updated'; data: { chat: Chat } }
   | { event: 'chat.removed'; data: { chat: number } }
   | { event: 'pinned.updated'; data: { pinned: string[] } }
+  | { event: 'joined.updated'; data: { joined: Join[] } }
   | { event: 'history.changed'; data: Record<string, never> }
 
 /** Requests the page may make. `hello` and `core.shutdown` belong to the main process. */
@@ -54,6 +59,8 @@ export type Requests = {
   'folder.pin': [{ path: string }, { pinned: string[] }]
   'folder.unpin': [{ path: string }, { pinned: string[] }]
   'folder.reorder': [{ pinned: string[] }, { pinned: string[] }]
+  'folder.join': [Join, { joined: Join[] }]
+  'folder.split': [{ path: string }, { joined: Join[] }]
   'history.list': [{ folder: string; query?: string; limit?: number }, HistoryItem[]]
   'history.open': [{ key: string; cols: number; rows: number }, Chat]
   'copy.keep': [{ chat: number; mark?: boolean }, Chat]

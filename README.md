@@ -93,6 +93,7 @@ which draws the window, does not run there.
 
 A new chat is a plain terminal in your main folder. Go to a folder with `cd`, and the chat moves under that folder in
 the sidebar. Your other chats stay where they are. Only a folder you pin also gathers the chats of the folders inside it.
+To have two folders as one, drag the name of one onto the other; right-click the name to take it out again.
 The tabs at the top are the open chats of the folder on screen. The history at the bottom follows that chat.
 
 <table>

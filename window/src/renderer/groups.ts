@@ -1,20 +1,45 @@
-/** How the sidebar lays out what the core says. The core decides where a chat is listed. */
+/** How the sidebar lays out what the core says. The core decides which folder a chat belongs to, and which folders are one. */
 import type { Chat, State } from '../shared/protocol'
-import { baseName } from './paths'
+import { baseName, tilde, within } from './paths'
 
-export type Group = { path: string; pinned: boolean; label: string; chats: Chat[] }
+export type Folder = { path: string; label: string }
+/** `parts` are the folders the user has put into this one. */
+export type Group = Folder & { pinned: boolean; parts: Folder[]; chats: Chat[] }
 
 const place = (chat: Chat): number => chat.order ?? chat.id
 
+/** The folder that `folder` is shown under: the one it was put into, else itself. */
+export const shownIn = (state: State, folder: string): string => state.joined?.find((j) => j.path === folder)?.into ?? folder
+
+/** The pins with a place of their own in the sidebar. */
+export const pins = (state: State): string[] => state.pinned.filter((path) => shownIn(state, path) === path)
+
 export function groups(state: State): Group[] {
-  const map = new Map<string, Chat[]>(state.pinned.map((path) => [path, []]))
+  const map = new Map<string, Chat[]>(pins(state).map((path) => [path, []]))
   for (const chat of [...state.chats].sort((a, b) => place(a) - place(b))) {
-    const list = map.get(chat.folder)
+    const folder = shownIn(state, chat.folder)
+    const list = map.get(folder)
     if (list) list.push(chat)
-    else map.set(chat.folder, [chat])
+    else map.set(folder, [chat])
   }
   const pinned = new Set(state.pinned)
-  return [...map].map(([path, chats]) => ({ path, chats, pinned: pinned.has(path), label: label(path, [...map.keys()], state.home) }))
+  const joined = state.joined ?? []
+  const listed = [...map.keys(), ...joined.filter((j) => map.has(j.into)).map((j) => j.path)]
+  const named = (path: string): Folder => ({ path, label: label(path, listed, state.home) })
+  return [...map].map(([path, chats]) => ({
+    ...named(path),
+    chats,
+    pinned: pinned.has(path),
+    parts: joined.filter((j) => j.into === path).map((j) => named(j.path)),
+  }))
+}
+
+/** The small text beside a chat: where it is, when that is not the folder it is listed under. */
+export function whereIn(group: Group, { folder, cwd }: Chat, home: string): string | null {
+  if (cwd === group.path) return null
+  const part = group.parts.find((p) => p.path === folder)
+  if (part && within(cwd, folder)) return part.label + cwd.slice(folder.length)
+  return within(cwd, group.path) ? baseName(cwd, home) : tilde(cwd, home)
 }
 
 /** The folder's own name; with its parent's too when another listed folder has the same name. */
@@ -35,8 +60,7 @@ export function recent(state: State, shown: number[]): Chat[] {
 
 /** The chats listed in the same folder as `id`, itself included: the tabs. */
 export function mates(state: State, id: number | null): Chat[] {
-  const folder = state.chats.find((c) => c.id === id)?.folder
-  return ordered(state).filter((c) => c.folder === folder)
+  return groups(state).find((g) => g.chats.some((c) => c.id === id))?.chats ?? []
 }
 
 /**
@@ -46,7 +70,7 @@ export function mates(state: State, id: number | null): Chat[] {
 export function numbers(state: State): Map<number, number> {
   const same = new Map<string, number[]>()
   for (const { id, folder, title } of [...state.chats].sort((a, b) => a.id - b.id)) {
-    const key = `${folder}\0${title}`
+    const key = `${shownIn(state, folder)}\0${title}`
     same.set(key, [...(same.get(key) ?? []), id])
   }
   return new Map([...same.values()].filter((ids) => ids.length > 1).flatMap((ids) => ids.map((id, i) => [id, i + 1] as const)))
@@ -70,12 +94,12 @@ export function neighbour(state: State, id: number): number | null {
   return next?.id ?? null
 }
 
-/** The list with `from` moved next to `to`: after it when moving down, before it when moving up. */
-export function moved<T>(pinned: T[], from: T, to: T): T[] {
+/** The list with `from` moved next to `to`: unless said, after it when moving down, before it when moving up. */
+export function moved<T>(pinned: T[], from: T, to: T, after = pinned.indexOf(from) < pinned.indexOf(to)): T[] {
   const a = pinned.indexOf(from)
   const b = pinned.indexOf(to)
   if (a < 0 || b < 0 || a === b) return pinned
   const next = pinned.filter((p) => p !== from)
-  next.splice(next.indexOf(to) + (a < b ? 1 : 0), 0, from)
+  next.splice(next.indexOf(to) + (after ? 1 : 0), 0, from)
   return next
 }

@@ -20,7 +20,8 @@ type Chat = { id: number; order: number /* place in the list; the id until moved
   status: 'shell' | 'working' | 'needs_you' | 'idle' | 'finished' | 'exited';
   untouched: boolean; copy: null | { filesChanged: number; ready: boolean }; createdAt: number; lastUsedAt: number }
 type HistoryItem = { key: string; title: string; folder: string; agent: string | null; closedAt: number; outside: boolean }
-type State = { mainFolder: string | null; pinned: string[]; chats: Chat[]; home: string }
+type Join = { path: string; into: string } /* `path` is shown as part of `into`; never more than one deep */
+type State = { mainFolder: string | null; pinned: string[]; joined: Join[]; chats: Chat[]; home: string }
 ```
 Paths are absolute. Times are Unix milliseconds.
 
@@ -41,7 +42,9 @@ Paths are absolute. Times are Unix milliseconds.
 | `chat.close` | `{chat, force?}` | refuses with `busy` when something runs in it and `force` is not true |
 | `folder.pin` / `folder.unpin` | `{path}` | `{pinned}` |
 | `folder.reorder` | `{pinned}` | `{pinned}` |
-| `history.list` | `{folder, query?, limit?}` | `HistoryItem[]`, newest first. An item found only by a command that ran in it carries that `command` |
+| `folder.join` | `{path, into}` | `{joined}`; what was in `path` moves along. A chat's `folder` stays the real one |
+| `folder.split` | `{path}` | `{joined}` |
+| `history.list` | `{folder, query?, limit?}` | `HistoryItem[]`, newest first, from every folder that is one with `folder`. An item found only by a command that ran in it carries that `command` |
 | `history.open` | `{key, cols, rows}` | `Chat` |
 | `copy.keep` | `{chat, mark?}` | `Chat`; `conflict` with one file per line, and nothing changed, when both sides changed the same lines and `mark` is not true |
 | `copy.discard` | `{chat}` | `Chat` |
@@ -64,6 +67,6 @@ The shell integration starts Claude Code with `--settings <data folder>/shell/cl
 `history.open` of a chat with an `agent` types the command that brings its conversation back. At its start the core opens every used chat of the last run again, and does the same for agents that were running.
 
 ## Events
-`chat.updated {chat: Chat}`, `chat.removed {chat: id}`, `pinned.updated {pinned}`, `history.changed {}`.
+`chat.updated {chat: Chat}`, `chat.removed {chat: id}`, `pinned.updated {pinned}`, `joined.updated {joined}`, `history.changed {}`.
 
 Several windows may connect. Events go to all; output goes only to attached ones. A slow window must never block a shell or another window.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { notice } from '../../src/main/attention'
 import { checkRequest } from '../../src/main/validate'
-import { groups, mates, moved, neighbour, numbers, recent, reordered } from '../../src/renderer/groups'
+import { groups, mates, moved, neighbour, numbers, pins, recent, reordered, shownIn, whereIn } from '../../src/renderer/groups'
 import { cleanPaste, pastedLines } from '../../src/renderer/paste'
 import { age, baseName, tilde, within } from '../../src/renderer/paths'
 import { DARK, LIGHT } from '../../src/renderer/theme'
@@ -43,6 +43,37 @@ describe('sidebar layout', () => {
     expect(moved(['a', 'b', 'c'], 'a', 'c')).toEqual(['b', 'c', 'a'])
     expect(moved(['a', 'b', 'c'], 'c', 'a')).toEqual(['c', 'a', 'b'])
     expect(moved(['a', 'b'], 'x', 'a')).toEqual(['a', 'b'])
+    expect(moved(['a', 'b', 'c'], 'a', 'c', false)).toEqual(['b', 'a', 'c'])
+    expect(moved(['a', 'b', 'c'], 'c', 'a', true)).toEqual(['a', 'c', 'b'])
+  })
+})
+
+describe('folders put together', () => {
+  const chats = [
+    chat(1, '/h/p/a', { title: 'Claude' }), chat(2, '/h/p/b', { title: 'Claude' }),
+    chat(3, '/h/p/b', { cwd: '/h/p/b/src' }), chat(4, '/h/p/c'),
+  ]
+  const one: State = { ...state, pinned: ['/h/p/b', '/h/p/c'], joined: [{ path: '/h/p/b', into: '/h/p/a' }], chats }
+
+  it('are one group, one line of tabs and one count of equal names', () => {
+    expect(groups(one).map((g) => [g.label, g.pinned, g.parts.map((p) => p.label), g.chats.map((c) => c.id)])).toEqual([
+      ['c', true, [], [4]],
+      ['a', false, ['b'], [1, 2, 3]],
+    ])
+    expect(pins(one)).toEqual(['/h/p/c'])
+    expect(mates(one, 2).map((c) => c.id)).toEqual([1, 2, 3])
+    expect([...numbers(one)]).toEqual([[1, 1], [2, 2]])
+    expect([shownIn(one, '/h/p/b'), shownIn(one, '/h/p/c')]).toEqual(['/h/p/a', '/h/p/c'])
+  })
+  it('say beside a chat which folder it is in', () => {
+    const group = groups(one)[1]!
+    expect(chats.slice(0, 3).map((c) => whereIn(group, c, '/h'))).toEqual([null, 'b', 'b/src'])
+    expect(whereIn(group, chat(5, '/h/p/a', { cwd: '/h/p/a/deep/in' }), '/h')).toBe('in')
+    expect(whereIn(group, chat(6, '/h/p/a', { cwd: '/h/x' }), '/h')).toBe('~/x')
+  })
+  it('come apart with their pin and place kept, and need nothing from an older core', () => {
+    const { joined: _, ...older } = one
+    expect(groups(older).map((g) => [g.label, g.chats.map((c) => c.id)])).toEqual([['b', [2, 3]], ['c', [4]], ['a', [1]]])
   })
 })
 

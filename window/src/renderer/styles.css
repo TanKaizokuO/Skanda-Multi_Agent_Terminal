@@ -108,7 +108,9 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 .pinned .fg svg { fill: currentColor; stroke-width: 1.2; }
 .fhead .iconbtn, .row .iconbtn { opacity: 0; }
 .fhead:hover .iconbtn, .fhead:focus-within .iconbtn, .row:hover .iconbtn, .row:focus-within .iconbtn, .bare .iconbtn.add { opacity: 1; }
-.fhead.dragover { box-shadow: 0 -2px 0 var(--amber-fill); }
+.group.before { box-shadow: inset 0 2px 0 var(--amber-fill); }
+.group.after { box-shadow: 0 2px 0 var(--amber-fill); }
+.group.into { border-radius: 8px; background: var(--hover); outline: 1.5px solid var(--amber-fill); outline-offset: -1.5px; }
 .row { display: flex; align-items: center; border-radius: 9px; gap: 2px; padding-right: 3px; margin-bottom: 1px; border: 1px solid transparent; position: relative; }
 .row:hover { background: var(--hover); }
 .row:active { background: var(--press); }
