@@ -1,6 +1,7 @@
-//! SQLite: settings, pins, open chats, history and commands. No output is stored.
+//! SQLite: settings, pins, joined folders, open chats, history and commands. No output is stored.
 
 use crate::copy::Copy;
+use crate::rules::Join;
 use rusqlite::{Connection, OptionalExtension, Result, params};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -53,6 +54,7 @@ PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
 CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS pins (position INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS joined (position INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, host TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS chats (key TEXT PRIMARY KEY, title TEXT NOT NULL, title_set INTEGER NOT NULL,
   folder TEXT NOT NULL, touched INTEGER NOT NULL, created_at INTEGER NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS history (key TEXT PRIMARY KEY, title TEXT NOT NULL, title_set INTEGER NOT NULL,
@@ -129,6 +131,31 @@ impl Store {
         tx.execute("DELETE FROM pins", [])?;
         for (i, path) in pins.iter().enumerate() {
             tx.execute("INSERT INTO pins VALUES (?1, ?2)", params![i as i64, path])?;
+        }
+        tx.commit()
+    }
+
+    pub fn joined(&self) -> Result<Vec<Join>> {
+        let mut q = self
+            .db
+            .prepare("SELECT path, host FROM joined ORDER BY position")?;
+        q.query_map([], |r| {
+            Ok(Join {
+                path: r.get(0)?,
+                into: r.get(1)?,
+            })
+        })?
+        .collect()
+    }
+
+    pub fn set_joined(&mut self, joined: &[Join]) -> Result<()> {
+        let tx = self.db.transaction()?;
+        tx.execute("DELETE FROM joined", [])?;
+        for (i, join) in joined.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO joined VALUES (?1, ?2, ?3)",
+                params![i as i64, join.path, join.into],
+            )?;
         }
         tx.commit()
     }

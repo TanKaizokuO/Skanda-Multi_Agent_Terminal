@@ -4,7 +4,7 @@ use crate::agent::{self, Agent, Status};
 use crate::client::Client;
 use crate::copy::{self, Copy, Kept};
 use crate::proto::{Error, event, json_frame, output_frame};
-use crate::rules::PATHS;
+use crate::rules::{Join, PATHS};
 use crate::shell::Pty;
 use crate::store::{More, Record, Store};
 use crate::term::{Replay, Report, Scanner, report};
@@ -134,6 +134,7 @@ struct State {
     last_client: u64,
     main_folder: Option<String>,
     pinned: Vec<String>,
+    joined: Vec<Join>,
     home: String,
     hostname: String,
     scripts: PathBuf,
@@ -240,7 +241,7 @@ impl State {
     fn view(&self) -> Value {
         let chats: Vec<Info> = self.chats.iter().map(|(&id, c)| c.info(id)).collect();
         json!({
-            "mainFolder": self.main_folder, "pinned": self.pinned,
+            "mainFolder": self.main_folder, "pinned": self.pinned, "joined": self.joined,
             "chats": chats, "home": self.home,
         })
     }
@@ -269,7 +270,10 @@ impl State {
         let open: Vec<&str> = open.iter().map(String::as_str).collect();
         for chat in self.chats.values_mut() {
             let main = self.main_folder.as_deref();
-            chat.listed = PATHS.listing(chat.record.home(), main, &self.pinned, &open);
+            let home = chat.record.home();
+            chat.listed = PATHS
+                .named(home, &self.joined)
+                .unwrap_or_else(|| PATHS.listing(home, main, &self.pinned, &open));
         }
     }
 
@@ -698,6 +702,7 @@ impl State {
                 Ok(json!({}))
             }
             "folder.pin" | "folder.unpin" | "folder.reorder" => self.pin(method, p),
+            "folder.join" | "folder.split" => self.join(method, p),
             "history.list" => self.history(p),
             "history.open" => {
                 let (key, size) = (text(p, "key")?, size(p)?);
@@ -754,8 +759,27 @@ impl State {
         Ok(json!({ "pinned": self.pinned }))
     }
 
+    /// Puts a folder into another one, or takes it out. Only ever by hand.
+    fn join(&mut self, method: &str, p: &Value) -> Result<Value, Error> {
+        let folder = path(p, "path")?;
+        let joined = if method == "folder.join" {
+            PATHS
+                .join(&self.joined, &folder, &path(p, "into")?)
+                .ok_or_else(|| Error::invalid("a folder cannot be put into itself"))?
+        } else {
+            PATHS.split_off(&self.joined, &folder)
+        };
+        if joined != self.joined {
+            self.store.set_joined(&joined)?;
+            self.joined = joined;
+            self.events
+                .push(event("joined.updated", json!({ "joined": self.joined })));
+        }
+        Ok(json!({ "joined": self.joined }))
+    }
+
     fn history(&mut self, p: &Value) -> Result<Value, Error> {
-        let scope = path(p, "folder")?;
+        let scopes = PATHS.together(&path(p, "folder")?, &self.joined);
         let query = if p["query"].is_null() {
             ""
         } else {
@@ -778,8 +802,10 @@ impl State {
             .history()?
             .into_iter()
             .filter_map(|r| {
-                let listed =
-                    |query| PATHS.in_history(r.home(), &r.title, &scope, query, &self.home);
+                let listed = |query| {
+                    let mut scopes = scopes.iter();
+                    scopes.any(|s| PATHS.in_history(r.home(), &r.title, s, query, &self.home))
+                };
                 if listed(query) {
                     return Some((r, None));
                 }
@@ -803,6 +829,7 @@ impl Hub {
         let mut state = State {
             main_folder: store.main_folder()?,
             pinned: store.pins()?,
+            joined: store.joined()?,
             store,
             chats: BTreeMap::new(),
             clients: BTreeMap::new(),

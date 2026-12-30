@@ -137,13 +137,45 @@ test('pin and unpin by right click and by the button', async () => {
 test('pins are reordered by dragging and from the menu', async () => {
   for (const path of [folder('PayFlow'), folder('2048_Game'), folder('Nakama')]) await core.request('folder.pin', { path })
   await waitFor(async () => (await headOrder()).length === 3, 'three pins')
-  await head(folder('Nakama')).dragTo(head(folder('PayFlow')))
+  // At the edge of a pin; its middle would put the folder into it.
+  await head(folder('Nakama')).dragTo(head(folder('PayFlow')), { targetPosition: { x: 40, y: 3 } })
   await waitFor(async () => (await headOrder())[0] === folder('Nakama'), 'the dragged pin first')
   assert.deepEqual((await core.request('state.get')).pinned, [folder('Nakama'), folder('PayFlow'), folder('2048_Game')])
   await head(folder('Nakama')).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Move down' }).click()
   await waitFor(async () => (await headOrder())[1] === folder('Nakama'), 'moved down')
   assert.deepEqual((await core.request('state.get')).pinned, [folder('PayFlow'), folder('Nakama'), folder('2048_Game')])
+})
+
+test('a folder dragged onto another one becomes part of it, until it is taken out', async () => {
+  const [a, b] = [folder('PayFlow'), folder('Nakama')]
+  const group = page.locator('#side .group', { has: page.locator(`.fhead[data-folder="${a}"]`) })
+  const pinned = (await core.request('state.get')).pinned
+  const before = (await chats()).filter((c) => c.folder === b).length
+  assert.ok(before > 0)
+  await head(b).dragTo(head(a))
+  await head(b).waitFor({ state: 'detached' })
+  assert.deepEqual((await core.request('state.get')).joined, [{ path: b, into: a }])
+  await waitFor(async () => (await group.locator('.row').count()) === before, 'the chats under the other folder')
+  await group.locator('.row .in', { hasText: 'Nakama' }).first().waitFor()
+  await page.locator('.toast', { hasText: 'Nakama is now part of PayFlow' }).waitFor()
+
+  // One line of tabs, and the key opens the new chat in the folder that took the other one in.
+  await group.locator('.row .open').first().click()
+  await page.keyboard.press('Control+Shift+D')
+  await waitFor(async () => (await group.locator('.row').count()) === before + 1, 'a new chat')
+  const added = await current()
+  assert.equal((await chats()).find((c) => c.id === added).cwd, a)
+  assert.equal(await page.locator('.tab').count(), before + 1)
+  await core.request('chat.close', { chat: added })
+
+  await head(a).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'New chat in Nakama' }).waitFor()
+  await page.getByRole('menuitem', { name: 'Take Nakama out' }).click()
+  await head(b).waitFor()
+  await waitFor(async () => (await group.locator('.row').count()) === 0, 'its chats to go back')
+  const after = await core.request('state.get')
+  assert.deepEqual([after.joined, after.pinned], [[], pinned], 'everything as before')
 })
 
 test('rename from the sidebar and from the top line', async () => {

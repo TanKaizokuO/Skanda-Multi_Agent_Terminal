@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Chat } from '../../shared/protocol'
 import { closeChat, folderItems, moveChat, newTab, select, terminals } from '../actions'
-import { mates, numbers } from '../groups'
+import { mates, numbers, shownIn } from '../groups'
 import { useKey } from '../keys'
 import { baseName } from '../paths'
 import { set, useView } from '../store'
@@ -23,7 +23,7 @@ export function Tabs() {
   useEffect(() => {
     line.current?.querySelector('.sel')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [current, tabs.length])
-  const folder = tabs[0]?.folder
+  const folder = tabs[0] && shownIn(core, tabs[0].folder)
   if (!folder) return null
   const name = baseName(folder, core.home)
   return (

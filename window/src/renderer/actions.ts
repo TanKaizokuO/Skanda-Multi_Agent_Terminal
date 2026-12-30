@@ -1,8 +1,9 @@
 /** Everything the user can do, and what the window does with what the core says. */
 import type { AppEvent, Connection, Theme } from '../shared/bridge'
-import type { Chat, Method, Requests, State } from '../shared/protocol'
-import { mates, moved, neighbour, recent, reordered } from './groups'
+import type { Chat, Join, Method, Requests, State } from '../shared/protocol'
+import { mates, moved, neighbour, recent, reordered, shownIn } from './groups'
 import { cleanPaste, pastedLines } from './paste'
+import { baseName } from './paths'
 import { get, set, type MenuItem } from './store'
 import { Terminals } from './terminals'
 
@@ -69,9 +70,9 @@ export function select(id: number | null): void {
 }
 
 let asked = 0
-/** The folder whose history is shown: the one of the chat on screen. */
+/** The folder whose history is shown: the one of the chat on screen. Folders put together have one history. */
 export const scope = (core: State, current: number | null): string =>
-  core.chats.find((c) => c.id === current)?.cwd ?? core.mainFolder ?? core.home
+  shownIn(core, core.chats.find((c) => c.id === current)?.cwd ?? core.mainFolder ?? core.home)
 
 export async function loadHistory(): Promise<void> {
   const { core, current, query } = get()
@@ -137,6 +138,10 @@ function onEvent(event: AppEvent): void {
     case 'pinned.updated':
       if (core) set({ core: { ...core, pinned: event.data.pinned } })
       break
+    case 'joined.updated':
+      if (core) set({ core: { ...core, joined: event.data.joined } })
+      void loadHistory()
+      break
     case 'history.changed':
       void loadHistory()
       break
@@ -186,8 +191,9 @@ export function newIn(folder: string): Promise<void> {
 
 /** The same for the folder on screen. */
 export function newHere(): Promise<void> {
-  const folder = chatById(get().current)?.folder
-  return folder ? newIn(folder) : newChat()
+  const { core } = get()
+  const chat = chatById(get().current)
+  return core && chat ? newIn(shownIn(core, chat.folder)) : newChat()
 }
 
 export const openFolder = async (path: string): Promise<void> =>
@@ -195,7 +201,8 @@ export const openFolder = async (path: string): Promise<void> =>
 
 /** Goes to the chat last used in a folder; opens one only when it has none. */
 export async function goToFolder(path: string): Promise<void> {
-  const chat = recentChats().find((c) => c.folder === path)
+  const { core } = get()
+  const chat = recentChats().find((c) => c.folder === path || (core && shownIn(core, c.folder) === path))
   if (chat) select(chat.id)
   else await openFolder(path)
 }
@@ -292,10 +299,34 @@ export function togglePin(path: string): void {
   void call(pinned ? 'folder.unpin' : 'folder.pin', { path })
 }
 
-export function movePin(from: string, to: string): void {
+/** Puts `path` and all that is in it into `into`, to have them as one. The folders on disk stay as they are. */
+export async function joinFolder(path: string, into: string): Promise<void> {
+  const reply = await app.request('folder.join', { path, into })
+  if (reply.ok) {
+    showJoined(reply.result.joined)
+    const home = get().core?.home
+    const name = baseName(into, home)
+    toast(`${baseName(path, home)} is now part of ${name}. Right-click ${name} to take it out.`)
+  } else if (reply.code === 'unknown_method') {
+    toast('An older Skanda still runs in the background. Restart the computer to combine folders.')
+  } else if (reply.code !== 'disconnected') toast(sentence(reply.message))
+}
+
+export async function splitFolder(path: string): Promise<void> {
+  const reply = await call('folder.split', { path })
+  if (reply) showJoined(reply.joined)
+}
+
+function showJoined(joined: Join[]): void {
+  const { core } = get()
+  if (core) set({ core: { ...core, joined } })
+}
+
+/** Without `after`, a pin that moves down goes after `to`, and one that moves up before it. */
+export function movePin(from: string, to: string, after?: boolean): void {
   const core = get().core
   if (!core) return
-  const next = moved(core.pinned, from, to)
+  const next = moved(core.pinned, from, to, after)
   if (next === core.pinned) return
   // Shown at once; the core's answer is the same order, or puts it back.
   set({ core: { ...core, pinned: next } })

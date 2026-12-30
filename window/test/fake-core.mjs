@@ -25,7 +25,7 @@ chmodSync(dirname(socketPath), 0o700)
 
 const store = join(dataDir, 'fake.json')
 const saved = existsSync(store) ? JSON.parse(readFileSync(store, 'utf8')) : {}
-const state = { mainFolder: saved.mainFolder ?? null, pinned: saved.pinned ?? [], history: saved.history ?? [] }
+const state = { mainFolder: saved.mainFolder ?? null, pinned: saved.pinned ?? [], joined: saved.joined ?? [], history: saved.history ?? [] }
 const save = () => writeFileSync(store, JSON.stringify(state))
 
 const chats = new Map()
@@ -51,12 +51,12 @@ const emit = (event, data) => {
 }
 
 const within = (p, root) => p === root || p.startsWith(root === '/' ? '/' : root + '/')
-const listing = (cwd) => state.pinned.filter((p) => within(cwd, p)).sort((a, b) => b.length - a.length)[0] ?? cwd
+const listing = (cwd) => state.joined.flatMap((j) => [j.path, j.into]).find((p) => p === cwd) ?? state.pinned.filter((p) => within(cwd, p)).sort((a, b) => b.length - a.length)[0] ?? cwd
 const view = (c) => ({
   id: c.id, order: c.order, key: c.key, title: c.title, titleSet: c.titleSet, folder: c.agent ? c.home : listing(c.cwd), cwd: c.cwd,
   agent: c.agent, status: c.status, untouched: c.untouched, copy: c.copy, createdAt: c.createdAt, lastUsedAt: c.lastUsedAt,
 })
-const fullState = () => ({ mainFolder: state.mainFolder, pinned: state.pinned, chats: [...chats.values()].map(view), home: homedir() })
+const fullState = () => ({ mainFolder: state.mainFolder, pinned: state.pinned, joined: state.joined, chats: [...chats.values()].map(view), home: homedir() })
 const changed = (c) => emit('chat.updated', { chat: view(c) })
 
 class Refused extends Error {
@@ -239,10 +239,19 @@ const methods = {
   'folder.pin': (p) => pins([...state.pinned.filter((x) => x !== p.path), folderThere(p.path)]),
   'folder.unpin': (p) => pins(state.pinned.filter((x) => x !== p.path)),
   'folder.reorder': (p) => pins(p.pinned),
+  'folder.join': (p) => {
+    const into = state.joined.find((j) => j.path === p.into)?.into ?? p.into
+    if (into === p.path) throw new Refused('invalid_params', 'a folder cannot be put into itself')
+    const others = state.joined.filter((j) => j.path !== p.path).map((j) => (j.into === p.path ? { ...j, into } : j))
+    return joined([...others, { path: p.path, into }])
+  },
+  'folder.split': (p) => joined(state.joined.filter((j) => j.path !== p.path)),
   'history.list': (p) => {
+    const host = state.joined.find((j) => j.path === p.folder)?.into ?? p.folder
+    const scopes = [host, ...state.joined.filter((j) => j.into === host).map((j) => j.path)]
     const q = (p.query ?? '').toLowerCase()
     return state.history
-      .filter((h) => within(h.folder, p.folder))
+      .filter((h) => scopes.some((s) => within(h.folder, s)))
       .map((h) => ({ ...h, command: `${h.title} ${h.folder}`.toLowerCase().includes(q) ? null : h.commands?.find((c) => c.toLowerCase().includes(q)) }))
       .filter((h) => h.command !== undefined)
       .slice(0, p.limit ?? 200)
@@ -292,6 +301,14 @@ function pins(next) {
   emit('pinned.updated', { pinned: next })
   for (const c of chats.values()) changed(c)
   return { pinned: next }
+}
+
+function joined(next) {
+  state.joined = next
+  save()
+  emit('joined.updated', { joined: next })
+  for (const c of chats.values()) changed(c)
+  return { joined: next }
 }
 
 function finishCopy(id) {
