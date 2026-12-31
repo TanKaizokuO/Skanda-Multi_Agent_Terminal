@@ -42,6 +42,13 @@ export function whereIn(group: Group, { folder, cwd }: Chat, home: string): stri
   return within(cwd, group.path) ? baseName(cwd, home) : tilde(cwd, home)
 }
 
+/** The folder `chat` came with, when the user has put that one into the folder it is listed under. */
+export function partOf(state: State, chat: Chat): { part: Folder; into: Folder } | null {
+  const group = groups(state).find((g) => g.chats.some((c) => c.id === chat.id))
+  const part = group?.parts.find((p) => p.path === chat.folder)
+  return group && part ? { part, into: group } : null
+}
+
 /** The folder's own name; with its parent's too when another listed folder has the same name. */
 function label(path: string, listed: string[], home: string): string {
   const name = baseName(path, home)

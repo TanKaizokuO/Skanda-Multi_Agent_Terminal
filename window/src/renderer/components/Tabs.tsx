@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Chat } from '../../shared/protocol'
-import { closeChat, folderItems, moveChat, newTab, select, terminals } from '../actions'
+import { closeChat, folderItems, moveChat, newTab, select, splitItems, terminals } from '../actions'
 import { mates, numbers, shownIn } from '../groups'
 import { useKey } from '../keys'
 import { baseName } from '../paths'
@@ -74,6 +74,7 @@ function Tab({ chat, at, tabs, selected, number }: { chat: Chat; at: number; tab
               { label: 'Rename', run: rename },
               ...(left ? [{ label: 'Move left', run: () => moveChat(chat.id, left.id) }] : []),
               ...(right ? [{ label: 'Move right', run: () => moveChat(chat.id, right.id) }] : []),
+              ...splitItems(chat),
               ...folderItems(chat.cwd),
               { label: 'Close chat', run: () => void closeChat(chat.id) },
             ],
