@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Chat } from '../../shared/protocol'
-import { closeChat, fold, folderItems, joinFolder, movePin, newChat, newIn, openFolder, openSwitcher, select, splitFolder, terminals, togglePin } from '../actions'
+import { closeChat, fold, folderItems, joinFolder, movePin, newChat, newIn, openFolder, openSwitcher, select, splitFolder, splitItems, terminals, togglePin } from '../actions'
 import { groups, numbers, pins, whereIn, type Group } from '../groups'
 import { useKey } from '../keys'
 import { tilde } from '../paths'
@@ -196,6 +196,7 @@ function Row({ chat, group, selected, home, number }: { chat: Chat; group: Group
         y: event.clientY,
         items: [
           { label: 'Rename', run: () => set({ renaming: { chat: chat.id, where: 'side' } }) },
+          ...splitItems(chat),
           ...folderItems(chat.cwd),
           { label: 'Close chat', run: () => void closeChat(chat.id) },
         ],

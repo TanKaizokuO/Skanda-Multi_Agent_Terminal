@@ -21,6 +21,7 @@ export type Action = (typeof ACTIONS)[number]
 /** Keys that stay as they are, for the list in Settings. */
 export const FIXED: [string, string][] = [
   ['Next or previous tab', 'Ctrl+Tab, Ctrl+Shift+Tab'],
+  ['The same, as in browsers', 'Ctrl+Page Down, Ctrl+Page Up'],
   ['A tab by its place', mac ? '⌘1–9' : 'Ctrl+1–9'],
   ['Bigger, smaller, usual text', mac ? '⌘+, ⌘−, ⌘0' : 'Ctrl++, Ctrl+−, Ctrl+0'],
   ['Copy, paste', mac ? '⌘C, ⌘V' : 'Ctrl+Shift+C, Ctrl+Shift+V'],
@@ -63,6 +64,10 @@ function shortcut(event: KeyboardEvent): (() => void) | null {
   }
   if (connection.state !== 'connected' || !core?.mainFolder) return null
   if (event.ctrlKey && event.key === 'Tab') return dialog ? null : () => step(event.shiftKey ? -1 : 1)
+  // Without another tab to go to, these reach the program in the terminal, as vim has tabs of its own.
+  if ((event.key === 'PageDown' || event.key === 'PageUp') && event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey) {
+    return dialog || mates(core, current).length < 2 ? null : () => step(event.key === 'PageUp' ? -1 : 1)
+  }
   const alone = !event.altKey && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
   // Ctrl+Shift+− is undo in shells, and is left to them.
   if (alone && (event.key === '+' || event.key === '=')) return () => setFontSize(fontSize + 1)

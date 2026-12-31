@@ -93,7 +93,8 @@ which draws the window, does not run there.
 
 A new chat is a plain terminal in your main folder. Go to a folder with `cd`, and the chat moves under that folder in
 the sidebar. Your other chats stay where they are. Only a folder you pin also gathers the chats of the folders inside it.
-To have two folders as one, drag the name of one onto the other; right-click the name to take it out again.
+To have two folders as one, drag the name of one onto the other; right-click the name, or one of its chats, to take it
+out again.
 The tabs at the top are the open chats of the folder on screen. The history at the bottom follows that chat.
 
 <table>
@@ -142,6 +143,7 @@ Skanda follows your system's dark or light setting. The button at the top right 
 | <kbd>Ctrl</kbd> <kbd>←</kbd> / <kbd>→</kbd> / <kbd>Del</kbd> / <kbd>Backspace</kbd> | Move or delete by the word, in zsh and bash |
 | <kbd>Shift</kbd> <kbd>Enter</kbd> | New line in an agent's message, without sending it |
 | <kbd>Ctrl</kbd> <kbd>Tab</kbd> | Next chat in this folder; add <kbd>Shift</kbd> for the one before |
+| <kbd>Ctrl</kbd> <kbd>Page Down</kbd> / <kbd>Page Up</kbd> | Next chat in this folder, or the one before |
 | <kbd>Ctrl</kbd> <kbd>1</kbd> to <kbd>9</kbd> | A chat in this folder by the number of its tab |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>B</kbd> | Hide or show the sidebar |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>W</kbd> | Close the chat and move it to the history; asks first if something is running |

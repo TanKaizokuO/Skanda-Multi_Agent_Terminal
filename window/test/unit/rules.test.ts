@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { notice } from '../../src/main/attention'
 import { checkRequest } from '../../src/main/validate'
-import { groups, mates, moved, neighbour, numbers, pins, recent, reordered, shownIn, whereIn } from '../../src/renderer/groups'
+import { groups, mates, moved, neighbour, numbers, partOf, pins, recent, reordered, shownIn, whereIn } from '../../src/renderer/groups'
 import { loadOf } from '../../src/renderer/components/Mark'
 import { cleanPaste, pastedLines } from '../../src/renderer/paste'
 import { age, baseName, tilde, within } from '../../src/renderer/paths'
@@ -80,6 +80,13 @@ describe('folders put together', () => {
     expect(whereIn(group, chat(5, '/h/p/a', { cwd: '/h/p/a/deep/in' }), '/h')).toBe('in')
     expect(whereIn(group, chat(6, '/h/p/a', { cwd: '/h/x' }), '/h')).toBe('~/x')
   })
+  it('a chat knows the folder it came with, so that its menu can take that one out', () => {
+    const found = (id: number) => partOf(one, one.chats.find((c) => c.id === id)!)
+    const [came, own, other] = [one.chats.find((c) => c.folder === '/h/p/b')!, one.chats.find((c) => c.folder === '/h/p/a')!, one.chats.find((c) => c.folder === '/h/p/c')!]
+    expect([found(came.id)?.part.path, found(came.id)?.into.path]).toEqual(['/h/p/b', '/h/p/a'])
+    expect([found(own.id), found(other.id)]).toEqual([null, null])
+  })
+
   it('come apart with their pin and place kept, and need nothing from an older core', () => {
     const { joined: _, ...older } = one
     expect(groups(older).map((g) => [g.label, g.chats.map((c) => c.id)])).toEqual([['b', [2, 3]], ['c', [4]], ['a', [1]]])

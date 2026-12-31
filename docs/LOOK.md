@@ -13,14 +13,14 @@ Chosen by the owner on 2026-12-27. Reference: `mock/looks/glass.html`, dark them
 ## Keys
 Ctrl with an arrow or Delete goes by the word in zsh and bash: the app binds these where neither the system nor the user has. Ctrl+Backspace is sent as Ctrl+W, which deletes the word before. Shift+Enter is sent as Ctrl+J: a new line in agents, and the same as Enter in shells.
 
-The mock used browser-safe keys. The real app must not take keys that shells use (Ctrl+K, Alt+B, Alt+N). Ctrl with a number is taken only while there is a tab with that number.
+The mock used browser-safe keys. The real app must not take keys that shells use (Ctrl+K, Alt+B, Alt+N). Ctrl with a number is taken only while there is a tab with that number, and Ctrl with Page Up or Page Down only while there is more than one tab.
 
 | Action | Linux, Windows | macOS |
 |---|---|---|
 | New chat | Ctrl+Shift+N | Cmd+N |
 | New chat in the folder on screen | Ctrl+Shift+D | Cmd+D |
 | Switcher | Ctrl+Shift+K | Cmd+K |
-| Next / previous tab (chats of this folder) | Ctrl+Tab / Ctrl+Shift+Tab | same |
+| Next / previous tab (chats of this folder) | Ctrl+Tab / Ctrl+Shift+Tab, Ctrl+Page Down / Ctrl+Page Up | same |
 | Tab 1 to 9 | Ctrl+1 to Ctrl+9 | Cmd+1 to Cmd+9 |
 | Hide sidebar | Ctrl+Shift+B | Cmd+B |
 | Close chat | Ctrl+Shift+W | Cmd+W |

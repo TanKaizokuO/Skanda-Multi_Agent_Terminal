@@ -1,7 +1,7 @@
 /** Everything the user can do, and what the window does with what the core says. */
 import type { AppEvent, Connection, Theme } from '../shared/bridge'
 import type { Chat, Join, Method, Requests, State } from '../shared/protocol'
-import { mates, moved, neighbour, recent, reordered, shownIn } from './groups'
+import { mates, moved, neighbour, partOf, recent, reordered, shownIn } from './groups'
 import { cleanPaste, pastedLines } from './paste'
 import { baseName } from './paths'
 import { get, set, type MenuItem } from './store'
@@ -310,6 +310,13 @@ export async function joinFolder(path: string, into: string): Promise<void> {
   } else if (reply.code === 'unknown_method') {
     toast('An older Skanda still runs in the background. Restart the computer to combine folders.')
   } else if (reply.code !== 'disconnected') toast(sentence(reply.message))
+}
+
+/** For the right click menus of a chat: takes the folder it came with out of the one it is listed under. */
+export function splitItems(chat: Chat): MenuItem[] {
+  const { core } = get()
+  const found = core && partOf(core, chat)
+  return found ? [{ label: `Take ${found.part.label} out of ${found.into.label}`, run: () => void splitFolder(found.part.path) }] : []
 }
 
 export async function splitFolder(path: string): Promise<void> {

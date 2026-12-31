@@ -176,6 +176,22 @@ test('a folder dragged onto another one becomes part of it, until it is taken ou
   await waitFor(async () => (await group.locator('.row').count()) === 0, 'its chats to go back')
   const after = await core.request('state.get')
   assert.deepEqual([after.joined, after.pinned], [[], pinned], 'everything as before')
+
+  // The same from one of its chats, in the sidebar and in the tabs.
+  const own = page.locator('#side .group', { has: page.locator(`.fhead[data-folder="${b}"]`) }).locator('.row')
+  for (const place of ['#side .group .row', '#topline .tab']) {
+    await own.first().locator('.open').click()
+    await own.first().click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Rename' }).waitFor()
+    assert.equal(await page.getByRole('menuitem', { name: /^Take / }).count(), 0, 'nothing to take out')
+    await page.keyboard.press('Escape')
+    await head(b).dragTo(head(a))
+    await head(b).waitFor({ state: 'detached' })
+    await page.locator(place).first().click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Take Nakama out of PayFlow' }).click()
+    await head(b).waitFor()
+    await waitFor(async () => (await own.count()) === before, 'its chats to go back')
+  }
 })
 
 test('rename from the sidebar and from the top line', async () => {
@@ -331,6 +347,14 @@ test('tabs show the chats of this folder: switch, add, move and close', async ()
     await page.keyboard.press('Control+Tab')
     await page.waitForFunction((id) => window.__test.view().current === id, moved[(1 + i) % moved.length])
   }
+  await page.keyboard.press('Control+PageDown')
+  await page.waitForFunction((id) => window.__test.view().current === id, moved[2 % moved.length])
+  await page.keyboard.press('Control+PageUp')
+  await page.waitForFunction((id) => window.__test.view().current === id, moved[1])
+  await page.keyboard.press('Control+PageUp')
+  await page.waitForFunction((id) => window.__test.view().current === id, moved[0])
+  await page.keyboard.press('Control+PageDown')
+  await page.waitForFunction((id) => window.__test.view().current === id, moved[1])
 
   await tab(added).hover()
   await tab(added).getByRole('button', { name: 'Close Shell 2' }).click()
