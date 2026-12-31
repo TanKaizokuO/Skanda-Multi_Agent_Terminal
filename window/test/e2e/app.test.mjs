@@ -500,6 +500,21 @@ test('needs-you shows a mark and sends one notification when the window is not i
   assert.equal((await recorded()).notifications[0].title, 'third needs you')
 })
 
+test('a chat that keeps the processor busy shows how much, also when its folder is folded', async () => {
+  const { id, folder: path } = (await chats()).find((c) => c.title === 'third')
+  const load = row('third').locator('.load')
+  assert.equal(await load.count(), 0)
+  await core.request('test.patch', { chat: id, patch: { load: 60 } })
+  await load.waitFor()
+  assert.equal(await load.innerText(), '60%')
+  assert.equal(await load.locator('i.on').count(), 2)
+  await head(path).locator('.fname').click()
+  await head(path).locator('.load', { hasText: '60%' }).waitFor()
+  await head(path).locator('.fname').click()
+  await core.request('test.patch', { chat: id, patch: { load: null } })
+  await load.waitFor({ state: 'detached' })
+})
+
 test('closing the window asks while an agent works; cancel keeps it open', async () => {
   await page.getByRole('button', { name: 'Close window' }).click()
   await page.getByRole('dialog', { name: 'Close window' }).waitFor()

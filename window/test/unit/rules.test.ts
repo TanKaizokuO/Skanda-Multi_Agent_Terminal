@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { notice } from '../../src/main/attention'
 import { checkRequest } from '../../src/main/validate'
 import { groups, mates, moved, neighbour, numbers, pins, recent, reordered, shownIn, whereIn } from '../../src/renderer/groups'
+import { loadOf } from '../../src/renderer/components/Mark'
 import { cleanPaste, pastedLines } from '../../src/renderer/paste'
 import { age, baseName, tilde, within } from '../../src/renderer/paths'
 import { DARK, LIGHT } from '../../src/renderer/theme'
@@ -17,6 +18,14 @@ const state: State = {
   home: '/h', mainFolder: '/h/p', pinned: ['/h/p/b', '/h/p/empty'],
   chats: [chat(3, '/h/p/a/inner'), chat(1, '/h/p/b'), chat(2, '/h/p'), chat(4, '/h/p/b')],
 }
+
+describe('load of a folder', () => {
+  it('adds up its chats, also from a core that sends none', () => {
+    expect(loadOf([chat(1, '/a'), chat(2, '/a', { load: null })])).toBe(0)
+    expect(loadOf([chat(1, '/a', { load: 45 }), chat(2, '/a'), chat(3, '/a', { load: 30 })])).toBe(75)
+    expect(loadOf([chat(1, '/a', { load: 80 }), chat(2, '/a', { load: 40 })])).toBe(100)
+  })
+})
 
 describe('sidebar layout', () => {
   it('puts pins first, empty ones too, then other folders, each by its own name', () => {
