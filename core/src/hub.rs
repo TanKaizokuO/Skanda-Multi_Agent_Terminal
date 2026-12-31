@@ -44,6 +44,7 @@ struct Info {
     status: &'static str,
     untouched: bool,
     copy: Option<CopyInfo>,
+    load: Option<u8>,
     created_at: i64,
     last_used_at: i64,
 }
@@ -66,6 +67,8 @@ struct Chat {
     agent: Option<Agent>,
     /// Files changed in its separate copy, when last looked at.
     changed_files: usize,
+    /// Percent of the whole processor, while it is heavy and steady.
+    load: Option<u8>,
     /// Typed at the first prompt.
     first: Option<String>,
     nonce: String,
@@ -99,6 +102,7 @@ impl Chat {
                 files_changed: self.changed_files,
                 ready: self.changed_files > 0 && !self.agent_at_work(),
             }),
+            load: self.load,
             created_at: self.record.created_at,
             last_used_at: self.record.at,
         }
@@ -358,6 +362,7 @@ impl State {
             viewed: false,
             agent: None,
             changed_files: 0,
+            load: None,
             first,
             nonce,
             size,
@@ -1233,6 +1238,26 @@ impl Hub {
             state.set_cwd(id, &cwd);
             state.publish();
         }
+    }
+
+    /// The open chats, for the look at what they use.
+    #[cfg(target_os = "linux")]
+    pub fn roots(&self) -> Vec<crate::load::Root> {
+        let state = self.lock();
+        let chats = state.chats.values();
+        chats
+            .map(|c| (c.record.key.clone(), c.pty.pid.filter(|_| !c.exited)))
+            .collect()
+    }
+
+    /// Takes the load of every heavy chat, by key. The others have none.
+    #[cfg(target_os = "linux")]
+    pub fn set_loads(&self, loads: &HashMap<String, u8>) {
+        let mut state = self.lock();
+        for chat in state.chats.values_mut() {
+            chat.load = loads.get(&chat.record.key).copied();
+        }
+        state.publish();
     }
 
     pub fn exited(&self, id: u32, signalled: bool, code: u32) {

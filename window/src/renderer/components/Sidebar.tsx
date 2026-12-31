@@ -7,7 +7,7 @@ import { tilde } from '../paths'
 import { get, set, useView } from '../store'
 import { History } from './History'
 import { Icon } from './Icon'
-import { Mark, statusLabel, statusOf } from './Mark'
+import { Load, Mark, statusLabel, statusOf } from './Mark'
 import { Rename } from './Rename'
 
 export function Sidebar() {
@@ -152,6 +152,7 @@ function Folder({ group, current, home, same }: { group: Group; current: number 
           <span className="nm">{group.label}</span>
           {folded && <span className="num">{chats.length}</span>}
           {telling && <Mark chat={telling} />}
+          {folded && <Load chats={chats} />}
         </button>
         <button
           type="button"
@@ -221,6 +222,7 @@ function Row({ chat, group, selected, home, number }: { chat: Chat; group: Group
           <span className="nm">{chat.title}</span>
           {number && <span className="num">{number}</span>}
           {inner && <span className="in">{inner}</span>}
+          <Load chats={[chat]} />
         </button>
       )}
       <button type="button" className="iconbtn" title="Close chat" aria-label={`Close ${name}`} onClick={() => void closeChat(chat.id)}>

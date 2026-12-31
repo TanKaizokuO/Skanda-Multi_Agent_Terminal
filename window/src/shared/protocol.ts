@@ -14,6 +14,8 @@ export type Chat = {
   status: Status
   untouched: boolean
   copy: null | { filesChanged: number; ready: boolean }
+  /** Percent of the whole processor, only while it is heavy and steady. Missing from an older core. */
+  load?: number | null
   createdAt: number
   lastUsedAt: number
 }

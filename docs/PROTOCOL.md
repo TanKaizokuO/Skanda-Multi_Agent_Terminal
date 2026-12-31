@@ -18,7 +18,8 @@ JSON is a request `{id, method, params}`, a response `{id, result}` or `{id, err
 type Chat = { id: number; order: number /* place in the list; the id until moved */; key: string /* stable uuid */; title: string; titleSet: boolean;
   folder: string /* where it is listed */; cwd: string; agent: string | null;
   status: 'shell' | 'working' | 'needs_you' | 'idle' | 'finished' | 'exited';
-  untouched: boolean; copy: null | { filesChanged: number; ready: boolean }; createdAt: number; lastUsedAt: number }
+  untouched: boolean; copy: null | { filesChanged: number; ready: boolean };
+  load: number | null /* percent of the whole processor, while heavy and steady */; createdAt: number; lastUsedAt: number }
 type HistoryItem = { key: string; title: string; folder: string; agent: string | null; closedAt: number; outside: boolean }
 type Join = { path: string; into: string } /* `path` is shown as part of `into`; never more than one deep */
 type State = { mainFolder: string | null; pinned: string[]; joined: Join[]; chats: Chat[]; home: string }
@@ -63,6 +64,8 @@ The shell integration starts Claude Code with `--settings <data folder>/shell/cl
 `copy.ready` is true when files have changed and the agent is not at work. While the agent stays, Keep and Discard leave it its copy; after it has left they delete it.
 
 `status` of an agent that sends no reports follows its output: steady output after Enter is `working`, 4 s of silence after that `finished`, and a terminal notification that asks something `needs_you`.
+
+`load` counts everything started in the chat, also programs that run on after whoever started them has ended. It is set after 30 s above 25%, in steps of 5, looked at every 5 s, and `null` again after two looks below. Linux only; elsewhere it is always `null`.
 
 `history.open` of a chat with an `agent` types the command that brings its conversation back. At its start the core opens every used chat of the last run again, and does the same for agents that were running.
 

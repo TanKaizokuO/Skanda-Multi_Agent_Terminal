@@ -54,7 +54,7 @@ const within = (p, root) => p === root || p.startsWith(root === '/' ? '/' : root
 const listing = (cwd) => state.joined.flatMap((j) => [j.path, j.into]).find((p) => p === cwd) ?? state.pinned.filter((p) => within(cwd, p)).sort((a, b) => b.length - a.length)[0] ?? cwd
 const view = (c) => ({
   id: c.id, order: c.order, key: c.key, title: c.title, titleSet: c.titleSet, folder: c.agent ? c.home : listing(c.cwd), cwd: c.cwd,
-  agent: c.agent, status: c.status, untouched: c.untouched, copy: c.copy, createdAt: c.createdAt, lastUsedAt: c.lastUsedAt,
+  agent: c.agent, status: c.status, untouched: c.untouched, copy: c.copy, load: c.load, createdAt: c.createdAt, lastUsedAt: c.lastUsedAt,
 })
 const fullState = () => ({ mainFolder: state.mainFolder, pinned: state.pinned, joined: state.joined, chats: [...chats.values()].map(view), home: homedir() })
 const changed = (c) => emit('chat.updated', { chat: view(c) })
@@ -87,7 +87,7 @@ const prompt = (c) => print(c, `\x1b[36m${c.cwd.replace(homedir(), '~')}\x1b[0m 
 function open(cwd, extra = {}) {
   const c = {
     id: ++lastId, order: lastId, key: randomUUID(), title: 'Shell', titleSet: false, cwd: folderThere(cwd), home: cwd, agent: null,
-    status: 'shell', untouched: true, copy: null, createdAt: Date.now(), lastUsedAt: Date.now(),
+    status: 'shell', untouched: true, copy: null, load: null, createdAt: Date.now(), lastUsedAt: Date.now(),
     buffer: Buffer.alloc(0), line: '', viewers: new Set(), size: [80, 24], ...extra,
   }
   chats.set(c.id, c)

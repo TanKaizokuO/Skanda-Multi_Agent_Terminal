@@ -123,6 +123,8 @@ Skanda follows your system's dark or light setting. The button at the top right 
 - **See who needs you.** Each chat shows whether its agent is working, has finished or waits for your answer. A
   notification comes when Skanda is not in front. Claude Code reports this by itself; other agents are followed by what
   they print, which is less exact.
+- **See what keeps the computer busy.** A chat whose programs use much of the processor for longer than half a minute
+  shows how much, also when its agent has finished and left something running. Linux only for now.
 - **Go on where you left off.** An old Claude Code chat in the history takes up its conversation when you click it. After a
   restart of the computer, or after closing Skanda with *Stop them*, all chats open again and the Claude Code conversations
   that were open resume. Other agents have to be started by hand.

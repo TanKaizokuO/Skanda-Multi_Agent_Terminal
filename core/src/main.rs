@@ -4,6 +4,8 @@ mod agent;
 mod client;
 mod copy;
 mod hub;
+#[cfg(target_os = "linux")]
+mod load;
 mod os;
 mod proto;
 mod rules;
@@ -68,6 +70,8 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     let scripts = shell::install_scripts(&data_dir)?;
     let hub = hub::Hub::new(store, scripts, socket)?;
     hub.reopen();
+    #[cfg(target_os = "linux")]
+    load::watch(hub.clone());
     loop {
         match listener.accept() {
             Ok(conn) => client::serve(&hub, conn),

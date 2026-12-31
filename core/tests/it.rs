@@ -297,12 +297,12 @@ fn closing_chats_leaves_no_threads_or_files_behind() {
     let pid = core.0.id();
     let count = |what: &str| resources(pid, what);
     let mut w = Window::new(&dir);
-    // At rest: the main thread and this window's two, and on macOS the one
-    // that keeps the socket from being cleaned away. The connection that
-    // checked the core was listening may still be on its way out.
+    // At rest: the main thread and this window's two, and one more: on Linux
+    // the one that looks for heavy chats, on macOS the one that keeps the
+    // socket from being cleaned away. The connection that checked the core
+    // was listening may still be on its way out.
     let until = std::time::Instant::now() + LIMIT;
-    let at_rest = if cfg!(target_os = "macos") { 4 } else { 3 };
-    while count("task") != at_rest {
+    while count("task") != 4 {
         assert!(std::time::Instant::now() < until, "core not at rest");
         w.ok("state.get", json!({}));
     }
