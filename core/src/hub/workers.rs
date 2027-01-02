@@ -518,6 +518,7 @@ impl State {
             ..Crew::default()
         };
         let ended = (chat.record.key.clone(), chat.pty.end());
+        *self.ending.entry(ended.0.clone()).or_default() += 1;
         self.end_calls(|call| call.chat == id, "The user stopped this.");
         self.save(id);
         Some(ended)
@@ -594,10 +595,7 @@ impl Hub {
     /// are changes to keep, and goes into the history if not. Returns how many
     /// files have changed.
     fn clear_up(&self, (key, programs): Ended) -> usize {
-        if let Some(programs) = programs {
-            let _ = programs.join();
-        }
-        self.look_at_copy(&key);
+        self.ended(&key, programs);
         let mut state = self.lock();
         let mut chats = state.chats.iter();
         let Some((&id, chat)) = chats.find(|(_, c)| c.record.key == key) else {

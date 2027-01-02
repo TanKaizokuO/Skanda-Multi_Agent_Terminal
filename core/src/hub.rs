@@ -183,6 +183,9 @@ struct State {
     tools: calls::Desk,
     /// Events waiting until the response to the current request is queued.
     events: Vec<Value>,
+    /// Chats, by key, whose programs were told to end and may still run, and how
+    /// often: one can be stopped and then closed.
+    ending: BTreeMap<String, usize>,
     stopping: bool,
 }
 
@@ -319,6 +322,14 @@ impl State {
         let mut chats = self.chats.iter_mut();
         let (&id, chat) = chats.find(|(_, c)| c.record.key == key)?;
         (chat.record.more.copy.as_ref() == Some(copy)).then_some((id, chat))
+    }
+
+    /// Whether something may still change files in the copy of a chat, or is
+    /// about to go on there.
+    fn works_in_copy(&self, key: &str) -> bool {
+        let wanted = |c: &Chat| c.agent.is_some() || c.first.is_some() || c.record.more.live;
+        let mut chats = self.chats.values();
+        self.ending.contains_key(key) || chats.any(|c| c.record.key == key && wanted(c))
     }
 
     fn relist(&mut self) {
@@ -472,13 +483,15 @@ impl State {
         if chat.touched {
             self.events.push(event("history.changed", json!({})));
         }
-        if chat.record.more.copy.is_some()
-            && let Some(hub) = self.hub.upgrade()
-        {
-            let key = chat.record.key.clone();
-            thread::spawn(move || hub.look_at_copy(&key));
-        }
-        chat.pty.kill()
+        let programs = chat.pty.kill();
+        // The next start looks at it otherwise: nothing waits for Git at the end.
+        let look = chat.record.more.copy.is_some() && !self.stopping;
+        let Some(hub) = self.hub.upgrade().filter(|_| look) else {
+            return programs;
+        };
+        let key = chat.record.key;
+        *self.ending.entry(key.clone()).or_default() += 1;
+        Some(thread::spawn(move || hub.ended(&key, programs)))
     }
 
     /// Ends the shell of a chat that the next start opens again, as after a
@@ -1135,6 +1148,7 @@ impl Hub {
             tools: calls::Desk::default(),
             scripts,
             events: Vec::new(),
+            ending: BTreeMap::new(),
             stopping: false,
         };
         Ok(Arc::new_cyclic(|hub| {
@@ -1263,15 +1277,22 @@ impl Hub {
     /// Counts the changes in the copy of a chat, open or in the history. An
     /// unchanged copy that no agent works in is deleted.
     fn look_at_copy(&self, key: &str) {
+        // A count takes a while. One that began while an agent was there may have
+        // missed its last files, and says nothing about an unchanged copy.
+        while self.count_copy(key) {}
+    }
+
+    /// `true` when that has to be done again before the copy can be deleted.
+    fn count_copy(&self, key: &str) -> bool {
         let closed = |state: &State| state.store.history_item(key).ok().flatten();
-        let copy = {
+        let (copy, worked) = {
             let state = self.lock();
             let open = state.chats.values().find(|c| c.record.key == key);
             let more = open.map(|c| c.record.more.clone());
-            more.or_else(|| closed(&state).map(|r| r.more))
-                .and_then(|more| more.copy)
+            let more = more.or_else(|| closed(&state).map(|r| r.more));
+            (more.and_then(|more| more.copy), state.works_in_copy(key))
         };
-        let Some(copy) = copy else { return };
+        let Some(copy) = copy else { return false };
         let count = if Path::new(&copy.path).is_dir() {
             copy::count(&copy)
         } else {
@@ -1279,30 +1300,52 @@ impl Hub {
         };
         let count = match count {
             Ok(count) => count,
-            Err(e) => return eprintln!("core: a separate copy: {e}"),
+            Err(e) => {
+                eprintln!("core: a separate copy: {e}");
+                return false;
+            }
         };
         let mut state = self.lock();
+        let works = state.works_in_copy(key);
         if let Some((id, chat)) = state.with_copy(key, &copy) {
             chat.changed_files = count;
-            // Its conversation may be about to go on there.
-            let wanted = chat.agent.is_some() || chat.first.is_some() || chat.record.more.live;
-            if count > 0 || wanted {
+            if count > 0 || works || worked {
                 state.publish();
-                return;
+                return count == 0 && !works;
             }
             chat.record.more.copy = None;
             state.save(id);
             state.publish();
         } else {
             let still = closed(&state).filter(|r| r.more.copy.as_ref() == Some(&copy));
-            let Some(mut record) = still.filter(|_| count == 0) else {
-                return;
+            let Some(mut record) = still.filter(|_| count == 0 && !works) else {
+                return false;
             };
+            if worked {
+                return true;
+            }
             record.more.copy = None;
             complain(state.store.save_more(key, &record.more));
         }
         drop(state);
         copy::remove(&copy);
+        false
+    }
+
+    /// Waits for the programs of a stopped or closed chat, and then looks at its copy.
+    fn ended(&self, key: &str, programs: Option<JoinHandle<()>>) {
+        if let Some(programs) = programs {
+            let _ = programs.join();
+        }
+        let mut state = self.lock();
+        if let Some(times) = state.ending.get_mut(key) {
+            *times -= 1;
+            if *times == 0 {
+                state.ending.remove(key);
+            }
+        }
+        drop(state);
+        self.look_at_copy(key);
     }
 
     /// The copy of a chat whose agent is not in the middle of something.

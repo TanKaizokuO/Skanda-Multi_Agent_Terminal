@@ -2647,6 +2647,76 @@ fn workers_are_stopped_one_by_one_all_at_once_or_with_their_orchestrator() {
     assert_eq!(w.chats[&last]["status"], "working");
 }
 
+/// Git is made to answer late: what it has counted is old when it arrives.
+#[cfg(unix)]
+fn count_late(closed: bool) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Dir::new();
+    obeying_claude(&dir);
+    let folder = repository(&dir);
+    let slow = dir.folder("slow");
+    let (hold, gate) = (format!("{slow}/hold"), format!("{slow}/gate"));
+    let made = std::process::Command::new("mkfifo").arg(&gate).status();
+    assert!(made.unwrap().success());
+    std::fs::write(&hold, "").unwrap();
+    let path = std::env::var("PATH").unwrap();
+    // Only the first count waits.
+    let script = format!(
+        r#"#!/bin/sh
+PATH='{path}' git "$@"
+code=$?
+case " $* " in
+*" write-tree "*) mv '{hold}' '{hold}ing' 2>/dev/null && cat '{gate}' ;;
+esac
+exit $code
+"#
+    );
+    std::fs::write(format!("{slow}/git"), script).unwrap();
+    let mode = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(format!("{slow}/git"), mode).unwrap();
+    let mut command = command(&dir, &shell());
+    command.env("PATH", format!("{slow}:{path}"));
+    let _core = Core::spawn(&dir, command);
+    let mut w = Window::new(&dir);
+    let mut lead = Lead::start(&dir, &mut w, &folder);
+
+    // The copy is counted when the chat opens, before its agent has begun.
+    let (id, key) = lead.worker(&mut w, "write b.txt\nhold");
+    w.attach(id);
+    w.saw(id, "answered: ");
+    assert!(!std::path::Path::new(&hold).exists());
+    if closed {
+        w.ok("chat.close", json!({"chat": id, "force": true}));
+    } else {
+        w.ok("workers.stop", json!({"chat": lead.chat}));
+    }
+    // Opens once the other side is there, and lets it go on.
+    drop(std::fs::File::create(&gate).unwrap());
+    let id = if closed {
+        // Nobody is told when a closed chat has been looked at.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let mut params = size();
+        params["key"] = json!(key);
+        w.ok("history.open", params)["id"].as_u64().unwrap()
+    } else {
+        w.field(id, "status", json!("exited"));
+        id
+    };
+    w.copied(id, 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_old_count_does_not_delete_the_copy_of_a_stopped_worker() {
+    count_late(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_old_count_does_not_delete_the_copy_of_a_closed_chat() {
+    count_late(true);
+}
+
 /// Nothing keeps the edits of two agents apart there.
 #[cfg(unix)]
 #[test]
