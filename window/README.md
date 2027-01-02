@@ -36,6 +36,8 @@ pnpm scene         # repaints the blurred ridge behind the glass
   `layout.ts` holds how the panes share the room, as plain values that the page remembers.
   `documents.ts` holds the open files and their CodeMirror editors, outside React. It is loaded, like the list of
   files, only when first used, so keep it out of static imports.
+  `images.ts` shows the pictures programs print and holds their limits. Their decoders are WebAssembly, so the page's
+  policy (`electron.vite.config.ts`) has `'wasm-unsafe-eval'` in `script-src`, which allows no `eval`.
 
 ## Missing
 

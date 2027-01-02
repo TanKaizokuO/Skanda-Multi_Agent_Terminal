@@ -97,6 +97,8 @@ To have two folders as one, drag the name of one onto the other; right-click the
 out again.
 The tabs at the top are the open chats of the folder on screen. The history at the bottom follows that chat.
 Drop files or folders from your file manager onto the terminal to type their paths; nothing runs until you press Enter.
+Programs that print pictures with Sixel or the iTerm2 protocol, such as `img2sixel` and `imgcat`, show them in the
+terminal. The Kitty protocol is not supported.
 Save the commands and prompts you type often under *Settings*, for every folder or for one. Type their name in the quick
 switcher: <kbd>Enter</kbd> puts one into the chat on screen, <kbd>Shift</kbd> <kbd>Enter</kbd> into a new chat. A
 right-click on a + button lists them too. One set to run at once is run at a shell prompt or sent to an agent; anywhere

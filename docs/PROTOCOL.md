@@ -49,7 +49,7 @@ Paths are absolute. Times are Unix milliseconds. An account is named by its `id`
 | `settings.setAwake` | `{mode}` | `{awake}`; also tries again after a `problem` |
 | `chat.create` | `{folder?, cols, rows}` | `Chat`; default is the main folder, always a new shell |
 | `folder.open` | `{path, cols, rows}` | `Chat`; reuses an untouched shell there |
-| `chat.attach` | `{chat, cols, rows}` | `{chat}`, then one kind 1 frame with the replay, which never holds an OSC 52, then live output |
+| `chat.attach` | `{chat, cols, rows}` | `{chat}`, then one kind 1 frame with the replay, which never holds an OSC 52 and never begins inside an OSC or DCS string, then live output |
 | `chat.detach` | `{chat}` | |
 | `chat.seen` | `{chat}` | ; the user looks at it: `finished` becomes `idle` |
 | `chat.resize` | `{chat, cols, rows}` | |
