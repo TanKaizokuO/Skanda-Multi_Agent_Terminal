@@ -1747,9 +1747,10 @@ fn the_computer_is_kept_awake_only_while_an_agent_works() {
 #[cfg(unix)]
 #[test]
 fn a_computer_that_cannot_be_kept_awake_is_told_once() {
-    let dir = Dir::new();
-    // One that is not there, and one that the system refuses.
-    for program in ["/nonexistent/inhibit", "/bin/false"] {
+    // One that is not there, and one that the system refuses. By name only, as it is not in /bin on macOS.
+    for program in ["/nonexistent/inhibit", "false"] {
+        // Each starts from "never": a core that remembers "always" tries by itself, and tells of that too.
+        let dir = Dir::new();
         let _core = start_with_holder(&dir, program);
         let mut w = Window::new(&dir);
         w.ok("settings.setAwake", json!({"mode": "always"}));

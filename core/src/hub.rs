@@ -924,11 +924,12 @@ impl Hub {
     }
 
     /// The computer could not be kept awake. See `awake.rs`.
-    pub fn awake_failed(&self, problem: String) {
+    pub fn awake_failed(&self, choice: u64, problem: String) {
         let mut state = self.lock();
-        state.awake.failed(problem);
-        state.awake_changed();
-        state.publish();
+        if state.awake.failed(choice, problem) {
+            state.awake_changed();
+            state.publish();
+        }
     }
 
     /// Where an agent that is about to start has to work: in the copy its chat

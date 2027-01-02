@@ -51,6 +51,9 @@ impl Mode {
     }
 }
 
+/// Whether to hold, and for which choice.
+type Order = (bool, u64);
+
 /// The choice, and the thread that holds the lock for it.
 #[derive(Default)]
 pub struct Awake {
@@ -58,10 +61,13 @@ pub struct Awake {
     /// Why the computer could not be kept awake. Nothing tries again until
     /// the choice is made anew.
     problem: Option<String>,
+    /// Counts the choices, so that a failure that comes late is not taken for
+    /// one of the choice made since.
+    choice: u64,
     /// What the holder was last told.
     told: bool,
     /// Started when first needed.
-    holder: Option<Sender<bool>>,
+    holder: Option<Sender<Order>>,
 }
 
 impl Awake {
@@ -79,14 +85,20 @@ impl Awake {
 
     pub fn choose(&mut self, hub: &Weak<Hub>, mode: Mode) {
         self.mode = mode;
+        self.choice += 1;
         self.problem = None;
         // Let go first, so that a holder that failed is tried again.
         self.tell(hub, false);
     }
 
-    pub fn failed(&mut self, problem: String) {
+    /// Whether that is news.
+    pub fn failed(&mut self, choice: u64, problem: String) -> bool {
+        if choice != self.choice {
+            return false;
+        }
         eprintln!("core: the computer can go to sleep: {problem}");
         self.problem = Some(problem);
+        true
     }
 
     /// Takes or releases the lock, as the choice and the agents ask for.
@@ -99,22 +111,27 @@ impl Awake {
         if hold != self.told {
             self.told = hold;
             let holder = self.holder.get_or_insert_with(|| holder(hub.clone()));
-            let _ = holder.send(hold);
+            let _ = holder.send((hold, self.choice));
         }
     }
 }
 
 /// A thread of its own: starting and ending a program must not hold up the
 /// hub, and Windows ties the request to the thread that made it.
-fn holder(hub: Weak<Hub>) -> Sender<bool> {
+fn holder(hub: Weak<Hub>) -> Sender<Order> {
     let (send, orders) = mpsc::channel();
     thread::spawn(move || {
         let mut held: Option<Lock> = None;
+        let mut choice = 0;
         loop {
             let order = match &held {
                 Some(_) => orders.recv_timeout(LOOK),
                 None => orders.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
+            let order = order.map(|(hold, of)| {
+                choice = of;
+                hold
+            });
             let problem = match order {
                 Ok(true) if held.is_none() => Lock::take().map(|lock| held = Some(lock)).err(),
                 Ok(true) => None,
@@ -132,7 +149,7 @@ fn holder(hub: Weak<Hub>) -> Sender<bool> {
                 Err(RecvTimeoutError::Disconnected) => return,
             };
             if let (Some(problem), Some(hub)) = (problem, hub.upgrade()) {
-                hub.awake_failed(problem);
+                hub.awake_failed(choice, problem);
             }
         }
     });
@@ -239,6 +256,16 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_late_failure_does_not_count_against_a_new_choice() {
+        let mut awake = Awake::new(Mode::Always);
+        awake.choose(&Weak::new(), Mode::Always);
+        assert!(!awake.failed(0, "of the choice before".into()));
+        assert_eq!(awake.view()["problem"], Value::Null);
+        assert!(awake.failed(1, "of this one".into()));
+        assert_eq!(awake.view()["problem"], "of this one");
+    }
 
     #[test]
     fn holds_only_for_agents_that_work() {
