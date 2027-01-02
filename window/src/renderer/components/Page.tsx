@@ -14,6 +14,7 @@ export function PageFrame({ pane, box, at }: { pane: Pane; box: Box; at: boolean
   const id = pane.type === 'browser' ? pane.page : ''
   const state = useView((v) => v.pages[id])
   const closeKey = useKey('closePane')
+  const pickKey = useKey('pick')
   const chat = useView((v) => v.core?.chats.find((c) => c.id === v.current))
   const owner = useView((v) => (state?.chat ? v.core?.chats.find((c) => c.key === state.chat) : undefined))
   const [typed, setTyped] = useState<string | null>(null)
@@ -24,6 +25,8 @@ export function PageFrame({ pane, box, at }: { pane: Pane; box: Box; at: boolean
   useEffect(() => {
     if (document.activeElement !== line.current) setTyped(null)
   }, [shown])
+  // Off the screen there is nothing to pick, and Escape would be taken for it.
+  useEffect(() => () => pageDo(id, { do: 'pick', on: false }), [id])
   const title = state?.title || 'Web page'
   const look = frame(box, at)
   const act = (action: 'back' | 'forward' | 'reload' | 'halt' | 'tools') => () => pageDo(id, { do: action })
@@ -112,6 +115,17 @@ export function PageFrame({ pane, box, at }: { pane: Pane; box: Box; at: boolean
         <button type="button" className="iconbtn" title="Bigger" aria-label="Bigger" disabled={!state} onClick={() => pageDo(id, { do: 'zoom', by: 1 })}>
           <Icon name="plus" />
         </button>
+        <button
+          type="button"
+          className="iconbtn"
+          title={`Pick an element for an agent (${pickKey})`}
+          aria-label="Pick an element"
+          aria-pressed={!!state?.picking}
+          disabled={!open}
+          onClick={() => pageDo(id, { do: 'pick', on: !state?.picking })}
+        >
+          <Icon name="pick" />
+        </button>
         <button type="button" className="iconbtn" title="Developer tools, in their own window" aria-label="Developer tools" disabled={!state} onClick={act('tools')}>
           <Icon name="code" />
         </button>
@@ -125,6 +139,11 @@ export function PageFrame({ pane, box, at }: { pane: Pane; box: Box; at: boolean
           <button type="button" className={`btn${state?.stopped ? '' : ' primary'}`} onClick={() => pageDo(id, { do: state?.stopped ? 'allow' : 'stop' })}>
             {state?.stopped ? 'Allow again' : 'Stop'}
           </button>
+        </div>
+      )}
+      {state?.picking && (
+        <div className="picking" role="status">
+          Click an element to put it into the message of an agent. Nothing is sent. Escape ends this.
         </div>
       )}
       {problem && open && (

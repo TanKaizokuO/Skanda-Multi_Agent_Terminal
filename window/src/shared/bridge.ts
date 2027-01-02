@@ -36,6 +36,8 @@ export type PageState = {
   stopped: boolean
   /** The agent is using it at this moment. */
   busy: boolean
+  /** The next click of the user picks an element. */
+  picking: boolean
 }
 
 /** What the user does with a web page. `open` makes it when there is none with that name. */
@@ -46,6 +48,8 @@ export type PageAction =
   | { do: 'zoom'; by: -1 | 0 | 1 }
   /** Lets the agent of a chat use it. */
   | { do: 'hand'; chat: number }
+  /** Starts or ends the picking of an element, which comes with `app.picked`. */
+  | { do: 'pick'; on: boolean }
   /** Gives it the keyboard, unless a key that came after `after` (see `app.key`) is still to be handled. */
   | { do: 'focus'; after: number }
   /** `full`: there was no room for the pane that an agent asked for. */
@@ -61,6 +65,8 @@ export type AppEvent =
   | { event: 'app.page'; data: PageState }
   /** The agent of a chat, given by its key, needs a pane for this page. */
   | { event: 'app.openPage'; data: { page: string; chat: string } }
+  /** The user picked an element: what it is, for an agent, with the page's words marked as such. */
+  | { event: 'app.picked'; data: { page: string; text: string } }
   /** The user clicked in a web page. */
   | { event: 'app.pageFocus'; data: { page: string } }
   /** A key of the app was pressed in a web page. */

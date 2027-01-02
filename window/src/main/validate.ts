@@ -125,6 +125,7 @@ export function checkPageAction(value: unknown): PageAction | null {
     : action.do === 'zoom' ? action.by === -1 || action.by === 0 || action.by === 1
     : action.do === 'focus' ? Number.isInteger(action.after)
     : action.do === 'hand' ? id(action.chat)
+    : action.do === 'pick' ? flag(action.on)
     : action.do === 'place' ? action.box === null || (typeof action.box === 'object' && ['x', 'y', 'width', 'height'].every((side) => pixels((action.box as Record<string, unknown>)[side])))
     : typeof action.do === 'string' && PAGE_ACTIONS.has(action.do)
   return good ? (value as PageAction) : null

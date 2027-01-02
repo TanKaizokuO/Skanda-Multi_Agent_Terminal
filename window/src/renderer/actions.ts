@@ -30,7 +30,7 @@ async function call<M extends Method>(method: M, params: Requests[M][0]): Promis
 
 export const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? '' : '.')
 
-export const terminals = new Terminals(call, (url) => app.openLink(url), paste, (at, count) => {
+export const terminals = new Terminals(call, (url) => app.openLink(url), (text) => paste(text), (at, count) => {
   const { find } = get()
   if (find && (find.at !== at || find.count !== count)) set({ find: { ...find, at, count } })
 }, dropFiles, copyFromProgram, entered)
@@ -386,6 +386,9 @@ function onEvent(event: AppEvent): void {
       break
     case 'app.maximized':
       set({ maximized: event.data.maximized })
+      break
+    case 'app.picked':
+      picked(event.data.page, event.data.text)
       break
     case 'app.openPage':
       showPage(event.data.page, event.data.chat)
@@ -786,9 +789,8 @@ export function answerClose(answer: 'keep' | 'stop'): void {
   app.closeAnswer(answer)
 }
 
-export function paste(text: string): void {
-  const term = terminals.active
-  const chat = terminals.activeChat
+export function paste(text: string, chat = terminals.activeChat): void {
+  const term = chat === null ? null : terminals.terminal(chat)
   const clean = cleanPaste(text)
   if (!term || chat === null || !clean) return
   if (pastedLines(clean) > 1 && !term.modes.bracketedPasteMode) askToPaste(clean, chat)
@@ -815,7 +817,7 @@ export function confirmPaste(text: string, chat: number): void {
   if (terminals.activeChat === chat) terminals.active?.paste(text)
 }
 
-export const pasteClipboard = (): void => void app.readClipboard().then(paste)
+export const pasteClipboard = (): void => void app.readClipboard().then((text) => paste(text))
 
 export function copySelection(): void {
   const text = terminals.selection()
@@ -1032,6 +1034,39 @@ export function goToWeb(): void {
   if (!next) return full()
   set({ layouts: kept(get().layouts, layout, next) })
   go(chat.id)
+}
+
+/** The key: for the web page with the keyboard, or else the first one on screen. */
+export function pickElement(): void {
+  const { pages } = get()
+  const layout = onScreen()
+  const open = layout && [layout.at, ...panes(layout.tree)].find((p) => p.type === 'browser' && pages[p.page] && !pages[p.page]!.blank)
+  if (open?.type === 'browser') pageDo(open.page, { do: 'pick', on: !pages[open.page]!.picking })
+}
+
+export function stopPicking(): void {
+  for (const page of Object.values(get().pages)) if (page.picking) pageDo(page.page, { do: 'pick', on: false })
+}
+
+/** A picked element goes to the agent beside the page. With several, the user says to which. */
+function picked(page: string, text: string): void {
+  const layout = onScreen()
+  const agents = (layout ? panes(layout.tree) : []).map(chatIn).filter((c) => c?.agent && c.status !== 'exited') as Chat[]
+  if (!agents.length) return toast('No agent runs beside this page. Start one in the chat, then pick the element again.')
+  if (agents.length === 1) return hold(agents[0]!.id, text)
+  const { left, bottom } = document.querySelector(`.pane[data-page="${page}"] .address`)!.getBoundingClientRect()
+  set({ details: false, menu: { x: left, y: bottom, items: agents.map((c) => ({ label: `Put it into ${c.title}`, run: () => hold(c.id, text) })) } })
+}
+
+/** Pastes a text into the message of an agent, which the user then sends. */
+function hold(id: number, text: string): void {
+  const chat = chatById(id)
+  // A shell would run what the page says, and a question would take it for its answer.
+  if (!chat?.agent || chat.status === 'exited') return toast('The agent in that chat has ended. Nothing was put there.')
+  if (chat.status === 'needs_you') return toast(`Answer what the agent in ${chat.title} asks first, then pick the element again.`)
+  select(id)
+  // By its name: the terminal becomes the active one only a moment later.
+  paste(text, id)
 }
 
 /** An agent opens a web page: its pane goes beside its chat, and the keyboard stays where it is. */
