@@ -1,12 +1,16 @@
-import { useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useMemo, useRef, useState } from 'react'
 import type { Chat } from '../../shared/protocol'
-import { chatIn, closeChat, closePane, onScreen, paneItems, resizePanes, select, showBeside, terminals } from '../actions'
+import { chatIn, closeChat, closePane, giveKeyboard, keyboardTo, onScreen, paneItems, resizePanes, select, showBeside, terminals, toggleFormatted } from '../actions'
 import { numbers } from '../groups'
-import { useKey } from '../keys'
+import { mac, useKey } from '../keys'
+import { baseName } from '../paths'
 import { boxes, chatPane, edges, idOf, same, type Box, type Edge, type Layout, type Pane, type Side } from '../layout'
 import { set, useView } from '../store'
 import { Icon } from './Icon'
 import { Mark, statusLabel, statusOf } from './Mark'
+
+// Loaded with the first file, so that a start without one is not slower.
+const FileBody = lazy(() => import('./Editor'))
 
 /** The chat being dragged, from its tab or its pane. */
 export const drag: { chat: number | null } = { chat: null }
@@ -52,6 +56,8 @@ export function Panes({ host, hidden }: { host: React.Ref<HTMLDivElement>; hidde
   const layout = useLayout()
   const [drop, setDrop] = useState<Drop | null>(null)
   const list = layout ? boxes(layout.tree) : []
+  // The pane of the only chat beside files stays: without a chat there is nothing to show them beside.
+  const lone = list.filter(({ pane }) => pane.type === 'chat').length === 1
   return (
     <div
       id="terms"
@@ -72,15 +78,22 @@ export function Panes({ host, hidden }: { host: React.Ref<HTMLDivElement>; hidde
       }}
     >
       <div className="host" ref={host} />
-      {layout && list.length > 1 && list.map(({ pane, box }) => <Frame key={idOf(pane)} pane={pane} box={box} at={same(pane, layout.at)} />)}
+      {layout &&
+        list.length > 1 &&
+        list.map(({ pane, box }) => {
+          const Kind = pane.type === 'file' ? FileFrame : Frame
+          return <Kind key={idOf(pane)} pane={pane} box={box} at={same(pane, layout.at)} lone={lone} />
+        })}
       {layout && edges(layout.tree).map((edge) => <Line key={edge.path} edge={edge} />)}
       {drop && <div className="dropat" style={room(drop.box)} />}
     </div>
   )
 }
 
-/** The name of a pane above what it shows. Terminals lie under it, outside React; anything else would be drawn here. */
-function Frame({ pane, box, at }: { pane: Pane; box: Box; at: boolean }) {
+const frame = (box: Box, at: boolean) => ({ className: `pane${at ? ' at' : ''}${box.x > 0 ? ' beside' : ''}${box.y > 0 ? ' below' : ''}`, style: room(box) })
+
+/** The name of a pane above what it shows. Terminals lie under it, outside React. */
+function Frame({ pane, box, at, lone }: { pane: Pane; box: Box; at: boolean; lone: boolean }) {
   const core = useView((v) => v.core)!
   const same = useMemo(() => numbers(core), [core])
   const closeKey = useKey('closePane')
@@ -89,7 +102,7 @@ function Frame({ pane, box, at }: { pane: Pane; box: Box; at: boolean }) {
   const number = same.get(chat.id)
   const name = number ? `${chat.title} ${number}` : chat.title
   return (
-    <section className={`pane${at ? ' at' : ''}${box.x > 0 ? ' beside' : ''}${box.y > 0 ? ' below' : ''}`} style={room(box)} data-chat={chat.id} aria-label={name}>
+    <section {...frame(box, at)} data-chat={chat.id} aria-label={name}>
       <header
         draggable
         onDragStart={(e) => {
@@ -112,19 +125,73 @@ function Frame({ pane, box, at }: { pane: Pane; box: Box; at: boolean }) {
           {chat.title}
         </span>
         {number && <span className="num">{number}</span>}
+        {!lone && (
+          <button
+            type="button"
+            className="iconbtn"
+            title={`Close pane${at ? ` (${closeKey})` : ''}. The chat stays open.`}
+            aria-label={`Close the pane of ${name}`}
+            onClick={(e) => {
+              e.stopPropagation()
+              closePane(chatPane(chat.key))
+            }}
+          >
+            <Icon name="x" />
+          </button>
+        )}
+      </header>
+    </section>
+  )
+}
+
+/** A file: its name above its text. */
+function FileFrame({ pane, box, at }: { pane: Pane; box: Box; at: boolean }) {
+  const path = pane.type === 'file' ? pane.path : ''
+  const file = useView((v) => v.files[path])
+  const closeKey = useKey('closePane')
+  if (pane.type !== 'file') return null
+  const name = baseName(path)
+  // From the folder it was opened from.
+  const within = path.slice(pane.root.length + 1) || name
+  const markdown = /\.(md|markdown|mdown|mkd)$/i.test(name)
+  const look = frame(box, at)
+  return (
+    <section {...look} className={`${look.className} file`} data-file={path} aria-label={name} onFocus={() => giveKeyboard(pane)}>
+      <header onClick={() => keyboardTo(pane)}>
+        <span className="nm" title={path}>
+          {within}
+        </span>
+        {file?.dirty && <span className="unsaved" role="img" aria-label="not saved" title={`Not saved. ${mac ? '⌘' : 'Ctrl+'}S saves.`} />}
+        {markdown && file?.status === 'ready' && (
+          <button
+            type="button"
+            className="btn plain formatted"
+            aria-pressed={file.formatted}
+            onClick={(e) => {
+              e.stopPropagation()
+              giveKeyboard(pane)
+              toggleFormatted(path)
+            }}
+          >
+            Formatted
+          </button>
+        )}
         <button
           type="button"
           className="iconbtn"
-          title={`Close pane${at ? ` (${closeKey})` : ''}. The chat stays open.`}
-          aria-label={`Close the pane of ${name}`}
+          title={`Close pane${at ? ` (${closeKey})` : ''}`}
+          aria-label={`Close ${name}`}
           onClick={(e) => {
             e.stopPropagation()
-            closePane(chatPane(chat.key))
+            closePane(pane)
           }}
         >
           <Icon name="x" />
         </button>
       </header>
+      <Suspense fallback={<div className="filebody" tabIndex={-1} />}>
+        <FileBody root={pane.root} path={path} at={at} />
+      </Suspense>
     </section>
   )
 }

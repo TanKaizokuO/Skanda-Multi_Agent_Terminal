@@ -101,6 +101,8 @@ Save the commands and prompts you type often under *Settings*, for every folder 
 switcher: <kbd>Enter</kbd> puts one into the chat on screen, <kbd>Shift</kbd> <kbd>Enter</kbd> into a new chat. A
 right-click on a + button lists them too. One set to run at once is run at a shell prompt or sent to an agent; anywhere
 else it is only typed.
+Open and edit a file beside the terminal: <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>L</kbd> lists the files of the folder,
+<kbd>Enter</kbd> opens one and <kbd>Ctrl</kbd> <kbd>S</kbd> saves it. Markdown can also be shown formatted.
 
 <table>
 <tr>
@@ -171,7 +173,10 @@ Skanda follows your system's dark or light setting. The button at the top right 
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Go to the pane at that side |
 | <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Move the edge of the pane |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>P</kbd> | Close the pane; its chat stays open as a tab |
-| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd> | Find text in the chat with the keyboard |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd> | Find text in the chat or file with the keyboard |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>L</kbd> | Show or hide the files of the folder |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>J</kbd> | Go to the next pane; in a file, the way out of the editor |
+| <kbd>Ctrl</kbd> <kbd>S</kbd> | Save the file, in a file pane |
 | <kbd>Ctrl</kbd> <kbd>+</kbd> / <kbd>−</kbd> / <kbd>0</kbd> | Bigger, smaller or usual text |
 | <kbd>Ctrl</kbd> <kbd>,</kbd> | Settings, where the letters of these keys can be changed |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>C</kbd> / <kbd>V</kbd> | Copy and paste in the terminal |

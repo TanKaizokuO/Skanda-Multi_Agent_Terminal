@@ -13,7 +13,8 @@ export type Chat = {
   agent: string | null
   status: Status
   untouched: boolean
-  copy: null | { filesChanged: number; ready: boolean }
+  /** `folder` is the chat's folder in the copy; missing from an older core. */
+  copy: null | { folder?: string; filesChanged: number; ready: boolean }
   /** Percent of the whole processor, only while it is heavy and steady. Missing from an older core. */
   load?: number | null
   createdAt: number
@@ -60,6 +61,9 @@ export type Quick = { id: number; name: string; text: string; folder: string | n
 
 /** When the core keeps the computer from sleeping, and why it could not. */
 export type Awake = { mode: 'never' | 'working' | 'always'; problem: string | null }
+
+/** One entry of a folder. */
+export type Entry = { name: string; dir: boolean; ignored: boolean }
 
 /** Tools that agents may use: the groups, the chats that wait for the user's word, and the words given. */
 export type Tools = {
@@ -132,5 +136,13 @@ export type Requests = {
   'pull.failures': [{ chat: number }, Failures]
   /** Puts the text the user has seen to the agent of the chat, and sends it. */
   'pull.send': [{ chat: number; text: string }, unknown]
+  /**
+   * Only inside `root`, which an open chat or a pin has to hold. With the `version`
+   * they had as `known`, only that comes back when nothing changed.
+   */
+  'files.list': [{ root: string; path: string; known?: string }, { version: string; entries?: Entry[]; more?: number }]
+  'files.read': [{ root: string; path: string; known?: string }, { version: string; text?: string }]
+  /** Refused with `changed` when the file is no longer at `version`; null expects none there. */
+  'files.write': [{ root: string; path: string; text: string; version: string | null }, { version: string }]
 }
 export type Method = keyof Requests

@@ -83,7 +83,7 @@ export class Terminals {
     private readonly dropped: (files: File[]) => void,
     private readonly copied: (text: string) => void,
     /** The user went to another terminal on screen, with the mouse. */
-    private readonly entered: (chat: number) => void,
+    private readonly entered: (chat: number, again?: boolean) => void,
   ) {
     this.dark.addEventListener('change', () => {
       for (const { term } of this.pool) term.options.theme = this.theme()
@@ -410,7 +410,9 @@ export class Terminals {
   }
 
   private enter(entry: Entry): void {
-    if (entry === this.current || !this.shown(entry.chat)) return
+    if (!this.shown(entry.chat)) return
+    // The keyboard may come back from a file, with this terminal still the current one.
+    if (entry === this.current) return this.entered(entry.chat, true)
     // At once, as a paste or a drop may follow in the same breath.
     this.current = entry
     this.flush(entry)
@@ -472,8 +474,11 @@ export class Terminals {
     this.asked++
   }
 
+  /** Takes the keyboard when something that is not a terminal has it; false when none has. */
+  elsewhere: (() => boolean) | null = null
+
   focus(): void {
-    this.current?.term.focus()
+    if (!this.elsewhere?.()) this.current?.term.focus()
   }
 
   /** For tests, which read other panes too. */

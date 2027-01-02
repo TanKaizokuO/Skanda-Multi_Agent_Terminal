@@ -18,6 +18,7 @@ const bridge: Bridge = {
   },
   window: (action) => ipcRenderer.send('window', action),
   closeAnswer: (answer) => ipcRenderer.send('close-answer', answer),
+  setUnsaved: (unsaved) => ipcRenderer.send('unsaved', unsaved),
   chooseFolder: () => ipcRenderer.invoke('choose-folder'),
   filePath: (file) => webUtils.getPathForFile(file),
   readClipboard: () => ipcRenderer.invoke('read-clipboard'),

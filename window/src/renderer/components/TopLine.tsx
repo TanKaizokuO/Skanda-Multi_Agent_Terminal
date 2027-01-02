@@ -1,4 +1,4 @@
-import { closeChat, keepChanges, toggleSidebar } from '../actions'
+import { closeChat, keepChanges, toggleFiles, toggleSidebar } from '../actions'
 import { useKey } from '../keys'
 import { baseName, tilde } from '../paths'
 import { set, useView } from '../store'
@@ -12,6 +12,8 @@ export function TopLine() {
   const hidden = useView((v) => v.sidebarHidden)
   const details = useView((v) => v.details)
   const sideKey = useKey('sidebar')
+  const filesKey = useKey('files')
+  const files = useView((v) => v.filesOpen)
   const copy = chat?.copy
   const state = chat?.status === 'needs_you' ? 'needs' : copy?.ready ? 'ready' : ''
   return (
@@ -61,6 +63,9 @@ export function TopLine() {
               </button>
             </span>
           )}
+          <button type="button" className="iconbtn filesbtn" title={`Files (${filesKey})`} aria-label="Files" aria-pressed={files} onClick={() => (files ? set({ filesOpen: false }) : toggleFiles())}>
+            <Icon name="file" />
+          </button>
         </>
       )}
     </div>

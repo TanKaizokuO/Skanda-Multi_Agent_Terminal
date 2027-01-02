@@ -16,7 +16,8 @@ export type Connection =
 export type AppEvent =
   | CoreEvent
   | { event: 'app.connection'; data: Connection }
-  | { event: 'app.confirmClose'; data: Record<string, never> }
+  /** `unsaved`: ask about the edits first; else about the agents at work. */
+  | { event: 'app.confirmClose'; data: { unsaved: boolean } }
   | { event: 'app.showChat'; data: { chat: number } }
   | { event: 'app.maximized'; data: { maximized: boolean } }
 
@@ -28,7 +29,10 @@ export type Bridge = {
   request<M extends Method>(method: M, params: Requests[M][0]): Promise<Reply<Requests[M][1]>>
   onEvent(listener: (event: AppEvent) => void): () => void
   window(action: 'minimize' | 'maximize' | 'close'): void
-  closeAnswer(answer: 'keep' | 'stop' | 'cancel'): void
+  /** `discard`: close although edits are not saved. */
+  closeAnswer(answer: 'keep' | 'stop' | 'cancel' | 'discard'): void
+  /** Whether the page holds edits of files that are not saved. */
+  setUnsaved(unsaved: boolean): void
   chooseFolder(): Promise<string | null>
   /** Where a dropped file is on disk, or '' when there is no file behind it. */
   filePath(file: File): string

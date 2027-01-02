@@ -4,7 +4,10 @@
  */
 
 /** What a pane shows. Another kind is one more member here, and its part in `idOf` and in `Panes.tsx`. */
-export type Pane = { type: 'chat'; /** The chat's key, which outlives its id. */ chat: string }
+export type Pane =
+  | { type: 'chat'; /** The chat's key, which outlives its id. */ chat: string }
+  /** A file that is open; the core reads and saves it inside `root`. */
+  | { type: 'file'; root: string; path: string }
 /** `first` is at the left or on top, and `share` is its part of the room. */
 export type Split = { dir: 'row' | 'column'; share: number; first: Tree; second: Tree }
 export type Tree = Pane | Split
@@ -24,10 +27,11 @@ const LEAST = 0.15
 
 const isSplit = (tree: Tree): tree is Split => 'dir' in tree
 /** The same thing is never in two panes, so what a pane shows also names it. */
-export const idOf = (pane: Pane): string => `${pane.type}:${pane.chat}`
+export const idOf = (pane: Pane): string => `${pane.type}:${pane.type === 'chat' ? pane.chat : pane.path}`
 export const same = (a: Pane, b: Pane): boolean => idOf(a) === idOf(b)
 
 export const chatPane = (chat: string): Pane => ({ type: 'chat', chat })
+export const filePane = (root: string, path: string): Pane => ({ type: 'file', root, path })
 export const alone = (pane: Pane): Layout => ({ tree: pane, at: pane })
 
 export const panes = (tree: Tree): Pane[] => (isSplit(tree) ? [...panes(tree.first), ...panes(tree.second)] : [tree])
@@ -134,6 +138,9 @@ export function toward(layout: Layout, side: Side): Pane | null {
   return (touching.find(across) ?? touching[0])?.pane ?? null
 }
 
+/** A layout is remembered while it has two panes and a chat, by which it is found again. */
+const lasting = (layout: Layout): boolean => isSplit(layout.tree) && panes(layout.tree).some((p) => p.type === 'chat')
+
 /**
  * All layouts after `next` took the place of `old`, the latest first. Each thing is in one of them only, and a
  * pane that is alone needs none.
@@ -141,11 +148,11 @@ export function toward(layout: Layout, side: Side): Pane | null {
 export function kept(layouts: Layout[], old: Layout | null, next: Layout | null): Layout[] {
   const mine = next ? panes(next.tree) : []
   const others = layouts.filter((l) => l !== old).map((l) => mine.reduce<Layout | null>((rest, pane) => rest && close(rest, pane), l))
-  return [next, ...others].filter((l) => l !== null).filter((l) => isSplit(l.tree))
+  return [next, ...others].filter((l) => l !== null).filter(lasting)
 }
 
 /** The layouts without the chats that are no longer there. */
 export function living(layouts: Layout[], chats: Set<string>): Layout[] {
   const gone = (l: Layout) => panes(l.tree).filter((p) => p.type === 'chat' && !chats.has(p.chat))
-  return layouts.map((l) => gone(l).reduce<Layout | null>((rest, pane) => rest && close(rest, pane), l)).filter((l) => l !== null).filter((l) => isSplit(l.tree))
+  return layouts.map((l) => gone(l).reduce<Layout | null>((rest, pane) => rest && close(rest, pane), l)).filter((l) => l !== null).filter(lasting)
 }

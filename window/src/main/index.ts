@@ -53,6 +53,9 @@ const flow = new Flow(
   (method, params) => void link.request(method, params).catch(() => {}),
 )
 let closeAllowed = false
+/** The page holds edits of files that are not saved, and the user has said to drop them. */
+let unsaved = false
+let dropping = false
 const chats = new Map<number, Chat>()
 
 function coreBinary(): string | null {
@@ -177,6 +180,8 @@ function invoke(channel: string, handle: (...args: unknown[]) => unknown): void 
 
 function registerIpc(): void {
   invoke('ready', () => {
+    // A new page holds no edits.
+    unsaved = dropping = false
     openPort(window!)
     offerTools(true)
     const { theme, notifications } = getPrefs()
@@ -219,6 +224,9 @@ function registerIpc(): void {
     else if (action === 'close') window?.close()
   })
   on('close-answer', (answer) => void closeAnswer(answer))
+  on('unsaved', (value) => {
+    if (typeof value === 'boolean') unsaved = value
+  })
   on('set-theme', (theme) => {
     if (!isTheme(theme)) return
     nativeTheme.themeSource = theme
@@ -236,6 +244,13 @@ function registerIpc(): void {
 }
 
 async function closeAnswer(answer: unknown): Promise<void> {
+  if (answer === 'discard') {
+    dropping = true
+    // Closing goes on, and may still ask about agents at work.
+    return window?.close()
+  }
+  // Only for the close that was asked about.
+  if (answer === 'cancel') dropping = false
   if (answer === 'stop') {
     const stopping = link.request('core.shutdown', { force: true })
     // The core leaves after answering; do not start another one.
@@ -249,6 +264,7 @@ async function closeAnswer(answer: unknown): Promise<void> {
 function createWindow(): void {
   const mac = process.platform === 'darwin'
   closeAllowed = false
+  unsaved = dropping = false
   window = new BrowserWindow({
     ...lastBounds(),
     minWidth: 720,
@@ -283,9 +299,11 @@ function createWindow(): void {
   win.on('unmaximize', () => send({ event: 'app.maximized', data: { maximized: false } }))
   win.on('close', (event) => {
     // A page that has crashed cannot ask; the shells are safe in the core either way.
-    if (closeAllowed || win.webContents.isCrashed() || ![...chats.values()].some(agentAtWork)) return
+    if (closeAllowed || win.webContents.isCrashed()) return
+    const edits = unsaved && !dropping
+    if (!edits && ![...chats.values()].some(agentAtWork)) return
     event.preventDefault()
-    send({ event: 'app.confirmClose', data: {} })
+    send({ event: 'app.confirmClose', data: { unsaved: edits } })
   })
   win.webContents.on('render-process-gone', () => offerTools(false))
   win.on('closed', () => {

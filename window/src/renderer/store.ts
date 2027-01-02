@@ -7,6 +7,23 @@ import { FONT_SIZE } from './theme'
 
 export type MenuItem = { label: string; run(): void }
 
+/** A file that is open. Its text and undo are with the editor, in documents.ts. */
+export type OpenFile = {
+  /** The folder the core is asked to read and save it in. */
+  root: string
+  /** `refused`: there is no text to show, and `problem` says why. */
+  status: 'loading' | 'ready' | 'refused'
+  /** It has edits that are not saved. */
+  dirty: boolean
+  /** On disk it is no longer the file that was read. */
+  disk: 'changed' | 'deleted' | null
+  problem: string | null
+  /** Markdown is shown formatted. */
+  formatted: boolean
+  /** Counts the changes of the text, so that the formatted view follows. */
+  edit: number
+}
+
 export type Dialog =
   | { type: 'switcher' }
   | { type: 'close' }
@@ -16,8 +33,10 @@ export type Dialog =
   | { type: 'paste'; text: string; lines: number; chat: number }
   /** `found` is null while the log is read. */
   | { type: 'failures'; chat: number; found: Failures | null }
+  /** Edits that would be lost: of the file whose pane closes, or with null of all, as the window closes. */
+  | { type: 'unsaved'; path: string | null }
 
-export type ActionId = 'newChat' | 'newHere' | 'switcher' | 'find' | 'close' | 'reopen' | 'sidebar' | 'splitRight' | 'splitDown' | 'closePane'
+export type ActionId = 'newChat' | 'newHere' | 'switcher' | 'find' | 'close' | 'reopen' | 'sidebar' | 'splitRight' | 'splitDown' | 'closePane' | 'files' | 'nextPane'
 
 export type View = {
   connection: Connection
@@ -26,6 +45,10 @@ export type View = {
   current: number | null
   /** The folders shown as several panes, the latest first. The one with the chat above is on screen. */
   layouts: Layout[]
+  /** The files that are open, by path. */
+  files: Record<string, OpenFile>
+  /** The list of files. */
+  filesOpen: boolean
   sidebarWidth: number
   sidebarHidden: boolean
   historyOpen: boolean
@@ -66,6 +89,9 @@ let view: View = {
   core: null,
   current: null,
   layouts: saved.layouts ?? [],
+  files: {},
+  // Closed at every start.
+  filesOpen: false,
   sidebarWidth: saved.sidebarWidth ?? 256,
   sidebarHidden: saved.sidebarHidden ?? false,
   // Closed at every start.
