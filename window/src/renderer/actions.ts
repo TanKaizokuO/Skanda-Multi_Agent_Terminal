@@ -1,6 +1,6 @@
 /** Everything the user can do, and what the window does with what the core says. */
 import type { AppEvent, Connection, Theme } from '../shared/bridge'
-import type { Awake, Chat, Join, Method, Requests, State } from '../shared/protocol'
+import type { Awake, Chat, Join, Method, Quick, Requests, State } from '../shared/protocol'
 import { mates, moved, neighbour, partOf, recent, reordered, shownIn } from './groups'
 import { cleanPaste, pastedLines, quotePath } from './paste'
 import { baseName } from './paths'
@@ -92,6 +92,7 @@ async function loadState(): Promise<void> {
   if (!core) return
   set({ core })
   if (core.awake) showAwake(core.awake)
+  void loadQuick()
   const known = core.chats.some((c) => c.id === get().current)
   const latest = core.chats.toSorted((a, b) => b.lastUsedAt - a.lastUsedAt)[0]
   select(known ? get().current : (latest?.id ?? null))
@@ -151,6 +152,13 @@ function onEvent(event: AppEvent): void {
       break
     case 'awake.updated':
       showAwake(event.data.awake)
+      break
+    case 'quick.updated':
+      set({ quick: event.data.quick })
+      break
+    case 'quick.held':
+      // Only the window that shows that chat asks.
+      if (terminals.activeChat === event.data.chat) askToPaste(event.data.text, event.data.chat)
       break
     case 'app.connection':
       connection(event.data)
@@ -424,10 +432,11 @@ export function paste(text: string): void {
   const chat = terminals.activeChat
   const clean = cleanPaste(text)
   if (!term || chat === null || !clean) return
-  const lines = pastedLines(clean)
-  if (lines > 1 && !term.modes.bracketedPasteMode) set({ dialog: { type: 'paste', text: clean, lines, chat } })
+  if (pastedLines(clean) > 1 && !term.modes.bracketedPasteMode) askToPaste(clean, chat)
   else term.paste(clean)
 }
+
+const askToPaste = (text: string, chat: number): void => set({ dialog: { type: 'paste', text, lines: pastedLines(text), chat }, menu: null, details: false })
 
 /** Types the paths of dropped files at the cursor, and runs nothing. */
 export function dropFiles(files: File[]): void {
@@ -480,4 +489,63 @@ export function setTheme(theme: Theme): void {
   app.setTheme(theme)
   set({ theme })
   if (!get().dialog) terminals.focus()
+}
+
+/** The saved entries, all of them or those of a folder. An older core has none, which is no reason for a message. */
+export async function savedEntries(folder?: string): Promise<Quick[] | null> {
+  const reply = await app.request('quick.list', folder ? { folder } : {})
+  return reply.ok ? reply.result : null
+}
+
+/** For Settings. Read once the core is there, and kept up by its events. */
+const loadQuick = async (): Promise<void> => set({ quick: await savedEntries() })
+
+/** `false` when the core refused it, which has been said. */
+export async function saveQuick({ id, folder, ...entry }: Omit<Quick, 'id'> & { id?: number }): Promise<boolean> {
+  return (await call('quick.save', { ...entry, ...(id ? { id } : {}), ...(folder ? { folder } : {}) })) !== null
+}
+
+export const removeQuick = (id: number): void => void call('quick.remove', { id })
+
+/** Moves an entry one place up or down. */
+export function moveQuick(id: number, by: -1 | 1): void {
+  const ids = (get().quick ?? []).map((q) => q.id)
+  const other = ids[ids.indexOf(id) + by]
+  if (other !== undefined) void call('quick.reorder', { ids: moved(ids, id, other) })
+}
+
+/** Puts an entry into the chat on screen. The core decides whether Enter follows it. */
+export async function runQuick(entry: Quick): Promise<void> {
+  const chat = terminals.activeChat
+  if (chat === null) return newWithQuick(entry, get().core?.mainFolder ?? null)
+  const reply = await app.request('quick.run', { id: entry.id, chat })
+  // The program takes no marked pastes: asked about, as a pasted text is.
+  if (!reply.ok && reply.code === 'unmarked') return askToPaste(entry.text, chat)
+  if (!reply.ok && reply.code !== 'disconnected') toast(sentence(reply.message))
+  terminals.focus()
+}
+
+/** Puts an entry into a new chat of `folder`, once its shell is ready. */
+export async function newWithQuick(entry: Quick, folder: string | null): Promise<void> {
+  if (!folder) return
+  const reply = await app.request('quick.run', { id: entry.id, folder, ...terminals.size() })
+  if (reply.ok) {
+    const { core } = get()
+    if (core) fold(shownIn(core, reply.result.folder), false)
+    return show(reply.result)
+  }
+  if (reply.code === 'unmarked') toast('This shell would run each line as it arrives. Open a chat there first.')
+  else if (reply.code !== 'disconnected') toast(sentence(reply.message))
+}
+
+/** The menu of a + button: a new chat, and the entries that can start one there. */
+export async function plusMenu(event: React.MouseEvent, folder: string, plain: () => void): Promise<void> {
+  event.preventDefault()
+  event.stopPropagation()
+  // From the keyboard there is no pointer to open it at.
+  const box = event.currentTarget.getBoundingClientRect()
+  const [x, y] = event.clientX || event.clientY ? [event.clientX, event.clientY] : [box.left, box.bottom]
+  const entries = (await savedEntries(folder)) ?? []
+  const items = entries.map((entry) => ({ label: entry.name, run: () => void newWithQuick(entry, folder) }))
+  set({ details: false, menu: { x, y, items: [{ label: 'New chat', run: plain }, ...items] } })
 }

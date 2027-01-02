@@ -31,7 +31,7 @@ export function Scrim({ label, className = '', children }: { label: string; clas
         onKeyDown={(e) => {
           if (e.key !== 'Tab') return
           // Focus stays inside the box.
-          const all = [...box.current!.querySelectorAll<HTMLElement>('button, input')]
+          const all = [...box.current!.querySelectorAll<HTMLElement>('button, input, select, textarea')]
           const at = all.indexOf(document.activeElement as HTMLElement)
           e.preventDefault()
           all[(at + (e.shiftKey ? -1 : 1) + all.length) % all.length]?.focus()
@@ -194,11 +194,12 @@ function OpenMenu({ x, y, items }: { x: number; y: number; items: MenuItem[] }) 
           all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus()
         }}
       >
-        {items.map((item) => (
+        {items.map((item, i) => (
           <button
             type="button"
             role="menuitem"
-            key={item.label}
+            // Two saved entries may have one name.
+            key={i}
             onClick={() => {
               set({ menu: null })
               item.run()

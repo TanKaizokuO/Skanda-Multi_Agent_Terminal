@@ -25,7 +25,7 @@ chmodSync(dirname(socketPath), 0o700)
 
 const store = join(dataDir, 'fake.json')
 const saved = existsSync(store) ? JSON.parse(readFileSync(store, 'utf8')) : {}
-const state = { mainFolder: saved.mainFolder ?? null, pinned: saved.pinned ?? [], joined: saved.joined ?? [], awake: saved.awake ?? 'never', history: saved.history ?? [] }
+const state = { mainFolder: saved.mainFolder ?? null, pinned: saved.pinned ?? [], joined: saved.joined ?? [], awake: saved.awake ?? 'never', history: saved.history ?? [], quick: saved.quick ?? [] }
 const tools = { groups: [{ id: 'chats', name: 'See your chats', about: 'The names, folders and states of all open chats.', on: true }], asks: [], answers: [] }
 const save = () => writeFileSync(store, JSON.stringify(state))
 
@@ -297,6 +297,37 @@ const methods = {
     return {}
   },
 
+  'quick.list': (p) =>
+    state.quick.filter((q) => {
+      if (!p.folder || !q.folder) return true
+      const host = state.joined.find((j) => j.path === q.folder)?.into ?? q.folder
+      return [host, q.folder, ...state.joined.filter((j) => j.into === host).map((j) => j.path)].some((s) => within(p.folder, s))
+    }),
+  'quick.save': (p) => {
+    const entry = { id: p.id ?? 1 + Math.max(0, ...state.quick.map((q) => q.id)), name: p.name.trim(), text: p.text.replace(/\r\n?/g, '\n').trimEnd(), folder: p.folder ?? null, run: p.run }
+    keep(p.id ? state.quick.map((q) => (q.id === p.id ? entry : q)) : [...state.quick, entry])
+    return entry
+  },
+  'quick.remove': (p) => keep(state.quick.filter((q) => q.id !== p.id)),
+  'quick.reorder': (p) => keep(p.ids.map((id) => state.quick.find((q) => q.id === id))),
+  'quick.run': (p) => {
+    const q = state.quick.find((q) => q.id === p.id)
+    const c = p.chat ? need(p.chat) : open(p.folder, { size: [p.cols, p.rows] })
+    const shown = c.buffer.toString()
+    const unmarked = q.text.includes('\n') && shown.lastIndexOf('\x1b[?2004h') <= shown.lastIndexOf('\x1b[?2004l')
+    if (unmarked && p.chat) throw new Refused('unmarked', 'this program runs each line as it arrives')
+    changed(c)
+    if (unmarked) setTimeout(() => emit('quick.held', { chat: c.id, text: q.text }), 300)
+    else {
+      print(c, q.text.replaceAll('\n', '\r\n'))
+      if (q.run && c.status !== 'needs_you') {
+        print(c, '\r\n')
+        run(c, q.text)
+      } else c.line += q.text
+    }
+    return view(c)
+  },
+
   // Only tests use these.
   'test.patch': (p) => {
     const c = need(p.chat)
@@ -347,6 +378,13 @@ function joined(next) {
   emit('joined.updated', { joined: next })
   for (const c of chats.values()) changed(c)
   return { joined: next }
+}
+
+function keep(next) {
+  state.quick = next
+  save()
+  emit('quick.updated', { quick: next })
+  return {}
 }
 
 function finishCopy(id) {

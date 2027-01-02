@@ -90,6 +90,11 @@ fn kind(shell: &str) -> Kind {
     }
 }
 
+/// Does the user's shell say when it stands at a prompt?
+pub fn reports_prompts() -> bool {
+    !matches!(kind(&os::user_shell()), Kind::Cmd | Kind::Other)
+}
+
 /// Runs the integration after the user's profile. Read as text, so that the
 /// execution policy for script files does not apply to it.
 const POWERSHELL: &str =

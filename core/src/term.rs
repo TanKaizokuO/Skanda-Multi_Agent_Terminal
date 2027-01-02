@@ -122,10 +122,20 @@ impl Scanner {
     }
 
     pub fn alternate_screen(&self) -> bool {
+        self.switched(1049)
+    }
+
+    /// The program in front wants pasted text marked as such.
+    pub fn marks_pastes(&self) -> bool {
+        self.switched(2004)
+    }
+
+    /// Is `mode` other than the terminal has it by default?
+    fn switched(&self, mode: u16) -> bool {
         MODES
             .iter()
             .zip(self.changed)
-            .any(|(&m, on)| m == 1049 && on)
+            .any(|(&m, on)| m == mode && on)
     }
 
     fn mode_prefix(&self) -> Vec<u8> {

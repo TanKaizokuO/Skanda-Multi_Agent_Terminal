@@ -34,6 +34,9 @@ export type HistoryItem = {
 /** A folder that the user has put into another one, to have both as one. */
 export type Join = { path: string; into: string }
 
+/** A command or prompt saved under a name. Without a `folder` it is for every folder. */
+export type Quick = { id: number; name: string; text: string; folder: string | null; run: boolean }
+
 /** When the core keeps the computer from sleeping, and why it could not. */
 export type Awake = { mode: 'never' | 'working' | 'always'; problem: string | null }
 
@@ -61,6 +64,9 @@ export type CoreEvent =
   | { event: 'awake.updated'; data: { awake: Awake } }
   | { event: 'tools.updated'; data: { tools: Tools } }
   | { event: 'tool.call'; data: ToolCall }
+  | { event: 'quick.updated'; data: { quick: Quick[] } }
+  /** A new chat did not get its entry: its lines would each have run as they arrived. */
+  | { event: 'quick.held'; data: { chat: number; text: string } }
 
 /** Requests the page may make. `hello`, `core.shutdown`, `tools.offer` and `tool.answer` belong to the main process. */
 export type Requests = {
@@ -89,5 +95,13 @@ export type Requests = {
   /** `ask` refuses what waits now, and asks again the next time. */
   'tools.permit': [{ chat: number; group: string; answer: 'ask' | 'allow' | 'never' }, unknown]
   'tools.switch': [{ group: string; on: boolean }, unknown]
+  /** With a folder, only the entries that show there. Unknown to an older core, as the ones below are. */
+  'quick.list': [{ folder?: string }, Quick[]]
+  /** Adds an entry, or changes the one with `id`. */
+  'quick.save': [{ id?: number; name: string; text: string; folder?: string; run: boolean }, Quick]
+  'quick.remove': [{ id: number }, unknown]
+  'quick.reorder': [{ ids: number[] }, unknown]
+  /** Into `chat`, or into a new chat of `folder`. Refused with `unmarked` when lines would each run. */
+  'quick.run': [{ id: number; chat: number } | { id: number; folder: string; cols: number; rows: number }, Chat]
 }
 export type Method = keyof Requests

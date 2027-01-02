@@ -1,4 +1,4 @@
-//! SQLite: settings, pins, joined folders, open chats, history and commands. No output is stored.
+//! SQLite: settings, pins, joined folders, saved entries, open chats, history and commands. No output is stored.
 
 use crate::copy::Copy;
 use crate::rules::Join;
@@ -48,6 +48,18 @@ impl Record {
     }
 }
 
+/// A command or prompt the user has saved under a name: `Quick` of PROTOCOL.md.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Quick {
+    pub id: i64,
+    pub name: String,
+    pub text: String,
+    /// The one folder it is for; every folder without one.
+    pub folder: Option<String>,
+    /// Enter follows it, where that is safe. Otherwise it is only typed.
+    pub run: bool,
+}
+
 pub struct Store {
     db: Connection,
 }
@@ -66,6 +78,8 @@ CREATE TABLE IF NOT EXISTS commands (chat_key TEXT NOT NULL, folder TEXT NOT NUL
   command TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS commands_chat ON commands (chat_key);
 CREATE TABLE IF NOT EXISTS more (key TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS quick (id INTEGER PRIMARY KEY AUTOINCREMENT, position INTEGER NOT NULL,
+  name TEXT NOT NULL, text TEXT NOT NULL, folder TEXT, run INTEGER NOT NULL);
 PRAGMA user_version = 1;
 ";
 
@@ -194,6 +208,58 @@ impl Store {
             tx.execute(
                 "INSERT INTO joined VALUES (?1, ?2, ?3)",
                 params![i as i64, join.path, join.into],
+            )?;
+        }
+        tx.commit()
+    }
+
+    pub fn quick(&self) -> Result<Vec<Quick>> {
+        let mut q = self
+            .db
+            .prepare("SELECT id, name, text, folder, run FROM quick ORDER BY position, id")?;
+        q.query_map([], |r| {
+            Ok(Quick {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                text: r.get(2)?,
+                folder: r.get(3)?,
+                run: r.get(4)?,
+            })
+        })?
+        .collect()
+    }
+
+    /// Adds an entry at the end and gives it its id, or changes the one with
+    /// the id it has. `false` when there is none with that id.
+    pub fn save_quick(&self, entry: &mut Quick) -> Result<bool> {
+        let e = &*entry;
+        if e.id != 0 {
+            let changed = self.db.execute(
+                "UPDATE quick SET name = ?2, text = ?3, folder = ?4, run = ?5 WHERE id = ?1",
+                params![e.id, e.name, e.text, e.folder, e.run],
+            )?;
+            return Ok(changed > 0);
+        }
+        self.db.execute(
+            "INSERT INTO quick (position, name, text, folder, run)
+             SELECT coalesce(max(position), 0) + 1, ?1, ?2, ?3, ?4 FROM quick",
+            params![e.name, e.text, e.folder, e.run],
+        )?;
+        entry.id = self.db.last_insert_rowid();
+        Ok(true)
+    }
+
+    pub fn remove_quick(&self, id: i64) -> Result<()> {
+        self.db.execute("DELETE FROM quick WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn order_quick(&mut self, ids: &[i64]) -> Result<()> {
+        let tx = self.db.transaction()?;
+        for (i, id) in ids.iter().enumerate() {
+            tx.execute(
+                "UPDATE quick SET position = ?2 WHERE id = ?1",
+                params![id, i as i64],
             )?;
         }
         tx.commit()

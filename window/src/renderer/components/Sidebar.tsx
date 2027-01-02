@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Chat } from '../../shared/protocol'
-import { closeChat, fold, folderItems, joinFolder, movePin, newChat, newIn, openFolder, openSwitcher, select, splitFolder, splitItems, terminals, togglePin } from '../actions'
+import { closeChat, fold, folderItems, joinFolder, movePin, newChat, newIn, openFolder, openSwitcher, plusMenu, select, splitFolder, splitItems, terminals, togglePin } from '../actions'
 import { groups, numbers, pins, whereIn, type Group } from '../groups'
 import { useKey } from '../keys'
 import { tilde } from '../paths'
@@ -170,6 +170,7 @@ function Folder({ group, current, home, same }: { group: Group; current: number 
           title={`New chat in ${group.label}${here ? ` (${hereKey})` : ''}`}
           aria-label={`New chat in ${group.label}`}
           onClick={() => void newIn(path)}
+          onContextMenu={(e) => void plusMenu(e, path, () => void newIn(path))}
         >
           <Icon name="plus" />
         </button>

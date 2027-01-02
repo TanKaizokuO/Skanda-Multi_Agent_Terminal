@@ -276,6 +276,8 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 .res .kind { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--faint); width: 76px; flex: none; }
 .res .hrow .nm { font-weight: 500; }
 .res .age { font: 12px var(--mono); color: var(--faint); max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sw .hint { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 8px 10px 3px; border-top: 1px solid var(--edge); font-size: 12px; color: var(--faint); }
+.sw .hint kbd:not(:first-child) { margin-left: 10px; }
 .pop, .menu { position: fixed; }
 .menu { padding: 5px; min-width: 190px; border-radius: 12px; animation: drop .14s var(--ease); }
 @keyframes drop { from { opacity: 0; transform: translateY(-5px) scale(.97); } }
@@ -312,6 +314,20 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--faint); transition: transform .15s var(--ease); }
 .switch[aria-checked='true'] { background: var(--sage-fill); border-color: transparent; }
 .switch[aria-checked='true']::after { transform: translateX(16px); background: var(--sage-ink); }
+/* Saved commands and prompts */
+.set.saved { min-height: 44px; }
+.set.saved > span:first-child, .set.saved small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.set.saved .btn { padding: 3px 9px; font-weight: 500; }
+.set.saved [aria-disabled='true'] { opacity: .35; }
+.set.note { font-weight: 400; color: var(--faint); }
+.entry { display: flex; flex-direction: column; gap: 8px; padding: 10px 0 12px; border-bottom: 1px solid var(--edge); }
+.entry input, .entry textarea, .entry select { font: inherit; color: var(--text); background: var(--hover); border: 1px solid var(--edge2); border-radius: 8px; padding: 6px 10px; }
+.entry textarea { font: 12.5px/1.5 var(--mono); resize: vertical; min-height: 60px; }
+.entry select { flex: 1; min-width: 0; }
+.entry option { background: var(--raise); color: var(--text); }
+.entry .where { display: flex; gap: 8px; }
+.entry .set { border-bottom: 0; padding: 0; }
+.entry .acts { display: flex; gap: 8px; justify-content: flex-end; }
 .keybtn { border-radius: 6px; flex: none; }
 .keybtn:hover kbd, .keybtn:focus-visible kbd { color: var(--text); background: var(--press); }
 

@@ -7,6 +7,7 @@ import { useView } from '../store'
 import { FONT_SIZE } from '../theme'
 import { Icon } from './Icon'
 import { Scrim } from './Overlays'
+import { SavedEntries } from './SavedEntries'
 import { ToolSettings } from './Tools'
 
 const THEMES = [
@@ -96,6 +97,7 @@ export function Settings() {
           </span>
           <button type="button" role="switch" className="switch" aria-label="Copying by programs" aria-checked={programsCopy} onClick={() => setProgramsCopy(!programsCopy)} />
         </div>
+        <SavedEntries />
         <ToolSettings />
         <h3>Keys</h3>
         {ACTIONS.map((action) => (

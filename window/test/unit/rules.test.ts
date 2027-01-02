@@ -156,6 +156,15 @@ describe('what the page may ask for', () => {
     expect(checkRequest('tools.offer', { groups: [] })).toBeNull()
     expect(checkRequest('tools.permit', { chat: 1, group: 'chats', answer: 'yes' })).toBeNull()
   })
+  it('takes saved entries of several lines, and none that could act as keys', () => {
+    const entry = { name: 'review', text: 'one\r\ntwo\n\tthree', run: false }
+    expect(checkRequest('quick.save', entry)).toEqual(entry)
+    for (const bad of [{ text: '' }, { text: ' \n' }, { text: 'a\x1b[201~' }, { text: 'a\x03' }, { text: 'a\x9b' }, { text: 'x'.repeat(65537) }, { name: 'a\nb' }, { folder: 'here' }, { run: 1 }]) {
+      expect(checkRequest('quick.save', { ...entry, ...bad }), JSON.stringify(bad)).toBeNull()
+    }
+    expect(checkRequest('quick.reorder', { ids: ['1'] })).toBeNull()
+    expect(checkRequest('quick.run', { id: 1, folder: 'here', cols: 80, rows: 24 })).toBeNull()
+  })
 })
 
 describe('notifications', () => {
