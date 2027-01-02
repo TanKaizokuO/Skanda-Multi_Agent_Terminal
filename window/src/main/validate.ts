@@ -1,5 +1,6 @@
 /** Checks what the page asks for before it reaches the core. Unknown fields are dropped. */
 import { isAbsolute, relative, sep } from 'node:path'
+import type { PageAction } from '../shared/bridge'
 import type { Method } from '../shared/protocol'
 
 type Check = (value: unknown) => boolean
@@ -92,4 +93,22 @@ export function checkRequest(method: unknown, params: unknown): Record<string, u
   }
   if (method.startsWith('files.') && !within(clean.root as string, clean.path as string)) return null
   return clean
+}
+
+export const isPageId = (value: unknown): value is string => typeof value === 'string' && /^[\w-]{1,40}$/.test(value)
+
+const pixels: Check = (v) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 20000
+const PAGE_ACTIONS = new Set(['back', 'forward', 'reload', 'halt', 'tools', 'stop', 'allow', 'close', 'full'])
+
+export function checkPageAction(value: unknown): PageAction | null {
+  if (typeof value !== 'object' || value === null) return null
+  const action = value as Record<string, unknown>
+  const good =
+    action.do === 'open' ? typeof action.address === 'string' && action.address.length <= 4096
+    : action.do === 'zoom' ? action.by === -1 || action.by === 0 || action.by === 1
+    : action.do === 'focus' ? Number.isInteger(action.after)
+    : action.do === 'hand' ? id(action.chat)
+    : action.do === 'place' ? action.box === null || (typeof action.box === 'object' && ['x', 'y', 'width', 'height'].every((side) => pixels((action.box as Record<string, unknown>)[side])))
+    : typeof action.do === 'string' && PAGE_ACTIONS.has(action.do)
+  return good ? (value as PageAction) : null
 }

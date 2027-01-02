@@ -7,18 +7,23 @@ import { createRoot } from 'react-dom/client'
 import { PORT_MESSAGE } from '../shared/bridge'
 import { start, terminals } from './actions'
 import { App } from './App'
-import { installKeys } from './keys'
+import { installKeys, watchKeys } from './keys'
 import { watchPulls } from './pulls'
-import { get } from './store'
+import { get, set } from './store'
 
 window.addEventListener('message', (event) => {
   if (event.source === window && event.data === PORT_MESSAGE && event.ports[0]) terminals.setPort(event.ports[0])
 })
 // A file dropped on the window must not replace the page.
 window.addEventListener('dragover', (event) => event.preventDefault())
-window.addEventListener('drop', (event) => event.preventDefault())
+window.addEventListener('drop', (event) => {
+  event.preventDefault()
+  // What was dragged may be gone by now, and then does not say that its drag has ended.
+  set({ dragged: false })
+})
 
 installKeys()
+watchKeys()
 void terminals.loadFonts()
 const root = createRoot(document.getElementById('root')!)
 flushSync(() => root.render(<App />))

@@ -29,6 +29,9 @@ const bridge: Bridge = {
   setNotifications: (on) => ipcRenderer.send('set-notifications', on),
   openFolder: (path, editor) => ipcRenderer.invoke('open-folder', path, editor),
   retry: () => ipcRenderer.send('retry'),
+  page: (id, action) => ipcRenderer.send('page', id, action),
+  pagePicture: (id) => ipcRenderer.invoke('page-picture', id),
+  pageKeys: (letters, tabs) => ipcRenderer.send('page-keys', letters, tabs),
 }
 
 contextBridge.exposeInMainWorld('app', bridge)

@@ -696,7 +696,7 @@ test('after a limit another account is offered, and one chat can have its own', 
 })
 
 test('the window offers to ask, carries out a tool and says why one failed', async () => {
-  assert.deepEqual((await calls()).find((c) => c.method === 'tools.offer').params, { groups: [] })
+  assert.deepEqual((await calls()).find((c) => c.method === 'tools.offer').params, { groups: ['browser'] })
   await app.evaluate(() => {
     globalThis.carriers.stand = async (tool, args) => {
       if (tool === 'bad') throw new Error('It broke.')

@@ -14,6 +14,43 @@ export type Connection =
   /** `problem` is set once the core has failed for long enough to say so. */
   | { state: 'lost'; problem: string | null }
 
+/** In pixels of the window. */
+export type Box = { x: number; y: number; width: number; height: number }
+
+/** A web page in a pane. All of it may be chosen by the page, except what is said otherwise. */
+export type PageState = {
+  page: string
+  address: string
+  title: string
+  loading: boolean
+  back: boolean
+  forward: boolean
+  zoom: number
+  /** There is nothing to show: no page yet, or one that failed. */
+  blank: boolean
+  /** In words of the app. */
+  problem: string | null
+  /** The key of the chat whose agent may use it. */
+  chat: string | null
+  /** The user has stopped that agent. */
+  stopped: boolean
+  /** The agent is using it at this moment. */
+  busy: boolean
+}
+
+/** What the user does with a web page. `open` makes it when there is none with that name. */
+export type PageAction =
+  | { do: 'open'; address: string }
+  /** Where it is in the window; null takes it away, and it runs on. */
+  | { do: 'place'; box: Box | null }
+  | { do: 'zoom'; by: -1 | 0 | 1 }
+  /** Lets the agent of a chat use it. */
+  | { do: 'hand'; chat: number }
+  /** Gives it the keyboard, unless a key that came after `after` (see `app.key`) is still to be handled. */
+  | { do: 'focus'; after: number }
+  /** `full`: there was no room for the pane that an agent asked for. */
+  | { do: 'back' | 'forward' | 'reload' | 'halt' | 'tools' | 'stop' | 'allow' | 'close' | 'full' }
+
 export type AppEvent =
   | CoreEvent
   | { event: 'app.connection'; data: Connection }
@@ -21,6 +58,13 @@ export type AppEvent =
   | { event: 'app.confirmClose'; data: { unsaved: boolean } }
   | { event: 'app.showChat'; data: { chat: number } }
   | { event: 'app.maximized'; data: { maximized: boolean } }
+  | { event: 'app.page'; data: PageState }
+  /** The agent of a chat, given by its key, needs a pane for this page. */
+  | { event: 'app.openPage'; data: { page: string; chat: string } }
+  /** The user clicked in a web page. */
+  | { event: 'app.pageFocus'; data: { page: string } }
+  /** A key of the app was pressed in a web page. */
+  | { event: 'app.key'; data: { count: number; key: string; code: string; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; metaKey: boolean } }
 
 /** What the preload puts on `window.app`. */
 export type Bridge = {
@@ -47,6 +91,11 @@ export type Bridge = {
   /** Opens a folder in the file manager, or in the editor with this id. */
   openFolder(path: string, editor: string | null): Promise<boolean>
   retry(): void
+  page(id: string, action: PageAction): void
+  /** A picture (JPEG) of a web page that is on screen. */
+  pagePicture(id: string): Promise<Uint8Array | null>
+  /** The app's keys that hold in a web page too: letters, and the digits up to the number of tabs. */
+  pageKeys(letters: string, tabs: number): void
 }
 
 /** Sent over the data port. Terminal bytes are never JSON. */

@@ -1,8 +1,8 @@
 /** What the window shows. Terminal output never comes here. */
 import { useSyncExternalStore } from 'react'
-import type { Connection, Editor, Theme } from '../shared/bridge'
+import type { Connection, Editor, PageState, Theme } from '../shared/bridge'
 import type { Failures, HistoryItem, Pull, Quick, State } from '../shared/protocol'
-import type { Layout } from './layout'
+import { withoutPages, type Layout } from './layout'
 import { FONT_SIZE, type Palette } from './theme'
 import { readImported, type Choice } from './themes'
 
@@ -38,7 +38,7 @@ export type Dialog =
   /** Edits that would be lost: of the file whose pane closes, or with null of all, as the window closes. */
   | { type: 'unsaved'; path: string | null }
 
-export type ActionId = 'newChat' | 'newHere' | 'switcher' | 'find' | 'close' | 'reopen' | 'sidebar' | 'splitRight' | 'splitDown' | 'closePane' | 'files' | 'nextPane'
+export type ActionId = 'newChat' | 'newHere' | 'switcher' | 'find' | 'close' | 'reopen' | 'sidebar' | 'splitRight' | 'splitDown' | 'closePane' | 'files' | 'web' | 'nextPane'
 
 export type View = {
   connection: Connection
@@ -49,6 +49,10 @@ export type View = {
   layouts: Layout[]
   /** The files that are open, by path. */
   files: Record<string, OpenFile>
+  /** The web pages in panes, by name. One that was never given an address is not here. */
+  pages: Record<string, PageState>
+  /** Something is dragged over the panes, and a web page would be in its way. */
+  dragged: boolean
   /** The list of files. */
   filesOpen: boolean
   sidebarWidth: number
@@ -95,8 +99,10 @@ let view: View = {
   connection: { state: 'connecting' },
   core: null,
   current: null,
-  layouts: saved.layouts ?? [],
+  layouts: withoutPages(saved.layouts ?? []),
   files: {},
+  pages: {},
+  dragged: false,
   // Closed at every start.
   filesOpen: false,
   sidebarWidth: saved.sidebarWidth ?? 256,

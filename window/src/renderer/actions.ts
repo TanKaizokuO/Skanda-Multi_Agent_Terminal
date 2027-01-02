@@ -1,8 +1,8 @@
 /** Everything the user can do, and what the window does with what the core says. */
-import type { AppEvent, Connection, Theme } from '../shared/bridge'
+import type { AppEvent, Connection, PageAction, Theme } from '../shared/bridge'
 import type { AgentId, Awake, Chat, HistoryItem, Join, Method, Quick, Requests, State } from '../shared/protocol'
 import { mates, moved, neighbour, partOf, recent, reordered, shownIn } from './groups'
-import { alone, boxes, boxOf, chatPane, close, filePane, has, kept, living, MOST, nudge, panes, put, resize, same, split, toward, type Layout, type Pane, type Side } from './layout'
+import { alone, boxes, boxOf, browserPane, chatPane, close, filePane, has, kept, living, MOST, nudge, panes, put, resize, same, split, toward, type Layout, type Pane, type Side } from './layout'
 import { cleanPaste, pastedLines, quotePath } from './paste'
 import { baseName } from './paths'
 import { get, set, type MenuItem } from './store'
@@ -34,8 +34,8 @@ export const terminals = new Terminals(call, (url) => app.openLink(url), paste, 
   const { find } = get()
   if (find && (find.at !== at || find.count !== count)) set({ find: { ...find, at, count } })
 }, dropFiles, copyFromProgram, entered)
-// The keyboard of a file stays with it, also after a menu or a dialog.
-terminals.elsewhere = focusFile
+// The keyboard of a file or a web page stays with it, also after a menu or a dialog.
+terminals.elsewhere = () => focusFile() || focusPage()
 
 export const chatById = (id: number | null): Chat | undefined => get().core?.chats.find((c) => c.id === id)
 
@@ -168,7 +168,7 @@ export function showBeside(id: number, to: Pane, side: Side | null): void {
   const layout = onScreen()
   const pane = paneOf(id)
   if (!layout || !pane) return
-  if (!side && to.type === 'file' && !has(layout, pane)) side = 'right'
+  if (!side && to.type !== 'chat' && !has(layout, pane)) side = 'right'
   const next = same(pane, to) || !has(layout, to) ? null : side ? split(layout, to, side, pane) : put(layout, to, pane)
   if (!next) {
     if (side && !same(pane, to) && panes(layout.tree).length >= MOST) full()
@@ -383,6 +383,22 @@ function onEvent(event: AppEvent): void {
       break
     case 'app.maximized':
       set({ maximized: event.data.maximized })
+      break
+    case 'app.openPage':
+      showPage(event.data.page, event.data.chat)
+      break
+    case 'app.page':
+      // One whose pane has just been closed may still have something to say.
+      if (get().layouts.some((l) => has(l, browserPane(event.data.page)))) set({ pages: { ...get().pages, [event.data.page]: event.data } })
+      break
+    case 'app.pageFocus':
+      ;(document.activeElement as HTMLElement | null)?.blur()
+      giveKeyboard(browserPane(event.data.page))
+      break
+    case 'app.key':
+      keysSeen = event.data.count
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { ...event.data, bubbles: true, cancelable: true }))
+      requestAnimationFrame(backToPage)
       break
   }
 }
@@ -912,7 +928,10 @@ export function openFile(root: string, path: string): void {
  * with edits, whose chat was closed or moved, comes back beside the current chat.
  */
 function settle(): void {
-  const { files, layouts } = get()
+  const { files, layouts, pages } = get()
+  const gone = Object.keys(pages).filter((id) => !layouts.some((l) => has(l, browserPane(id))))
+  for (const id of gone) app.page(id, { do: 'close' })
+  if (gone.length) set({ pages: Object.fromEntries(Object.entries(pages).filter(([id]) => !gone.includes(id))) })
   const shown = new Set(layouts.flatMap((l) => panes(l.tree)).flatMap((p) => (p.type === 'file' ? [p.path] : [])))
   for (const [path, file] of Object.entries(files)) {
     if (shown.has(path)) continue
@@ -964,3 +983,67 @@ export async function answerUnsaved(answer: 'save' | 'discard'): Promise<void> {
   if (pane) closePane(pane)
 }
 
+
+// Web pages. They live in the main process; here are their panes.
+
+export const pageDo = (page: string, action: PageAction): void => app.page(page, action)
+export const pagePicture = (page: string): Promise<Uint8Array | null> => app.pagePicture(page)
+
+const addressLine = (page: string) => document.querySelector<HTMLInputElement>(`.pane[data-page="${page}"] .address input`)
+
+/** Goes to the address line of the user's web page, or makes a pane for one. A page that an agent uses is left alone. */
+export function goToWeb(): void {
+  const chat = chatById(get().current)
+  const layout = onScreen()
+  if (!chat || !layout) return
+  const own = (p: Pane) => p.type === 'browser' && !get().pages[p.page]?.chat
+  const open = layout.at.type === 'browser' ? layout.at : panes(layout.tree).find(own)
+  if (open?.type === 'browser') {
+    giveKeyboard(open)
+    const line = addressLine(open.page)
+    line?.focus()
+    return line?.select()
+  }
+  const next = split(layout, chatPane(chat.key), 'right', browserPane(crypto.randomUUID()))
+  if (!next) return full()
+  set({ layouts: kept(get().layouts, layout, next) })
+  go(chat.id)
+}
+
+/** An agent opens a web page: its pane goes beside its chat, and the keyboard stays where it is. */
+function showPage(page: string, key: string): void {
+  const { core, layouts } = get()
+  const spot = chatPane(key)
+  const before = onScreen()
+  const layout = core?.chats.some((c) => c.key === key) ? (before && has(before, spot) ? before : (layouts.find((l) => has(l, spot)) ?? alone(spot))) : null
+  const next = layout && split(layout, spot, 'right', browserPane(page))
+  if (!next) return app.page(page, { do: 'full' })
+  const [changed, ...others] = kept(layouts, layout, { ...next, at: layout.at })
+  // The first one of a folder is the one shown there, which an agent does not decide.
+  set({ layouts: layout === before ? [changed!, ...others] : [...others, changed!] })
+  if (layout === before) terminals.place(places(next))
+}
+
+/** The last key that a web page passed on, as the main process counts them. */
+let keysSeen = 0
+
+/** The keyboard goes to the web page in the pane that has it, or to its address line while there is none. */
+function focusPage(): boolean {
+  const at = onScreen()?.at
+  if (at?.type !== 'browser') return false
+  const state = get().pages[at.page]
+  if (!state || state.blank) addressLine(at.page)?.focus()
+  else {
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    app.page(at.page, { do: 'focus', after: keysSeen })
+  }
+  return true
+}
+
+/** After something of the app had the keyboard and left it to nobody. */
+export function backToPage(): void {
+  const { dialog, menu, details } = get()
+  const at = onScreen()?.at
+  const nobody = document.activeElement === document.body || !document.activeElement
+  if (at?.type === 'browser' && nobody && document.hasFocus() && !dialog && !menu && !details) focusPage()
+}

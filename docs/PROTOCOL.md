@@ -158,6 +158,20 @@ Some tools the core carries out. Any other goes to one window that offers the gr
 
 `SKANDA_CHAT` says which chat asks, but any program of the same user can claim it, or connect to the socket and answer in the user's place. The question protects against an agent that does more than the user wants, not against the user's own programs.
 
+### Web pages
+The group `browser` is carried out by the window (`window/src/main/browser.ts`), which has the page. Every answer is text, except that a picture follows one.
+
+| tool | arguments | result |
+|---|---|---|
+| `browser_open` | `{address}` | address, title and HTTP status; opens a pane beside the chat if it has no page; 30 s |
+| `browser_read` | | the page as lines of `[number] role "name"`, at most 40,000 characters; 10 s, as the others |
+| `browser_click` | `{element}` | |
+| `browser_type` | `{element?, text?, key?}` | ; `text` replaces what the field holds, at most 20,000 characters |
+| `browser_picture` | | a JPEG of the part that shows, at most 1,400 pixels wide or high |
+| `browser_console` | | the last 200 messages of the page, 500 characters of each |
+
+`element` is a number of the last `browser_read`. A number of an earlier reading, or of a page that was left, is refused. Frames of other sites are not read. What comes from a page stands between two lines with a mark made anew for each answer. The core waits 5 s longer than the window, which gives the better reason.
+
 ### Orchestrator
 `orchestrator.start` opens a chat named "Orchestrator", stores the user's "allow" for the group `orchestrator` with it, and starts Claude Code there. That chat has `SKANDA_ROLE=orchestrator`, which gives the agent its instructions through the MCP server, and `orchestrator.json` in place of `claude.json`, which also keeps Claude Code from asking about these five tools. The variable opens nothing: the core goes by its own record of the chat.
 

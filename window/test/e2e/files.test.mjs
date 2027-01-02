@@ -91,6 +91,8 @@ const dialog = () => page.getByRole('dialog', { name: 'Unsaved changes' })
 const row = () => page.evaluate(() => document.activeElement.querySelector('.nm')?.textContent)
 /** Goes through the list with the arrows until `name` has the keyboard. */
 async function walkTo(name) {
+  // A file that has just been written again shows with the next look at the folder.
+  await page.waitForFunction((n) => [...document.querySelectorAll('#files .tree .nm')].some((e) => e.textContent === n), name)
   await page.waitForFunction(() => document.activeElement?.closest('#files .tree'))
   await page.keyboard.press('Home')
   for (let i = 0; i < 40 && (await row()) !== name; i++) await page.keyboard.press('ArrowDown')
