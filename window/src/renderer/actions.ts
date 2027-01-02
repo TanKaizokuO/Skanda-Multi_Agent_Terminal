@@ -30,7 +30,7 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1) 
 export const terminals = new Terminals(call, (url) => app.openLink(url), paste, (at, count) => {
   const { find } = get()
   if (find && (find.at !== at || find.count !== count)) set({ find: { ...find, at, count } })
-}, dropFiles)
+}, dropFiles, copyFromProgram)
 
 export const chatById = (id: number | null): Chat | undefined => get().core?.chats.find((c) => c.id === id)
 
@@ -250,6 +250,15 @@ export function setFontSize(size: number): void {
   const fontSize = Math.max(8, Math.min(32, size))
   set({ fontSize })
   terminals.setFontSize(fontSize)
+}
+
+export const setProgramsCopy = (programsCopy: boolean): void => set({ programsCopy })
+
+/** A program in the chat on screen put text on the clipboard. The user is told, as they did not copy it. */
+function copyFromProgram(text: string): void {
+  if (!get().programsCopy) return
+  app.writeClipboard(text)
+  toast('A program copied text to the clipboard.')
 }
 
 export function setNotifications(on: boolean): void {

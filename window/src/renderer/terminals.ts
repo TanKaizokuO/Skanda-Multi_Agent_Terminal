@@ -11,6 +11,7 @@ import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal } from '@xterm/xterm'
 import type { FromCore, ToCore } from '../shared/bridge'
 import type { Method, Requests } from '../shared/protocol'
+import { copiedText } from './paste'
 import { DARK, FONT, FONT_SIZE, LIGHT, LINE_HEIGHT } from './theme'
 
 const ALIVE = 4
@@ -64,6 +65,7 @@ export class Terminals {
     private readonly paste: (text: string) => void,
     private readonly found: (at: number, count: number) => void,
     private readonly dropped: (files: File[]) => void,
+    private readonly copied: (text: string) => void,
   ) {
     this.dark.addEventListener('change', () => {
       for (const { term } of this.pool) term.options.theme = this.theme()
@@ -221,6 +223,13 @@ export class Terminals {
     term.loadAddon(new Unicode11Addon())
     term.unicode.activeVersion = '11'
     term.loadAddon(new WebLinksAddon(open))
+    // OSC 52: a program puts text on the clipboard. Only the chat on screen may, and no program is ever told what
+    // is there, so a question gets no answer.
+    term.parser.registerOscHandler(52, (data) => {
+      const text = this.current?.term === term ? copiedText(data) : null
+      if (text !== null) this.copied(text)
+      return true
+    })
     term.open(element)
     quietScrollbar(term)
     // Ctrl+Backspace would arrive as Ctrl+H and delete one letter. As Ctrl+W it deletes the word,

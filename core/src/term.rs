@@ -244,6 +244,8 @@ impl Replay {
     /// reset, so it may also be sent to a terminal that already has content.
     /// `answered` removes questions to the terminal that were already answered
     /// once, so that a window does not type the answers into the shell again.
+    /// What writes the clipboard is removed always: old output must not replace
+    /// what is on it now.
     pub fn snapshot(&self, scanner: &Scanner, answered: bool) -> Vec<u8> {
         let (a, b) = self.bytes.as_slices();
         let all = [a, b].concat();
@@ -253,11 +255,7 @@ impl Replay {
             out.extend(scanner.mode_prefix());
             rest = &rest[safe_start(rest)..];
         }
-        if answered {
-            strip_replies(rest, &mut out);
-        } else {
-            out.extend_from_slice(rest);
-        }
+        strip(rest, answered, &mut out);
         out
     }
 }
@@ -276,6 +274,17 @@ fn safe_start(b: &[u8]) -> usize {
     b.iter().position(|&c| c & 0xc0 != 0x80).unwrap_or(b.len())
 }
 
+/// OSC 52. xterm.js also reads its number with leading zeros, and acts on one
+/// that the next sequence cuts short.
+fn writes_clipboard(sequence: &[u8]) -> bool {
+    sequence.strip_prefix(b"\x1b]").is_some_and(|mut body| {
+        while let Some(rest) = body.strip_prefix(b"0") {
+            body = rest;
+        }
+        body.starts_with(b"52;")
+    })
+}
+
 /// Sequences that make a terminal answer, or act outside its screen.
 fn is_replayable(seq: &Seq) -> bool {
     match seq {
@@ -288,24 +297,21 @@ fn is_replayable(seq: &Seq) -> bool {
             _ => false,
         },
         Seq::Osc(body) => {
-            !(body.ends_with(b";?")
-                || [&b"52;"[..], b"9;", b"777;"]
-                    .iter()
-                    .any(|p| body.starts_with(p)))
+            !(body.ends_with(b";?") || [&b"9;"[..], b"777;"].iter().any(|p| body.starts_with(p)))
         }
         Seq::Dcs(body) => !(body.starts_with(b"$q") || body.starts_with(b"+q")),
         Seq::Other(body) => *body != b"Z",
     }
 }
 
-fn strip_replies(mut b: &[u8], out: &mut Vec<u8>) {
+fn strip(mut b: &[u8], answered: bool, out: &mut Vec<u8>) {
     while let Some(at) = b.iter().position(|&c| c == ESC) {
         out.extend_from_slice(&b[..at]);
         b = &b[at..];
         let Some((seq, len)) = sequence(b) else {
             break;
         };
-        if is_replayable(&seq) {
+        if !writes_clipboard(&b[..len]) && (!answered || is_replayable(&seq)) {
             out.extend_from_slice(&b[..len]);
         }
         b = &b[len..];
@@ -403,14 +409,27 @@ mod tests {
 
     #[test]
     fn replay_does_not_ask_the_terminal_again() {
-        let asks: &[u8] =
-            b"a\x1b[6n\x1b[c\x1b[>0q\x1b]11;?\x07\x1bP+q544e\x1b\\\x1b]52;c;eA==\x07b";
+        let asks: &[u8] = b"a\x1b[6n\x1b[c\x1b[>0q\x1b]11;?\x07\x1bP+q544e\x1b\\b";
         let keeps: &[u8] = b"\x1b[31m\x1b[2 q\x1b]0;title\x07\x1b(B\x1b[u";
         let mut r = Replay::default();
         r.push(asks);
+        r.push(b"\x1b]52;c;eA==\x07");
         r.push(keeps);
         let s = Scanner::default();
         assert_eq!(r.snapshot(&s, true), [b"\x1bcab", keeps].concat());
+        // The first window still gets the questions, but not what writes the clipboard.
         assert_eq!(r.snapshot(&s, false), [b"\x1bc", asks, keeps].concat());
+    }
+
+    #[test]
+    fn no_replay_writes_the_clipboard() {
+        let mut r = Replay::default();
+        r.push(b"a\x1b]52;c;eA==\x1b\\b\x1b]052;;eA==\x07c");
+        // Cut short by the next sequence, and wrapped for tmux.
+        r.push(b"\x1b]52;c;eA==\x1b[md\x1bPtmux;\x1b\x1b]52;c;eA==\x07\x1b\\e");
+        for answered in [false, true] {
+            let out = r.snapshot(&Scanner::default(), answered);
+            assert_eq!(out, b"\x1bcabc\x1b[md\x1bPtmux;\x1b\x1b\\e");
+        }
     }
 }

@@ -648,6 +648,48 @@ test('dropped files are typed as quoted paths, and nothing runs', async () => {
   await page.keyboard.press('Control+C')
 })
 
+test('a program in the chat on screen may copy, until the switch is off, and never read', async () => {
+  const id = await current()
+  const other = (await page.evaluate(() => window.__test.report().alive)).find((c) => c !== id)
+  const print = (chat, text) => core.request('test.print', { chat, text })
+  const clipboard = () => app.evaluate(({ clipboard }) => clipboard.readText())
+  const own = () => app.evaluate(({ clipboard }) => clipboard.writeText('mine'))
+  const sent = async () => (await calls()).filter((c) => c.method === 'input').map((c) => c.data).join('')
+  const copy = '\x1b]52;c;aGk=\x07'
+  await own()
+  await print(id, copy)
+  await waitFor(async () => (await clipboard()) === 'hi', 'the copy')
+  await page.locator('.toast', { hasText: 'A program copied text to the clipboard.' }).waitFor()
+
+  // A question gets no answer: the key typed after it is all that reaches the shell.
+  await page.evaluate(() => window.__test.terminal().focus())
+  const before = (await sent()).length
+  await print(id, '\x1b]52;c;?\x07asked\r\n')
+  await onScreen(page, 'asked')
+  await page.keyboard.type('z')
+  await waitFor(async () => (await sent()).length > before, 'the key')
+  assert.equal((await sent()).slice(before), 'z')
+  await page.keyboard.press('Control+C')
+
+  // A chat that is not on screen. Its output is read before that of the chat printed to after it.
+  await own()
+  await print(other, copy)
+  await print(id, 'after-hidden\r\n')
+  await onScreen(page, 'after-hidden')
+  assert.equal(await clipboard(), 'mine')
+
+  await page.keyboard.press('Control+,')
+  const may = page.getByRole('switch', { name: 'Copying by programs' })
+  assert.equal(await may.getAttribute('aria-checked'), 'true')
+  await may.click()
+  await page.keyboard.press('Escape')
+  await print(id, `${copy}after-off\r\n`)
+  await onScreen(page, 'after-off')
+  assert.equal(await clipboard(), 'mine')
+  // Left off: a later test finds it so in the next window.
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('prefs')).programsCopy), false)
+})
+
 test('links open only with Ctrl, and only web links', async () => {
   const id = await current()
   await core.request('test.print', { chat: id, text: '\x1bcsee https://example.com/page now\r\n\x1b]8;;file:///etc/passwd\x07a file\x1b]8;;\x07\r\n' })
@@ -768,6 +810,7 @@ test('keep running leaves the shell alive, and the next window shows it again', 
   assert.equal((await chats()).length, 1)
   ;({ app, page, errors: errors.later } = await launch(sb, env))
   await onScreen(page, 'again: ran')
+  assert.equal(await page.evaluate(() => window.__test.view().programsCopy), false, 'the switch is remembered')
 })
 
 test('stop them ends the core with the window', async () => {

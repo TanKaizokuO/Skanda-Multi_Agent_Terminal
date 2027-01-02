@@ -34,7 +34,7 @@ Paths are absolute. Times are Unix milliseconds.
 | `settings.setMainFolder` | `{path}` | `State` |
 | `chat.create` | `{folder?, cols, rows}` | `Chat`; default is the main folder, always a new shell |
 | `folder.open` | `{path, cols, rows}` | `Chat`; reuses an untouched shell there |
-| `chat.attach` | `{chat, cols, rows}` | `{chat}`, then one kind 1 frame with the replay, then live output |
+| `chat.attach` | `{chat, cols, rows}` | `{chat}`, then one kind 1 frame with the replay, which never holds an OSC 52, then live output |
 | `chat.detach` | `{chat}` | |
 | `chat.seen` | `{chat}` | ; the user looks at it: `finished` becomes `idle` |
 | `chat.resize` | `{chat, cols, rows}` | |

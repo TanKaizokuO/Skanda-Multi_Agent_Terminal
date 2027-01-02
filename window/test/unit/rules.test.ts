@@ -3,7 +3,7 @@ import { notice } from '../../src/main/attention'
 import { checkRequest } from '../../src/main/validate'
 import { groups, mates, moved, neighbour, numbers, partOf, pins, recent, reordered, shownIn, whereIn } from '../../src/renderer/groups'
 import { loadOf } from '../../src/renderer/components/Mark'
-import { cleanPaste, pastedLines, quotePath } from '../../src/renderer/paste'
+import { cleanPaste, copiedText, pastedLines, quotePath } from '../../src/renderer/paste'
 import { age, baseName, tilde, within } from '../../src/renderer/paths'
 import { DARK, LIGHT } from '../../src/renderer/theme'
 import { webLink } from '../../src/shared/links'
@@ -205,5 +205,21 @@ describe('the path of a dropped file', () => {
       expect(quotePath(`/h/a${bad}rm -rf x`, 'linux')).toBeNull()
       expect(quotePath(`C:\\a${bad}b`, 'win32')).toBeNull()
     }
+  })
+})
+
+describe('what a program asks to have copied', () => {
+  const base64 = (text: string) => Buffer.from(text).toString('base64')
+  it('is read as UTF-8, for the clipboard or for no selection named', () => {
+    expect(copiedText('c;aGk=')).toBe('hi')
+    expect(copiedText(';aGk=')).toBe('hi')
+    expect(copiedText(`pc;${base64('a\nb ✓')}`)).toBe('a\nb ✓')
+  })
+  it('is nothing for a question, another selection or a broken text', () => {
+    for (const data of ['c;?', 'p;aGk=', 'c;', 'c;***', 'c;a', 'aGk=']) expect(copiedText(data), data).toBeNull()
+  })
+  it('is at most 1 MiB', () => {
+    expect(copiedText(`c;${base64('x'.repeat(1 << 20))}`)).toHaveLength(1 << 20)
+    expect(copiedText(`c;${base64('x'.repeat((1 << 20) + 1))}`)).toBeNull()
   })
 })
