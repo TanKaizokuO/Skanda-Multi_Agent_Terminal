@@ -11,14 +11,22 @@ import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal } from '@xterm/xterm'
 import type { FromCore, ToCore } from '../shared/bridge'
 import type { Method, Requests } from '../shared/protocol'
+import { WHOLE, type Box } from './layout'
 import { copiedText } from './paste'
 import { DARK, FONT, FONT_SIZE, LIGHT, LINE_HEIGHT } from './theme'
 
-const ALIVE = 4
+/** As many again as are on screen, so that going between two folders with panes is instant too. */
+const alive = (onScreen: number) => Math.max(4, onScreen * 2)
 /** The most output given to xterm in one piece: a few milliseconds of parsing. */
 const SLICE = 64 << 10
+/** The same for a terminal without the keyboard, where a key typed elsewhere may be waiting. */
+const TURN = 16 << 10
+/** The time between their turns while the user types. */
+const BEAT = 50
 
 type Size = { cols: number; rows: number }
+/** A terminal on screen and its part of the room. */
+export type Place = { chat: number; box: Box }
 
 type Entry = {
   chat: number
@@ -30,8 +38,10 @@ type Entry = {
   /** The size the core was last told. */
   told: Size | null
   attached: boolean
-  /** Bytes given to the terminal and not yet drawn. */
+  /** Bytes that came for the terminal and are not yet drawn. */
   owed: number
+  /** Those of them that xterm does not have yet. */
+  queue: Uint8Array[]
 }
 
 /** Colours of the matches; xterm only takes them in this form. */
@@ -45,15 +55,21 @@ type Send = <M extends Method>(method: M, params: Requests[M][0]) => Promise<unk
 export class Terminals {
   /** Newest last. */
   private pool: Entry[] = []
+  /** The one with the keyboard. */
   private current: Entry | null = null
-  /** The chat that belongs on screen. */
-  private wanted: number | null = null
+  /** What belongs on screen. */
+  private wanted: Place[] = []
+  private asked = 0
   private host: HTMLElement | null = null
   private port: MessagePort | null = null
   private observer: ResizeObserver | null = null
   private frame = 0
   private resizeTimer = 0
   private resizedAt = 0
+  /** Terminals without the keyboard that are at work on their piece, and the timer of their next one. */
+  private turn = new Set<Entry>()
+  private beat = 0
+  private typedAt = -Infinity
   private readonly encoder = new TextEncoder()
   private readonly dark = matchMedia('(prefers-color-scheme: dark)')
   private fonts: Promise<unknown> | null = null
@@ -66,6 +82,8 @@ export class Terminals {
     private readonly found: (at: number, count: number) => void,
     private readonly dropped: (files: File[]) => void,
     private readonly copied: (text: string) => void,
+    /** The user went to another terminal on screen, with the mouse. */
+    private readonly entered: (chat: number) => void,
   ) {
     this.dark.addEventListener('change', () => {
       for (const { term } of this.pool) term.options.theme = this.theme()
@@ -113,10 +131,7 @@ export class Terminals {
 
   mount(host: HTMLElement): () => void {
     this.host = host
-    this.observer = new ResizeObserver(() => {
-      cancelAnimationFrame(this.frame)
-      this.frame = requestAnimationFrame(() => this.resize())
-    })
+    this.observer = new ResizeObserver(() => this.soon())
     this.observer.observe(host)
     return () => {
       this.observer?.disconnect()
@@ -125,69 +140,108 @@ export class Terminals {
     }
   }
 
-  /** The size a new shell should start with. */
-  size(): Size {
-    const term = this.current?.term
+  /** The size a new shell should start with, when it will be shown at `box`. */
+  size(box: Box = WHOLE): Size {
+    const there = this.wanted.find((p) => same(p.box, box))
+    const term = there && this.shown(there.chat)?.term
     if (term) return { cols: term.cols, rows: term.rows }
+    const known = this.current?.element.querySelector<HTMLElement>('.xterm-screen')
+    if (this.host?.clientWidth && this.current && known?.offsetWidth) {
+      const probe = document.createElement('div')
+      put(probe, box)
+      this.host.append(probe)
+      const { clientWidth, clientHeight } = probe
+      probe.remove()
+      const { cols, rows } = this.current.term
+      const cell = known.getBoundingClientRect()
+      return {
+        cols: clamp(Math.floor((clientWidth - SCROLLBAR) / (cell.width / cols)), 2, 1000),
+        rows: clamp(Math.floor(clientHeight / (cell.height / rows)), 1, 1000),
+      }
+    }
     const width = this.host?.clientWidth || 900
     const height = this.host?.clientHeight || 600
     return {
-      cols: clamp(Math.floor((width - 36) / (this.fontSize * 0.6)), 20, 1000),
-      rows: clamp(Math.floor((height - 24) / (this.fontSize * LINE_HEIGHT * 1.32)), 5, 1000),
+      cols: clamp(Math.floor((width * box.w - 36) / (this.fontSize * 0.6)), 20, 1000),
+      rows: clamp(Math.floor((height * box.h - 24) / (this.fontSize * LINE_HEIGHT * 1.32)), 5, 1000),
     }
   }
 
-  /** Which chat belongs on screen. */
-  select(chat: number | null): void {
-    this.wanted = chat
-    if (chat !== null) void this.show(chat)
-    else if (this.current) {
-      this.current.element.hidden = true
+  /** The terminal of a chat that is on screen. */
+  private shown(chat: number): Entry | undefined {
+    return this.wanted.some((p) => p.chat === chat) ? this.pool.find((e) => e.chat === chat) : undefined
+  }
+
+  /** Which chats belong on screen and where, and which of them has the keyboard. */
+  show(places: Place[], at: number | null): void {
+    this.wanted = places
+    const mine = ++this.asked
+    if (places.length) void this.loadFonts().then(() => mine === this.asked && this.host && this.arrange(at))
+    else {
+      for (const { element } of this.pool) element.hidden = true
       this.current = null
     }
   }
 
-  private async show(chat: number): Promise<void> {
-    await this.loadFonts()
-    if (!this.host || this.wanted !== chat) return
-    if (this.current?.chat === chat) return this.focus()
-    let entry = this.pool.find((e) => e.chat === chat)
-    if (this.current) this.current.element.hidden = true
-    if (entry) {
-      this.pool.splice(this.pool.indexOf(entry), 1)
+  private arrange(at: number | null): void {
+    const on = new Set(this.wanted.map((p) => p.chat))
+    for (const entry of this.pool) if (!on.has(entry.chat)) entry.element.hidden = true
+    // Those on screen count as the newest, and the one with the keyboard as the newest of all.
+    const rank = (e: Entry) => (e.chat === at ? 2 : on.has(e.chat) ? 1 : 0)
+    this.pool.sort((a, b) => rank(a) - rank(b))
+    for (const { chat, box } of this.wanted) {
+      let entry = this.pool.find((e) => e.chat === chat)
+      if (!entry) {
+        entry = this.recycle(chat) ?? this.create(chat)
+        this.pool.push(entry)
+      }
+      put(entry.element, box)
       entry.element.hidden = false
-    } else entry = this.recycle(chat) ?? this.create(chat)
-    this.pool.push(entry)
-    this.current = entry
-    entry.fit.fit()
-    const { cols, rows } = entry.term
-    if (!entry.attached) {
-      entry.attached = true
-      entry.told = { cols, rows }
-      void this.send('chat.attach', { chat, cols, rows })
-    } else this.tell(entry)
+      entry.fit.fit()
+      const { cols, rows } = entry.term
+      if (!entry.attached) {
+        entry.attached = true
+        entry.told = { cols, rows }
+        void this.send('chat.attach', { chat, cols, rows })
+      } else this.tell(entry)
+    }
+    this.pool.sort((a, b) => rank(a) - rank(b))
+    // After panes were closed there are more than one terminal needs.
+    while (this.pool.length > alive(this.wanted.length)) this.drop(this.pool[0]!, true)
+    this.current = this.pool.find((e) => e.chat === at) ?? null
+    if (this.current) this.flush(this.current)
     this.focus()
+  }
+
+  /** The same terminals at other places. The sizes follow in the next frame, as when the window changes. */
+  place(places: Place[]): void {
+    this.wanted = places
+    for (const { chat, box } of places) {
+      const entry = this.pool.find((e) => e.chat === chat)
+      if (entry) put(entry.element, box)
+    }
+    this.soon()
   }
 
   /**
    * Once the pool is full the oldest terminal is wiped and handed to the next chat:
    * making a new one, with its graphics context, is most of the time a switch takes.
-   * One with output still waiting to be drawn is dropped instead.
+   * One with output still waiting to be drawn is dropped instead. One on screen is never taken.
    */
   private recycle(chat: number): Entry | null {
-    if (this.pool.length < ALIVE) return null
-    const entry = this.pool.shift()!
+    if (this.pool.length < alive(this.wanted.length)) return null
+    const entry = this.pool.find((e) => !this.wanted.some((p) => p.chat === e.chat))
+    if (!entry) return null
     if (entry.owed) {
-      this.pool.unshift(entry)
       this.drop(entry, true)
       return null
     }
+    this.pool.splice(this.pool.indexOf(entry), 1)
     if (entry.attached) void this.send('chat.detach', { chat: entry.chat })
     entry.chat = chat
     entry.attached = false
     entry.told = null
     entry.term.reset()
-    entry.element.hidden = false
     return entry
   }
 
@@ -223,7 +277,7 @@ export class Terminals {
     term.loadAddon(new Unicode11Addon())
     term.unicode.activeVersion = '11'
     term.loadAddon(new WebLinksAddon(open))
-    // OSC 52: a program puts text on the clipboard. Only the chat on screen may, and no program is ever told what
+    // OSC 52: a program puts text on the clipboard. Only the chat with the keyboard may, and no program is ever told what
     // is there, so a question gets no answer.
     term.parser.registerOscHandler(52, (data) => {
       const text = this.current?.term === term ? copiedText(data) : null
@@ -245,7 +299,7 @@ export class Terminals {
       if (event.type === 'keydown') term.input(sent)
       return false
     })
-    const entry: Entry = { chat, term, fit, search, element, webgl: null, told: null, attached: false, owed: 0 }
+    const entry: Entry = { chat, term, fit, search, element, webgl: null, told: null, attached: false, owed: 0, queue: [] }
     try {
       const webgl = new WebglAddon()
       // A lost graphics context leaves xterm's own slower renderer in its place.
@@ -260,6 +314,8 @@ export class Terminals {
     }
     term.onData((data) => this.input(entry.chat, this.encoder.encode(data)))
     term.onBinary((data) => this.input(entry.chat, Uint8Array.from(data, (c) => c.charCodeAt(0))))
+    // A click anywhere in a pane brings the keyboard there.
+    element.addEventListener('focusin', () => this.enter(entry))
     // Every way of pasting goes through one door, which may ask first.
     element.addEventListener(
       'paste',
@@ -285,45 +341,99 @@ export class Terminals {
       const files = [...(event.dataTransfer?.files ?? [])]
       if (!files.length) return
       event.preventDefault()
+      this.enter(entry)
       this.dropped(files)
     })
     return entry
   }
 
   private input(chat: number, bytes: Uint8Array): void {
+    if (chat === this.current?.chat) this.typedAt = performance.now()
     for (let at = 0; at < bytes.length; at += 1 << 20) {
       this.port?.postMessage([chat, bytes.slice(at, at + (1 << 20))] satisfies ToCore)
     }
   }
 
-  private ack(bytes: number): void {
-    if (bytes) this.port?.postMessage({ ack: bytes } satisfies ToCore)
+  private ack(chat: number, bytes: number): void {
+    if (bytes) this.port?.postMessage({ chat, ack: bytes } satisfies ToCore)
   }
 
   private output(chat: number, bytes: Uint8Array): void {
     const entry = this.pool.find((e) => e.chat === chat)
-    if (!entry) return this.ack(bytes.length)
+    if (!entry) return this.ack(chat, bytes.length)
     entry.owed += bytes.length
     // xterm yields between writes, never inside one, and a replay can be megabytes in one piece.
-    for (let at = 0; at < bytes.length; at += SLICE) {
-      const part = bytes.subarray(at, at + SLICE)
-      entry.term.write(part, () => {
-        // A dropped terminal has already paid back what it owed.
-        if (entry.owed < part.length) return
-        entry.owed -= part.length
-        this.ack(part.length)
-      })
-    }
+    const most = entry === this.current ? SLICE : TURN
+    for (let at = 0; at < bytes.length; at += most) entry.queue.push(bytes.subarray(at, at + most))
+    if (entry === this.current) this.flush(entry)
+    else this.next()
+  }
+
+  private write(entry: Entry, part: Uint8Array, done?: () => void): void {
+    entry.term.write(part, () => {
+      done?.()
+      // A dropped terminal has already paid back what it owed.
+      if (entry.owed < part.length) return
+      entry.owed -= part.length
+      this.ack(entry.chat, part.length)
+    })
+  }
+
+  /** The terminal with the keyboard gets all it has at once. */
+  private flush(entry: Entry): void {
+    for (const part of entry.queue.splice(0)) this.write(entry, part)
+  }
+
+  /**
+   * The others take turns. While the user types, each gets one piece per beat and they draw together: in the frames
+   * between, the echo of a key is drawn at once. Nobody typing, they go as fast as they can.
+   */
+  private next(): void {
+    if (this.beat || this.turn.size) return
+    const typing = performance.now() - this.typedAt < 1000
+    this.beat = window.setTimeout(
+      () => {
+        this.beat = 0
+        const waiting = this.pool.filter((e) => e.queue.length && e !== this.current)
+        for (const entry of waiting) this.turn.add(entry)
+        for (const entry of waiting) {
+          const parts = entry.queue.splice(0, typing ? 1 : SLICE / TURN)
+          parts.forEach((part, i) => this.write(entry, part, i === parts.length - 1 ? () => this.done(entry) : undefined))
+        }
+      },
+      typing ? BEAT : 0,
+    )
+  }
+
+  private done(entry: Entry): void {
+    if (this.turn.delete(entry) && !this.turn.size && this.pool.some((e) => e.queue.length)) this.next()
+  }
+
+  private enter(entry: Entry): void {
+    if (entry === this.current || !this.shown(entry.chat)) return
+    // At once, as a paste or a drop may follow in the same breath.
+    this.current = entry
+    this.flush(entry)
+    this.entered(entry.chat)
+  }
+
+  private soon(): void {
+    cancelAnimationFrame(this.frame)
+    this.frame = requestAnimationFrame(() => this.resize())
   }
 
   private resize(): void {
-    const entry = this.current
-    if (!entry || !this.host?.clientWidth) return
-    entry.fit.fit()
-    // At most one size change every 60 ms reaches the shell, and always the last one.
+    if (!this.wanted.length || !this.host?.clientWidth) return
+    for (const { chat } of this.wanted) this.shown(chat)?.fit.fit()
+    // At most one size change every 60 ms reaches the shells, and always the last one.
     clearTimeout(this.resizeTimer)
     const wait = Math.max(0, this.resizedAt + 60 - performance.now())
-    this.resizeTimer = window.setTimeout(() => this.current && this.tell(this.current), wait)
+    this.resizeTimer = window.setTimeout(() => {
+      for (const { chat } of this.wanted) {
+        const entry = this.shown(chat)
+        if (entry) this.tell(entry)
+      }
+    }, wait)
   }
 
   private tell(entry: Entry): void {
@@ -337,12 +447,15 @@ export class Terminals {
   private drop(entry: Entry, detach: boolean): void {
     this.pool.splice(this.pool.indexOf(entry), 1)
     if (this.current === entry) this.current = null
-    this.ack(entry.owed)
+    this.ack(entry.chat, entry.owed)
     entry.owed = 0
+    entry.queue = []
     if (detach && entry.attached) void this.send('chat.detach', { chat: entry.chat })
     // The addon goes first, so that its graphics context is freed at once.
     entry.webgl?.dispose()
     entry.term.dispose()
+    // It will not say that it is done any more.
+    this.done(entry)
     entry.element.remove()
   }
 
@@ -355,11 +468,17 @@ export class Terminals {
   /** The connection is gone: chat ids start again from the beginning. */
   clear(): void {
     while (this.pool.length) this.drop(this.pool[0]!, false)
-    this.wanted = null
+    this.wanted = []
+    this.asked++
   }
 
   focus(): void {
     this.current?.term.focus()
+  }
+
+  /** For tests, which read other panes too. */
+  terminal(chat: number): Terminal | null {
+    return this.pool.find((e) => e.chat === chat)?.term ?? null
   }
 
   get active(): Terminal | null {
@@ -378,6 +497,7 @@ export class Terminals {
   report() {
     return {
       alive: this.pool.map((e) => e.chat),
+      onScreen: this.wanted.map((p) => p.chat),
       webgl: !!this.current?.webgl,
       owed: this.pool.reduce((sum, e) => sum + e.owed, 0),
     }
@@ -394,5 +514,17 @@ function quietScrollbar(term: Terminal): void {
   type Inside = { _core?: { _viewport?: { _scrollableElement?: { setRevealOnScroll?(on: boolean): void } } } }
   ;(term as unknown as Inside)._core?._viewport?._scrollableElement?.setRevealOnScroll?.(false)
 }
+
+/** What the fit addon keeps free for the scrollbar. */
+const SCROLLBAR = 14
+
+/** Gives an element its part of the room. The stylesheet knows the margins, which a pane beside others has too. */
+function put(element: HTMLElement, box: Box): void {
+  element.classList.add('term')
+  element.classList.toggle('paned', !same(box, WHOLE))
+  for (const side of ['x', 'y', 'w', 'h'] as const) element.style.setProperty(`--${side}`, String(box[side]))
+}
+
+const same = (a: Box, b: Box) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
 
 const clamp = (n: number, low: number, high: number) => Math.min(high, Math.max(low, n))

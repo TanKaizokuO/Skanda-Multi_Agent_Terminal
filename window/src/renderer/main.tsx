@@ -28,12 +28,15 @@ if (window.app.testing) {
     view: get,
     report: () => terminals.report(),
     terminal: () => terminals.active,
-    screen: () => {
-      const term = terminals.active
+    screen: (chat?: number) => {
+      const term = chat === undefined ? terminals.active : terminals.terminal(chat)
       if (!term) return ''
       const buffer = term.buffer.active
       return Array.from({ length: term.rows }, (_, i) => buffer.getLine(buffer.viewportY + i)?.translateToString(true) ?? '').join('\n')
     },
-    size: () => terminals.active && { cols: terminals.active.cols, rows: terminals.active.rows },
+    size: (chat?: number) => {
+      const term = chat === undefined ? terminals.active : terminals.terminal(chat)
+      return term && { cols: term.cols, rows: term.rows }
+    },
   }
 }

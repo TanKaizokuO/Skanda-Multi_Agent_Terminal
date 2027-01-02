@@ -3,6 +3,7 @@ import { terminals } from './actions'
 import { FirstLaunch, NoChats, Problem } from './components/Blank'
 import { Find } from './components/Find'
 import { Overlays } from './components/Overlays'
+import { Panes } from './components/Panes'
 import { Sidebar } from './components/Sidebar'
 import { TitleBar } from './components/TitleBar'
 import { Question } from './components/Tools'
@@ -41,7 +42,7 @@ function Main() {
       {ready && (chat || hidden) && <TopLine />}
       <Find />
       <Question />
-      <div id="terms" ref={host} hidden={!chat} />
+      <Panes host={host} hidden={!chat} />
       {chosen && !chat && connected && <NoChats />}
       {!connected && <div className="waiting">{ready ? 'Reconnecting…' : ''}</div>}
     </main>

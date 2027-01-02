@@ -60,7 +60,6 @@ export class CoreLink {
   private timer: NodeJS.Timeout | null = null
   private path: string | null = null
   private stopped = false
-  private paused = false
   private spawnProblem: string | null = null
 
   constructor(private readonly options: CoreOptions) {}
@@ -102,14 +101,6 @@ export class CoreLink {
 
   input(chat: number, data: Uint8Array): void {
     if (this.status.state === 'connected') this.socket?.write(inputFrame(chat, data))
-  }
-
-  /** Stops reading so that the core holds output back, and reads again. */
-  setPaused(paused: boolean): void {
-    if (paused === this.paused) return
-    this.paused = paused
-    if (paused) this.socket?.pause()
-    else this.socket?.resume()
   }
 
   private setStatus(status: Connection): void {
@@ -186,7 +177,6 @@ export class CoreLink {
   private async connected(socket: Socket): Promise<void> {
     if (this.stopped) return void socket.destroy()
     this.socket = socket
-    this.paused = false
     const decoder = new Decoder((kind, body) => this.frame(kind, body))
     socket.on('data', (chunk: Buffer) => {
       try {

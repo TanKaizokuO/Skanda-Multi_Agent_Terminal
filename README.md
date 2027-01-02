@@ -19,8 +19,8 @@ Linux and macOS · 140 automated tests · no account · no tracking
 </div>
 
 Skanda is a desktop app built around real terminals. Start any agent by typing its command. Every folder remembers
-the chats done in it, and chats keep running when the window closes. There is one sidebar and one terminal, and
-nothing else to manage.
+the chats done in it, and chats keep running when the window closes. There is one sidebar and one terminal, or up
+to four side by side, and nothing else to manage.
 
 ## Install
 
@@ -159,12 +159,16 @@ Skanda follows your system's dark or light setting. The button at the top right 
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>B</kbd> | Hide or show the sidebar |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>W</kbd> | Close the chat and move it to the history; asks first if something is running |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>T</kbd> | Bring back the chat closed last |
-| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd> | Find text in the chat on screen |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>E</kbd> / <kbd>O</kbd> | Split the pane: a new chat at the right, or below. Up to four, and a tab can be dragged in |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Go to the pane at that side |
+| <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Move the edge of the pane |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>P</kbd> | Close the pane; its chat stays open as a tab |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd> | Find text in the chat with the keyboard |
 | <kbd>Ctrl</kbd> <kbd>+</kbd> / <kbd>−</kbd> / <kbd>0</kbd> | Bigger, smaller or usual text |
 | <kbd>Ctrl</kbd> <kbd>,</kbd> | Settings, where the letters of these keys can be changed |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>C</kbd> / <kbd>V</kbd> | Copy and paste in the terminal |
 
-Every other key goes to the terminal. On macOS the letters are the same, with <kbd>⌘</kbd> alone.
+Every other key goes to the terminal. On macOS the letters are the same, with <kbd>⌘</kbd> alone; the arrows go between panes with <kbd>⌘</kbd> <kbd>⌥</kbd>, and move edges with <kbd>⌘</kbd> <kbd>⌃</kbd>.
 
 ## Status
 

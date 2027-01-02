@@ -44,6 +44,6 @@ export type Bridge = {
 
 /** Sent over the data port. Terminal bytes are never JSON. */
 export type FromCore = [chat: number, bytes: Uint8Array]
-export type ToCore = [chat: number, bytes: Uint8Array] | { ack: number }
+export type ToCore = [chat: number, bytes: Uint8Array] | { chat: number; ack: number }
 
 export const PORT_MESSAGE = 'data-port'

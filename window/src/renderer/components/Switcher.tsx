@@ -53,7 +53,7 @@ export function Switcher() {
         other: () => void newWithQuick(q, here),
       })),
       ...[...folders].map((f) => ({ kind: 'Folder' as const, key: f, name: baseName(f, home), sub: tilde(f, home), open: () => void goToFolder(f) })),
-      ...old.map((h) => ({ kind: 'History' as const, key: h.key, name: h.title, sub: `${tilde(h.folder, home)} · ${age(h.closedAt)}`, open: () => void openHistory(h.key) })),
+      ...old.map((h) => ({ kind: 'History' as const, key: h.key, name: h.title, sub: `${tilde(h.folder, home)} · ${age(h.closedAt)}`, open: () => void openHistory(h) })),
     ]
   }, [core, old, saved, here])
 

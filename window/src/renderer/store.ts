@@ -2,6 +2,7 @@
 import { useSyncExternalStore } from 'react'
 import type { Connection, Editor, Theme } from '../shared/bridge'
 import type { HistoryItem, Quick, State } from '../shared/protocol'
+import type { Layout } from './layout'
 import { FONT_SIZE } from './theme'
 
 export type MenuItem = { label: string; run(): void }
@@ -14,12 +15,15 @@ export type Dialog =
   | { type: 'discard'; chat: number } | { type: 'conflict'; chat: number; files: string[] }
   | { type: 'paste'; text: string; lines: number; chat: number }
 
-export type ActionId = 'newChat' | 'newHere' | 'switcher' | 'find' | 'close' | 'reopen' | 'sidebar'
+export type ActionId = 'newChat' | 'newHere' | 'switcher' | 'find' | 'close' | 'reopen' | 'sidebar' | 'splitRight' | 'splitDown' | 'closePane'
 
 export type View = {
   connection: Connection
   core: State | null
+  /** The chat in the pane with the keyboard. It decides the tabs, the path and the history. */
   current: number | null
+  /** The folders shown as several panes, the latest first. The one with the chat above is on screen. */
+  layouts: Layout[]
   sidebarWidth: number
   sidebarHidden: boolean
   historyOpen: boolean
@@ -49,13 +53,14 @@ export type View = {
 }
 
 /** Remembered for the next start. */
-const KEPT = ['sidebarWidth', 'sidebarHidden', 'folded', 'fontSize', 'keys', 'programsCopy'] as const
+const KEPT = ['sidebarWidth', 'sidebarHidden', 'folded', 'fontSize', 'keys', 'programsCopy', 'layouts'] as const
 const saved = readPrefs()
 
 let view: View = {
   connection: { state: 'connecting' },
   core: null,
   current: null,
+  layouts: saved.layouts ?? [],
   sidebarWidth: saved.sidebarWidth ?? 256,
   sidebarHidden: saved.sidebarHidden ?? false,
   // Closed at every start.
