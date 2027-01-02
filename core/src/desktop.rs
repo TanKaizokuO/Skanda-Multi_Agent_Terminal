@@ -799,7 +799,7 @@ impl Combination {
     }
 }
 
-/// Base64, as MCP has its pictures.
+/// Base64, as MCP has its pictures and the window the pieces of a file.
 pub fn base64(bytes: &[u8]) -> String {
     const SIGNS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);

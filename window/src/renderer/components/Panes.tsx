@@ -165,18 +165,18 @@ function FileFrame({ pane, box, at }: { pane: Pane; box: Box; at: boolean }) {
           {within}
         </span>
         {file?.dirty && <span className="unsaved" role="img" aria-label="not saved" title={`Not saved. ${mac ? '⌘' : 'Ctrl+'}S saves.`} />}
-        {markdown && file?.status === 'ready' && (
+        {file?.status === 'ready' && !file.bytes && (markdown || file.kind !== 'text') && (
           <button
             type="button"
             className="btn plain formatted"
-            aria-pressed={file.formatted}
+            aria-pressed={file.formatted === markdown}
             onClick={(e) => {
               e.stopPropagation()
               giveKeyboard(pane)
               toggleFormatted(path)
             }}
           >
-            Formatted
+            {markdown ? 'Formatted' : 'Text'}
           </button>
         )}
         <button

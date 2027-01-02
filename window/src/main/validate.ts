@@ -16,6 +16,8 @@ const flag: Check = (v) => typeof v === 'boolean'
 const version: Check = (v) => typeof v === 'string' && v.length <= 100
 /** The text of a file: a longer one would not fit in a frame to the core. */
 const content: Check = (v) => typeof v === 'string' && Buffer.byteLength(JSON.stringify(v)) <= 7 << 20
+/** The core has the limits. */
+const place: Check = (v) => Number.isSafeInteger(v) && (v as number) >= 0
 const ids: Check = (v) => Array.isArray(v) && v.length <= 1000 && v.every(id)
 const paths: Check = (v) => Array.isArray(v) && v.length <= 1000 && v.every(path)
 const limit: Check = (v) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 1000
@@ -67,7 +69,8 @@ const SHAPES: Record<Method, Record<string, Check>> = {
   'pull.failures': chat,
   'pull.send': { ...chat, text: entry },
   'files.list': { ...file, known: optional(version) },
-  'files.read': { ...file, known: optional(version) },
+  'files.read': { ...file, known: optional(version), offset: optional(place), length: optional(place) },
+  'files.where': file,
   'files.write': { ...file, text: content, version: (v) => v === null || version(v) },
   'account.add': { agent, name: title },
   'account.rename': { id: text, name: title },

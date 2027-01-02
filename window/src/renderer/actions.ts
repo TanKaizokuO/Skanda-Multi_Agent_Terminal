@@ -403,6 +403,10 @@ function onEvent(event: AppEvent): void {
       document.body.dispatchEvent(new KeyboardEvent('keydown', { ...event.data, bubbles: true, cancelable: true }))
       requestAnimationFrame(backToPage)
       break
+    case 'app.frameKey':
+      // From the frame of an HTML file, as if the frame itself had been the one to hear it.
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { ...event.data, bubbles: true, cancelable: true }))
+      break
   }
 }
 
@@ -972,7 +976,7 @@ function focusFile(): boolean {
   if (at?.type !== 'file') return false
   const pane = document.querySelector(`.pane[data-file="${CSS.escape(at.path)}"]`)
   // The first of these that is there: one list for the selector would find the outermost instead.
-  ;['.rendered', '.cm-content', '.filebody'].map((s) => pane?.querySelector<HTMLElement>(s)).find(Boolean)?.focus()
+  ;['.rendered', '.viewer', '.cm-content', '.filebody'].map((s) => pane?.querySelector<HTMLElement>(s)).find(Boolean)?.focus()
   return true
 }
 

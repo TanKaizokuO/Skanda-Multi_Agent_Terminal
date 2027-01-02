@@ -65,6 +65,8 @@ export type AppEvent =
   | { event: 'app.pageFocus'; data: { page: string } }
   /** A key of the app was pressed in a web page. */
   | { event: 'app.key'; data: { count: number; key: string; code: string; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; metaKey: boolean } }
+  /** A key pressed while an HTML file has the keyboard, which the page would not hear. */
+  | { event: 'app.frameKey'; data: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey'> }
 
 /** What the preload puts on `window.app`. */
 export type Bridge = {
@@ -90,6 +92,10 @@ export type Bridge = {
   setNotifications(on: boolean): void
   /** Opens a folder in the file manager, or in the editor with this id. */
   openFolder(path: string, editor: string | null): Promise<boolean>
+  /** Takes the text of an HTML file and gives the address at which a frame can show it, once. */
+  showHtml(text: string): Promise<string>
+  /** Opens an HTML file in the system browser, once the core has said where it really is. */
+  openInBrowser(root: string, path: string): Promise<Reply<unknown>>
   retry(): void
   page(id: string, action: PageAction): void
   /** A picture (JPEG) of a web page that is on screen. */

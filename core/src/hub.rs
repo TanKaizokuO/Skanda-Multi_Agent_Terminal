@@ -1480,6 +1480,7 @@ impl Hub {
                 | "pull.failures"
                 | "files.list"
                 | "files.read"
+                | "files.where"
                 | "files.write"
         ) {
             // These wait for Git, `gh` or the disk, and nobody else may wait for them.

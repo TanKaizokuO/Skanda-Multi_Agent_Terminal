@@ -2,6 +2,7 @@
 import { useSyncExternalStore } from 'react'
 import type { Connection, Editor, PageState, Theme } from '../shared/bridge'
 import type { Failures, HistoryItem, Pull, Quick, State } from '../shared/protocol'
+import type { Kind } from './kinds'
 import { withoutPages, type Layout } from './layout'
 import { FONT_SIZE, type Palette } from './theme'
 import { readImported, type Choice } from './themes'
@@ -19,7 +20,11 @@ export type OpenFile = {
   /** On disk it is no longer the file that was read. */
   disk: 'changed' | 'deleted' | null
   problem: string | null
-  /** Markdown is shown formatted. */
+  /** What its bytes are. Only pictures and PDFs are not text in the editor. */
+  kind: Kind
+  /** The whole of a picture or PDF, and the version it was read at. */
+  bytes: { blob: Blob; version: string } | null
+  /** Markdown, SVG, HTML or a diagram is shown as what it describes, not as its text. */
   formatted: boolean
   /** Counts the changes of the text, so that the formatted view follows. */
   edit: number

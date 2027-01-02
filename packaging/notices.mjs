@@ -9,14 +9,21 @@ const run = (cwd, command, ...args) =>
   JSON.parse(execFileSync(command, args, { cwd: join(root, cwd), encoding: 'utf8', maxBuffer: 1 << 28 }))
 const texts = (folder) =>
   readdirSync(folder, { withFileTypes: true })
-    .filter((f) => f.isFile() && /^(licen[cs]e|copying|copyright|notice|unlicense)/i.test(f.name))
+    .filter((f) => f.isFile() && /^(licen[cs]e|copying|copyright|notice|unlicense|third_party_notices)/i.test(f.name))
     .map((f) => readFileSync(join(folder, f.name), 'utf8').trim())
 
 const crates = run('core', 'cargo', 'metadata', '--format-version', '1', '--locked')
   .packages.filter((p) => p.source)
   .map((p) => ({ name: `${p.name} ${p.version}`, license: p.license, by: p.authors.join(', '), texts: texts(dirname(p.manifest_path)) }))
+// The data of pdf.js that is built in (window/electron.vite.config.ts), with licenses beside it. Left out is what is not built in.
+const pdfData = (folder) =>
+  ['cmaps', 'iccs', 'standard_fonts', 'wasm'].map((d) => join(folder, d)).flatMap((d) =>
+    readdirSync(d)
+      .filter((f) => f.startsWith('LICENSE') && !/LIBERATION|QUICKJS/.test(f))
+      .map((f) => `${f}:\n${readFileSync(join(d, f), 'utf8').trim()}`),
+  )
 const packages = Object.entries(run('window', 'pnpm', 'licenses', 'list', '--prod', '--json')).flatMap(([license, list]) =>
-  list.map((p) => ({ name: `${p.name} ${p.versions.join(', ')}`, license, by: p.author ?? '', texts: p.paths.flatMap(texts) })),
+  list.map((p) => ({ name: `${p.name} ${p.versions.join(', ')}`, license, by: p.author ?? '', texts: p.paths.flatMap((path) => [...texts(path), ...(p.name === 'pdfjs-dist' ? pdfData(path) : [])]) })),
 )
 // The terminal's built-in colours, taken over from their authors. Each file starts with its license line.
 const palettes = readdirSync(join(root, 'packaging/palettes')).map((file) => {

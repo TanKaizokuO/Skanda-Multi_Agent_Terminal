@@ -87,7 +87,7 @@ function shortcut(event: KeyboardEvent): (() => void) | null {
   const { dialog, menu, details, core, current, connection, keys, fontSize } = get()
   if (event.key === 'Escape') {
     if (dialog || menu || details) return closeOverlays
-    return (event.target as HTMLElement).closest?.('.find') ? closeFind : null
+    return (event.target as HTMLElement).closest?.('.find:not(.infile)') ? closeFind : null
   }
   if (connection.state !== 'connected' || !core?.mainFolder) return null
   if (event.ctrlKey && event.key === 'Tab') return dialog ? null : () => step(event.shiftKey ? -1 : 1)

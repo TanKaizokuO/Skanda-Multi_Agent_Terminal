@@ -88,6 +88,8 @@ Paths are absolute. Times are Unix milliseconds. An account is named by its `id`
 | `pull.send` | `{chat, text}` | ; puts `text` to the agent of the chat and sends it; `no_agent` without one, `busy` while it asks something |
 | `files.list` | `{root, path, known?}` | `{version, entries: {name, dir, ignored}[], more}`, folders first; see below |
 | `files.read` | `{root, path, known?}` | `{version, text}` |
+| `files.read` | `{root, path, known?, offset, length}` | `{version, size, data}`: a piece of any file, as base64; see below |
+| `files.where` | `{root, path}` | `{path}`: where the file really is, with its links followed |
 | `files.write` | `{root, path, text, version}` | `{version}`; `changed` when the file is not at `version` any more. `version: null` makes a file that is not there |
 | `account.add` | `{agent, name}` | `Account`; makes its folder, which only the user can read |
 | `account.rename` | `{id, name}` | |
@@ -104,6 +106,8 @@ Paths are absolute. Times are Unix milliseconds. An account is named by its `id`
 A `version` changes when the file or folder does. A request with `known` set to the current version is answered with `{version}` alone, so that a window can ask again and again to see what changed.
 
 `files.list` reads one level, at most 2,000 entries, folders first (`more` counts the others), and asks Git which it ignores. `files.read` and `files.write` carry text only: a file with a NUL or with bytes that are not UTF-8 is `binary`, and one over 5 MiB is `too_large`. A write goes through a new file that takes the old one's place and its permissions; a read-only file is refused. Errors: `refused`, `not_found`, `too_large`, `binary`, `changed`, `failed`, `invalid_params`.
+
+With `offset` and `length`, which go together, `files.read` gives bytes of any file up to 100 MiB, at most 1 MiB at once so that the output of terminals is not held up. `size` is that of the whole file, and `data` is empty past its end. Pieces belong together only when they have the same `version`; when it changes, the window starts again.
 
 A core from before these methods answers `unknown_method`, and the window says that the core has to start again.
 
