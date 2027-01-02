@@ -45,7 +45,7 @@ export type Dialog =
   /** Edits that would be lost: of the file whose pane closes, or with null of all, as the window closes. */
   | { type: 'unsaved'; path: string | null }
 
-export type ActionId = 'newChat' | 'newHere' | 'switcher' | 'find' | 'close' | 'reopen' | 'sidebar' | 'splitRight' | 'splitDown' | 'closePane' | 'files' | 'web' | 'pick' | 'nextPane'
+export type ActionId = 'newChat' | 'newHere' | 'switcher' | 'find' | 'close' | 'reopen' | 'sidebar' | 'splitRight' | 'splitDown' | 'closePane' | 'files' | 'web' | 'pick' | 'nextPane' | 'view'
 
 export type View = {
   connection: Connection

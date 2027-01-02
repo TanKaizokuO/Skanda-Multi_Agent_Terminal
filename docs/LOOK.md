@@ -16,6 +16,14 @@ Chosen by the owner on 2026-12-27. Reference: `mock/looks/glass.html`, dark them
 - **Terminal colours.** Light and dark each have their own choice; without one, the colours are the app's own (`theme.ts`). The built-in palettes are their authors' colours (only Solarized Light has a stronger selection), with their licences in `packaging/palettes`. A palette colours the terminal pane, the pane headers and the file panes; everything around them stays. Terminals keep a contrast of 3 at least, and file panes brighten or darken a colour until they reach it too. Search marks of a palette are its yellow laid on its background. No theme is fetched from the network.
 - **Terminal font.** The bundled JetBrains Mono, or an installed monospace font, listed or typed by name. A font that is not there falls back to the bundled one, and Settings says so. It applies to terminals only; file panes and the rest of the window keep the bundled fonts.
 
+## Conversation
+A chat with Claude Code can be shown as a conversation in the place of its terminal, on the terminal's own background and in its text size. The button at the right of the top line names the other view.
+- Messages of the user stand in a quiet box. The words of Claude Code stand bare, formatted like a Markdown file.
+- Thinking, tools and answered requests are one folded line each: name, what about, and a word for how it ended. Only "failed" has a colour. Notes are one faint line.
+- A request stands above the message field with an amber edge, as it needs the user. It is the only amber here.
+- It stays at the end while the user is there. Above that, nothing moves under their eyes.
+- Short messages of the app appear at the top right here, so that they never cover a button.
+
 ## Keys
 Ctrl with an arrow or Delete goes by the word in zsh and bash: the app binds these where neither the system nor the user has. Ctrl+Backspace is sent as Ctrl+W, which deletes the word before. Shift+Enter is sent as Ctrl+J: a new line in agents, and the same as Enter in shells.
 
@@ -47,5 +55,7 @@ The mock used browser-safe keys. The real app must not take keys that shells use
 | Stop the control of the desktop (in front of any app, and only while an agent has it) | Ctrl+Alt+Esc | not yet |
 | Settings | Ctrl+, | Cmd+, |
 | Copy / paste | Ctrl+Shift+C / V | Cmd+C / V |
+| Change between terminal and conversation (Claude Code) | Ctrl+Shift+Y | Cmd+Y |
+| In a conversation: send / new line / stop / scroll | Enter / Shift+Enter / Esc / Page Up, Page Down | same |
 
 The letters can be changed in Settings; the keys held with them cannot, so that no shell key is ever taken. Copy and paste stay as they are. Ctrl+Shift+- is undo in shells and is left to them.

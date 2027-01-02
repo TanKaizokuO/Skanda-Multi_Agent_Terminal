@@ -1,6 +1,6 @@
 import { lazy, Suspense, useMemo, useRef, useState } from 'react'
 import type { Chat } from '../../shared/protocol'
-import { chatIn, closeChat, closePane, giveKeyboard, keyboardTo, onScreen, paneItems, resizePanes, select, showBeside, terminals, toggleFormatted } from '../actions'
+import { chatIn, closeChat, closePane, giveKeyboard, isTalk, keyboardTo, onScreen, paneItems, resizePanes, select, showBeside, terminals, toggleFormatted, viewItems } from '../actions'
 import { numbers } from '../groups'
 import { mac, useKey } from '../keys'
 import { baseName } from '../paths'
@@ -12,6 +12,8 @@ import { Mark, statusLabel, statusOf } from './Mark'
 
 // Loaded with the first file, so that a start without one is not slower.
 const FileBody = lazy(() => import('./Editor'))
+// The same with the first conversation.
+const Talk = lazy(() => import('./Talk'))
 
 /** The chat being dragged, from its tab or its pane. */
 export const drag: { chat: number | null } = { chat: null }
@@ -79,6 +81,18 @@ export function Panes({ host, hidden }: { host: React.Ref<HTMLDivElement>; hidde
       }}
     >
       <div className="host" ref={host} />
+      {layout &&
+        list.map(({ pane, box }) => {
+          const chat = chatIn(pane)
+          return (
+            chat &&
+            isTalk(chat) && (
+              <Suspense key={chat.key} fallback={null}>
+                <Talk chat={chat} at={same(pane, layout.at)} paned={list.length > 1} style={room(box)} />
+              </Suspense>
+            )
+          )
+        })}
       {layout &&
         list.length > 1 &&
         list.map(({ pane, box }) => {
@@ -199,7 +213,7 @@ function FileFrame({ pane, box, at }: { pane: Pane; box: Box; at: boolean }) {
   )
 }
 
-const menu = (chat: Chat) => [...paneItems(chat), { label: 'Close chat', run: () => void closeChat(chat.id) }]
+const menu = (chat: Chat) => [...paneItems(chat), ...viewItems(chat), { label: 'Close chat', run: () => void closeChat(chat.id) }]
 
 /** The edge between two panes, which moves like the one beside the sidebar. */
 function Line({ edge: { path, dir, share, box } }: { edge: Edge }) {

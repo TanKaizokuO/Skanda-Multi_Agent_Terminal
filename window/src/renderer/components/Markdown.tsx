@@ -42,7 +42,7 @@ function link(url: string, body: ReactNode, key: number): ReactNode {
   )
 }
 
-function draw(source: string): ReactNode {
+function draw(source: string, whole = true): ReactNode {
   const tree = markdown.parse(source)
   const text = (node: Node) => source.slice(node.from, node.to)
   const targets = new Map<string, string>()
@@ -124,7 +124,7 @@ function draw(source: string): ReactNode {
             <code>{code}</code>
           </pre>
         )
-        if (!info || !/^mermaid\b/i.test(text(info))) return plain
+        if (!whole || !info || !/^mermaid\b/i.test(text(info))) return plain
         return (
           <Suspense key={key} fallback={plain}>
             <Block source={code} />
@@ -190,6 +190,11 @@ function draw(source: string): ReactNode {
   }
 
   return blocks(tree.topNode, 0)
+}
+
+/** A message in a conversation. Diagrams wait until it is `whole`, as half of one cannot be drawn. */
+export function Message({ source, whole }: { source: string; whole: boolean }) {
+  return useMemo(() => <div className="rendered">{draw(source, whole)}</div>, [source, whole])
 }
 
 export function Markdown({ source }: { source: string }) {

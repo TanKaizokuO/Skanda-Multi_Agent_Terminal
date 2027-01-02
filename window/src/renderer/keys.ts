@@ -1,5 +1,5 @@
 /** The keys of docs/LOOK.md. Every other key reaches the shell. */
-import { closeChat, closeFind, closeOverlays, closePane, copySelection, goToward, isSplit, goToWeb, newChat, newHere, nextPane, nudgePane, openFind, openSwitcher, pasteClipboard, pickElement, reopen, select, setFontSize, splitPane, step, stopPicking, toggleFiles, toggleSidebar } from './actions'
+import { changeViewHere, closeChat, closeFind, closeOverlays, closePane, copySelection, goToward, isSplit, goToWeb, newChat, newHere, nextPane, nudgePane, openFind, openSwitcher, pasteClipboard, pickElement, reopen, select, setFontSize, splitPane, step, stopPicking, toggleFiles, toggleSidebar } from './actions'
 import { mates } from './groups'
 import type { Side } from './layout'
 import { get, set, subscribe, useView, type ActionId } from './store'
@@ -24,6 +24,7 @@ export const ACTIONS = [
   { id: 'pick', name: 'Pick an element of the web page for an agent', letter: 'i', run: pickElement },
   // Also the way out of a web page, and of a file, whose editor has the arrows for itself.
   { id: 'nextPane', name: 'Go to the next pane', letter: 'j', run: nextPane },
+  { id: 'view', name: 'Change between terminal and conversation', letter: 'y', run: changeViewHere },
 ] as const satisfies { id: ActionId; name: string; letter: string; run(): void }[]
 export type Action = (typeof ACTIONS)[number]
 
@@ -132,6 +133,6 @@ function shortcut(event: KeyboardEvent): (() => void) | null {
   return null
 }
 
-/** Text fields, the file list and an open file keep the arrows, copy and paste for themselves. */
+/** Text fields, the file list and an open file keep the arrows, copy and paste for themselves. The message field stands for a terminal. */
 const inTerminal = (target: EventTarget | null): boolean =>
-  !(target instanceof Element && target.closest('input, textarea:not(.xterm-helper-textarea), .filebody, #files'))
+  !(target instanceof Element && target.closest('input, textarea:not(.xterm-helper-textarea, .say), .filebody, #files'))

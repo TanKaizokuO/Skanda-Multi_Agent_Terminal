@@ -1,6 +1,6 @@
 /** The pull request of the chat on screen: when it is asked for, and handing its failed checks to the agent. */
 import type { Chat } from '../shared/protocol'
-import { chatById, closeOverlays, sentence, toast } from './actions'
+import { chatById, closeOverlays, sentence, talkTrouble, toast } from './actions'
 import { get, set, subscribe, type Dialog } from './store'
 
 const app = window.app
@@ -61,5 +61,5 @@ export async function showFailures(chat: number): Promise<void> {
 export async function sendFailures(chat: number, text: string): Promise<void> {
   closeOverlays()
   const reply = await app.request('pull.send', { chat, text })
-  if (!reply.ok && reply.code !== 'disconnected') toast(sentence(reply.message))
+  if (!reply.ok && reply.code !== 'disconnected') toast(talkTrouble(chat, reply))
 }
