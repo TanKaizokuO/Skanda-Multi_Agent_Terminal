@@ -284,6 +284,9 @@ pub fn contains(hay: &[u8], needle: &str) -> bool {
     hay.windows(needle.len()).any(|w| w == needle.as_bytes())
 }
 
+/// The columns of a terminal in a test.
+const WIDE: u32 = 200;
+
 impl Window {
     /// Connects without saying hello.
     pub fn raw(socket: &Path) -> Self {
@@ -397,7 +400,7 @@ impl Window {
     pub fn chat(&mut self, folder: &str) -> u64 {
         let chat = self.ok(
             "chat.create",
-            json!({"folder": folder, "cols": 80, "rows": 24}),
+            json!({"folder": folder, "cols": WIDE, "rows": 24}),
         );
         let id = chat["id"].as_u64().unwrap();
         self.attach(id);
@@ -419,12 +422,12 @@ impl Window {
     }
 
     pub fn attach(&mut self, chat: u64) {
-        // A Windows console wraps with its own cursor moves, which would cut
-        // the text a test looks for, so it gets a wide one.
-        let cols = if cfg!(windows) { 200 } else { 80 };
+        // A wrapped line is drawn with codes in the middle of its words, which
+        // would cut the text a test looks for. The prompt has the name of the
+        // computer in it, which can be long, so every terminal is a wide one.
         self.ok(
             "chat.attach",
-            json!({"chat": chat, "cols": cols, "rows": 24}),
+            json!({"chat": chat, "cols": WIDE, "rows": 24}),
         );
     }
 
