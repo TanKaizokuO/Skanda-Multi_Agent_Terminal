@@ -26,13 +26,10 @@ import { inAppImage, keepCore } from './appimage'
 import { agentAtWork, notice } from './attention'
 import { CoreError, CoreLink } from './core'
 import { editors, openFolder } from './editors'
+import { Flow } from './flow'
 import { getPrefs, isTheme, lastBounds, loadPrefs, savePrefs } from './prefs'
 import { carriers, carryOut } from './tools'
 import { checkRequest } from './validate'
-
-/** Output sent to the page and not yet drawn, above which the core is held back. */
-const HIGH_WATER = 2 << 20
-const LOW_WATER = 512 << 10
 
 const root = app.getAppPath()
 const testing = !app.isPackaged && process.env.WINDOW_TEST === '1'
@@ -50,7 +47,11 @@ if (testing) Object.assign(globalThis, { recorded, carriers })
 
 let window: BrowserWindow | null = null
 let port: MessagePortMain | null = null
-let unacked = 0
+const flow = new Flow(
+  // A copy of exactly these bytes: a view would drag its whole read buffer along.
+  (chat, bytes) => port?.postMessage([chat, new Uint8Array(bytes)]),
+  (method, params) => void link.request(method, params).catch(() => {}),
+)
 let closeAllowed = false
 const chats = new Map<number, Chat>()
 
@@ -78,18 +79,17 @@ function makeLink(): CoreLink {
     dataDir: process.env.CORE_DATA_DIR,
     logFile: join(app.getPath('userData'), 'core.log'),
     onOutput(chat, bytes) {
-      if (!port) return
-      // A copy of exactly these bytes: a view would drag its whole read buffer along.
-      port.postMessage([chat, new Uint8Array(bytes)])
-      unacked += bytes.length
-      if (unacked > HIGH_WATER) link.setPaused(true)
+      if (port) flow.output(chat, bytes)
     },
     onEvent: coreEvent,
     onStatus(status: Connection) {
       if (status.state === 'connected') {
         void readChats()
         if (port) offerTools(true)
-      } else chats.clear()
+      } else {
+        chats.clear()
+        flow.clear()
+      }
       send({ event: 'app.connection', data: status })
     },
   })
@@ -143,8 +143,7 @@ function openPort(target: BrowserWindow): void {
   port?.close()
   const { port1, port2 } = new MessageChannelMain()
   port = port1
-  unacked = 0
-  link.setPaused(false)
+  flow.clear()
   port1.on('message', ({ data }) => {
     const message = data as ToCore
     if (Array.isArray(message)) {
@@ -153,8 +152,7 @@ function openPort(target: BrowserWindow): void {
         link.input(chat, bytes)
       }
     } else if (message && Number.isFinite(message.ack) && message.ack > 0) {
-      unacked = Math.max(0, unacked - message.ack)
-      if (unacked < LOW_WATER) link.setPaused(false)
+      flow.drawn(message.chat, message.ack)
     }
   })
   port1.start()
@@ -187,6 +185,7 @@ function registerIpc(): void {
   invoke('request', async (method, params) => {
     const clean = checkRequest(method, params)
     if (!clean) return { ok: false, code: 'invalid_params', message: 'That request is not allowed.' }
+    flow.asked(method, clean)
     try {
       return { ok: true, result: await link.request(method as string, clean) }
     } catch (error) {
@@ -292,7 +291,7 @@ function createWindow(): void {
     window = null
     port?.close()
     port = null
-    link.setPaused(false)
+    flow.clear()
   })
   void win.loadURL(pageUrl)
 }

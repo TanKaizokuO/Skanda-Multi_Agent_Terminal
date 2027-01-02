@@ -1,6 +1,7 @@
 /** The keys of docs/LOOK.md. Every other key reaches the shell. */
-import { closeChat, closeFind, closeOverlays, copySelection, newChat, newHere, openFind, openSwitcher, pasteClipboard, reopen, select, setFontSize, step, toggleSidebar } from './actions'
+import { closeChat, closeFind, closeOverlays, closePane, copySelection, goToward, isSplit, newChat, newHere, nudgePane, openFind, openSwitcher, pasteClipboard, reopen, select, setFontSize, splitPane, step, toggleSidebar } from './actions'
 import { mates } from './groups'
+import type { Side } from './layout'
 import { get, set, useView, type ActionId } from './store'
 import { FONT_SIZE } from './theme'
 
@@ -15,6 +16,9 @@ export const ACTIONS = [
   { id: 'close', name: 'Close chat', letter: 'w', run: () => closeChat(get().current) },
   { id: 'reopen', name: 'Bring back the last closed chat', letter: 't', run: () => void reopen() },
   { id: 'sidebar', name: 'Show or hide the sidebar', letter: 'b', run: toggleSidebar },
+  { id: 'splitRight', name: 'Split the pane, new chat at the right', letter: 'e', run: () => void splitPane('right') },
+  { id: 'splitDown', name: 'Split the pane, new chat below', letter: 'o', run: () => void splitPane('down') },
+  { id: 'closePane', name: 'Close the pane, its chat stays open', letter: 'p', run: () => closePane() },
 ] as const satisfies { id: ActionId; name: string; letter: string; run(): void }[]
 export type Action = (typeof ACTIONS)[number]
 
@@ -23,10 +27,14 @@ export const FIXED: [string, string][] = [
   ['Next or previous tab', 'Ctrl+Tab, Ctrl+Shift+Tab'],
   ['The same, as in browsers', 'Ctrl+Page Down, Ctrl+Page Up'],
   ['A tab by its place', mac ? '⌘1–9' : 'Ctrl+1–9'],
+  ['Go to another pane', mac ? '⌥⌘ and an arrow' : 'Ctrl+Shift and an arrow'],
+  ['Move the edge of a pane', mac ? '⌃⌘ and an arrow' : 'Alt+Shift and an arrow'],
   ['Bigger, smaller, usual text', mac ? '⌘+, ⌘−, ⌘0' : 'Ctrl++, Ctrl+−, Ctrl+0'],
   ['Copy, paste', mac ? '⌘C, ⌘V' : 'Ctrl+Shift+C, Ctrl+Shift+V'],
   ['Settings', mac ? '⌘,' : 'Ctrl+,'],
 ]
+
+const ARROWS: Partial<Record<string, Side>> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }
 
 type Letters = Partial<Record<ActionId, string>>
 const letterOf = (id: ActionId, keys: Letters): string => keys[id] ?? ACTIONS.find((a) => a.id === id)!.letter
@@ -67,6 +75,13 @@ function shortcut(event: KeyboardEvent): (() => void) | null {
   // Without another tab to go to, these reach the program in the terminal, as vim has tabs of its own.
   if ((event.key === 'PageDown' || event.key === 'PageUp') && event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey) {
     return dialog || mates(core, current).length < 2 ? null : () => step(event.key === 'PageUp' ? -1 : 1)
+  }
+  // Only while there are panes to go to. In a text field the arrows stay what they are there.
+  const side = ARROWS[event.key]
+  if (side && !dialog && isSplit() && inTerminal(event.target)) {
+    const held = `${event.ctrlKey ? 'c' : ''}${event.altKey ? 'a' : ''}${event.shiftKey ? 's' : ''}${event.metaKey ? 'm' : ''}`
+    if (held === (mac ? 'am' : 'cs')) return () => goToward(side)
+    if (held === (mac ? 'cm' : 'as')) return () => nudgePane(side)
   }
   const alone = !event.altKey && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
   // Ctrl+Shift+− is undo in shells, and is left to them.

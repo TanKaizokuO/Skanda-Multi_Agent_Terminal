@@ -1,7 +1,8 @@
 /** Everything the user can do, and what the window does with what the core says. */
 import type { AppEvent, Connection, Theme } from '../shared/bridge'
-import type { Awake, Chat, Join, Method, Quick, Requests, State } from '../shared/protocol'
+import type { Awake, Chat, HistoryItem, Join, Method, Quick, Requests, State } from '../shared/protocol'
 import { mates, moved, neighbour, partOf, recent, reordered, shownIn } from './groups'
+import { alone, boxes, boxOf, chatPane, close, has, kept, living, MOST, nudge, panes, put, resize, same, split, toward, type Layout, type Pane, type Side } from './layout'
 import { cleanPaste, pastedLines, quotePath } from './paste'
 import { baseName } from './paths'
 import { get, set, type MenuItem } from './store'
@@ -30,9 +31,46 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1) 
 export const terminals = new Terminals(call, (url) => app.openLink(url), paste, (at, count) => {
   const { find } = get()
   if (find && (find.at !== at || find.count !== count)) set({ find: { ...find, at, count } })
-}, dropFiles, copyFromProgram)
+}, dropFiles, copyFromProgram, select)
 
 export const chatById = (id: number | null): Chat | undefined => get().core?.chats.find((c) => c.id === id)
+
+const paneOf = (id: number | null): Pane | null => {
+  const chat = chatById(id)
+  return chat ? chatPane(chat.key) : null
+}
+export const chatIn = (pane: Pane): Chat | undefined => get().core?.chats.find((c) => c.key === pane.chat)
+
+/** What is on screen; one pane when its chat is in no layout. */
+export function onScreen(): Layout | null {
+  const pane = paneOf(get().current)
+  return pane && (get().layouts.find((l) => has(l, pane)) ?? alone(pane))
+}
+
+export const isSplit = (): boolean => panes(onScreen()?.tree ?? chatPane('')).length > 1
+
+/** The layout of a folder: the one on screen when it is of that folder, else a remembered one. */
+function layoutOf(folder: string): Layout | null {
+  const { core, layouts } = get()
+  const isOf = (l: Layout) => {
+    const chat = chatIn(l.at)
+    return !!core && !!chat && shownIn(core, chat.folder) === folder
+  }
+  return [onScreen(), ...layouts].find((l) => l !== null && isOf(l)) ?? null
+}
+
+/** The size for a chat that is about to be opened in a folder. */
+function sizeIn(folder: string) {
+  const { core } = get()
+  const layout = core && layoutOf(shownIn(core, folder))
+  return terminals.size(layout ? boxOf(layout.tree, layout.at) : undefined)
+}
+
+const places = (layout: Layout) =>
+  boxes(layout.tree).flatMap(({ pane, box }) => {
+    const chat = chatIn(pane)
+    return chat ? [{ chat: chat.id, box }] : []
+  })
 
 /** Chats the core has removed, so that a late answer cannot bring one back. */
 const removed = new Set<number>()
@@ -59,14 +97,119 @@ export const recentChats = (): Chat[] => {
   return core ? recent(core, shown) : []
 }
 
+/** Goes to a chat: to its pane when it has one, else it takes the pane with the keyboard in its folder. */
 export function select(id: number | null): void {
+  const { core, layouts } = get()
+  const chat = chatById(id)
+  if (core && chat) {
+    const pane = chatPane(chat.key)
+    const own = layouts.find((l) => has(l, pane))
+    const into = own ?? layoutOf(shownIn(core, chat.folder))
+    if (into && panes(into.tree).length > 1 && !same(into.at, pane)) {
+      set({ layouts: kept(layouts, into, own ? { ...own, at: pane } : put(into, into.at, pane)) })
+    }
+  }
+  go(id)
+}
+
+/** Puts a chat on screen, in the layout it has by now. */
+function go(id: number | null): void {
   if (id !== null) shown = [id, ...shown.filter((s) => s !== id)]
   if (id !== get().current) set({ current: id, details: false })
   set({ menu: null, dialog: null, find: null })
   terminals.endFind()
-  terminals.select(id)
+  const layout = onScreen()
+  terminals.show(layout ? places(layout) : [], id)
   seen()
   void loadHistory()
+}
+
+/** The chat to show when only the folder matters: the one last shown there, so that its panes come back as they were. */
+function landing(chat: Chat): number {
+  const { core } = get()
+  const layout = core && layoutOf(shownIn(core, chat.folder))
+  return layout && panes(layout.tree).length > 1 ? (chatIn(layout.at)?.id ?? chat.id) : chat.id
+}
+
+const full = () => toast(`There is room for ${MOST} panes.`)
+
+/** Another chat in a pane of its own, beside that of `id`. */
+export async function splitPane(side: 'right' | 'down', id = get().current): Promise<void> {
+  const { core } = get()
+  const chat = chatById(id)
+  const layout = onScreen()
+  if (!core || !chat || !layout) return
+  const to = chatPane(chat.key)
+  const next = split(layout, to, side, chatPane(''))
+  if (!next) return full()
+  const folder = shownIn(core, chat.folder)
+  fold(folder, false)
+  const added = await call('chat.create', { folder, ...terminals.size(boxOf(next.tree, next.at)) })
+  if (!added) return
+  upsert(added)
+  showBeside(added.id, to, side)
+}
+
+/** Shows a chat beside another pane, or with no side in its place. */
+export function showBeside(id: number, to: Pane, side: Side | null): void {
+  const layout = onScreen()
+  const pane = paneOf(id)
+  if (!layout || !pane) return
+  const next = same(pane, to) || !has(layout, to) ? null : side ? split(layout, to, side, pane) : put(layout, to, pane)
+  if (!next) {
+    if (side && !same(pane, to) && panes(layout.tree).length >= MOST) full()
+    return select(id)
+  }
+  set({ layouts: kept(get().layouts, layout, next) })
+  go(id)
+}
+
+/** Takes a pane off the screen. Its chat stays open, as a tab. */
+export function closePane(pane = paneOf(get().current)): void {
+  const layout = onScreen()
+  const next = layout && pane && close(layout, pane)
+  const chat = next && chatIn(next.at)
+  if (!layout || !chat) return
+  set({ layouts: kept(get().layouts, layout, next) })
+  go(chat.id)
+}
+
+/** The keyboard goes to the pane at that side, if there is one. */
+export function goToward(side: Side): void {
+  const layout = onScreen()
+  const pane = layout && toward(layout, side)
+  const chat = pane && chatIn(pane)
+  if (chat) select(chat.id)
+}
+
+function reshape(change: (layout: Layout) => Layout): void {
+  const layout = onScreen()
+  if (!layout) return
+  const next = change(layout)
+  set({ layouts: get().layouts.map((l) => (l === layout ? next : l)) })
+  terminals.place(places(next))
+}
+
+export const resizePanes = (path: string, share: number): void => reshape((l) => resize(l, path, share))
+/** Moves the nearest edge of the pane with the keyboard. */
+export const nudgePane = (side: Side): void => reshape((l) => nudge(l, side))
+
+/** What a right click offers for the panes, on a tab or on the name of a pane. */
+export function paneItems(chat: Chat): MenuItem[] {
+  const layout = onScreen()
+  const pane = chatPane(chat.key)
+  if (!layout) return []
+  if (!has(layout, pane)) {
+    return [
+      { label: 'Show at the right', run: () => showBeside(chat.id, layout.at, 'right') },
+      { label: 'Show below', run: () => showBeside(chat.id, layout.at, 'down') },
+    ]
+  }
+  return [
+    { label: 'Split right', run: () => void splitPane('right', chat.id) },
+    { label: 'Split down', run: () => void splitPane('down', chat.id) },
+    ...(panes(layout.tree).length > 1 ? [{ label: 'Close pane', run: () => closePane(pane) }] : []),
+  ]
 }
 
 let asked = 0
@@ -87,21 +230,24 @@ export function search(query: string): void {
   void loadHistory()
 }
 
+const keys = (core: State) => new Set(core.chats.map((c) => c.key))
+
 async function loadState(): Promise<void> {
   const core = await call('state.get', {})
   if (!core) return
-  set({ core })
+  set({ core, layouts: living(get().layouts, keys(core)) })
   if (core.awake) showAwake(core.awake)
   void loadQuick()
   const known = core.chats.some((c) => c.id === get().current)
   const latest = core.chats.toSorted((a, b) => b.lastUsedAt - a.lastUsedAt)[0]
-  select(known ? get().current : (latest?.id ?? null))
+  select(known ? get().current : latest ? landing(latest) : null)
 }
 
 function connection(next: Connection): void {
   set({ connection: next })
   if (next.state === 'connected') void loadState()
   else {
+    leaving = false
     // Chat ids start again with the next core, so nothing of these can be kept.
     terminals.clear()
     removed.clear()
@@ -124,17 +270,25 @@ function onEvent(event: AppEvent): void {
     case 'chat.removed': {
       const id = event.data.chat
       const gone = chatById(id)
-      if (gone && !gone.untouched) closed.push(gone.key)
+      if (gone && !gone.untouched) closed.push(gone)
       removed.add(id)
       shown = shown.filter((s) => s !== id)
       if (!core) break
-      const next = current === id ? neighbour(core, id) : current
-      set({ core: { ...core, chats: core.chats.filter((c) => c.id !== id) } })
+      const near = chatById(neighbour(core, id))
+      const before = onScreen()
+      const rest = gone && before && has(before, chatPane(gone.key)) ? close(before, chatPane(gone.key)) : null
+      const left = { ...core, chats: core.chats.filter((c) => c.id !== id) }
+      // When the core is told to stop, its chats go too, and its next start brings them back to their panes.
+      set({ core: left, ...(leaving ? {} : { layouts: living(get().layouts, keys(left)) }) })
       terminals.remove(id)
       const { dialog, renaming } = get()
       if (dialog && 'chat' in dialog && dialog.chat === id) set({ dialog: null })
       if (renaming?.chat === id) set({ renaming: null })
-      if (current === id) select(next)
+      if (leaving) break
+      if (current !== id) {
+        if (rest) terminals.place(places(rest))
+      } else if (rest) go(chatIn(rest.at)?.id ?? null)
+      else select(near ? landing(near) : null)
       break
     }
     case 'pinned.updated':
@@ -192,11 +346,12 @@ async function show(chat: Chat | null): Promise<void> {
 }
 
 export const newChat = async (): Promise<void> => {
-  if (get().core?.mainFolder) await show(await call('chat.create', terminals.size()))
+  const folder = get().core?.mainFolder
+  if (folder) await show(await call('chat.create', sizeIn(folder)))
 }
 
 /** Another chat beside the one on screen, even when that one is still untouched. */
-export const newTab = async (folder: string): Promise<void> => show(await call('chat.create', { folder, ...terminals.size() }))
+export const newTab = async (folder: string): Promise<void> => show(await call('chat.create', { folder, ...sizeIn(folder) }))
 
 /** The + beside a folder's name: a new chat there, its chats shown. */
 export function newIn(folder: string): Promise<void> {
@@ -212,18 +367,18 @@ export function newHere(): Promise<void> {
 }
 
 export const openFolder = async (path: string): Promise<void> =>
-  show(await call('folder.open', { path, ...terminals.size() }))
+  show(await call('folder.open', { path, ...sizeIn(path) }))
 
 /** Goes to the chat last used in a folder; opens one only when it has none. */
 export async function goToFolder(path: string): Promise<void> {
   const { core } = get()
   const chat = recentChats().find((c) => c.folder === path || (core && shownIn(core, c.folder) === path))
-  if (chat) select(chat.id)
+  if (chat) select(landing(chat))
   else await openFolder(path)
 }
 
-export const openHistory = async (key: string): Promise<void> =>
-  show(await call('history.open', { key, ...terminals.size() }))
+export const openHistory = async ({ key, folder }: Pick<HistoryItem, 'key' | 'folder'>): Promise<void> =>
+  show(await call('history.open', { key, ...sizeIn(folder) }))
 
 /** Asks first when that would stop something. */
 export async function closeChat(id: number | null, force = false): Promise<void> {
@@ -234,13 +389,13 @@ export async function closeChat(id: number | null, force = false): Promise<void>
   else toast(sentence(reply.message))
 }
 
-/** Keys of the chats closed since the window opened, the latest last. */
-const closed: string[] = []
+/** The chats closed since the window opened, the latest last. */
+const closed: Chat[] = []
 
 /** Brings back the last closed chat, in its folder. */
 export async function reopen(): Promise<void> {
-  for (let key = closed.pop(); key; key = closed.pop()) {
-    const reply = await app.request('history.open', { key, ...terminals.size() })
+  for (let chat = closed.pop(); chat; chat = closed.pop()) {
+    const reply = await app.request('history.open', { key: chat.key, ...sizeIn(chat.folder) })
     if (reply.ok) return show(reply.result)
     // Opened from History meanwhile, or deleted: the one before it, then.
     if (reply.code !== 'not_found') return toast(sentence(reply.message))
@@ -422,7 +577,11 @@ export function closeOverlays(): void {
   terminals.focus()
 }
 
+/** The core was told to stop: the chats it now puts away are not closed by the user. */
+let leaving = false
+
 export function answerClose(answer: 'keep' | 'stop'): void {
+  leaving = answer === 'stop'
   set({ dialog: null })
   app.closeAnswer(answer)
 }
@@ -528,7 +687,7 @@ export async function runQuick(entry: Quick): Promise<void> {
 /** Puts an entry into a new chat of `folder`, once its shell is ready. */
 export async function newWithQuick(entry: Quick, folder: string | null): Promise<void> {
   if (!folder) return
-  const reply = await app.request('quick.run', { id: entry.id, folder, ...terminals.size() })
+  const reply = await app.request('quick.run', { id: entry.id, folder, ...sizeIn(folder) })
   if (reply.ok) {
     const { core } = get()
     if (core) fold(shownIn(core, reply.result.folder), false)

@@ -32,6 +32,8 @@ pnpm scene         # repaints the blurred ridge behind the glass
 - `src/main`: finds, starts and talks to the core; terminal bytes go to the page on a private port.
 - `src/preload`: the only bridge the sandboxed page has.
 - `src/renderer`: React for everything around the terminals; `terminals.ts` owns xterm, outside React.
+  Output of each chat waits for itself (`main/flow.ts`), so one that floods does not hold up the others.
+  `layout.ts` holds how the panes share the room, as plain values that the page remembers.
 
 ## Missing
 

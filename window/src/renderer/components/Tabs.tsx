@@ -1,16 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Chat } from '../../shared/protocol'
-import { closeChat, folderItems, moveChat, newTab, plusMenu, select, splitItems, terminals } from '../actions'
+import { closeChat, folderItems, moveChat, newTab, paneItems, plusMenu, select, splitItems, terminals } from '../actions'
 import { mates, numbers, shownIn } from '../groups'
 import { useKey } from '../keys'
+import { chatPane, has } from '../layout'
 import { baseName } from '../paths'
 import { set, useView } from '../store'
 import { Icon } from './Icon'
 import { Mark, statusLabel, statusOf } from './Mark'
+import { drag, useLayout } from './Panes'
 import { Rename } from './Rename'
-
-/** The tab being dragged; a drag only ever starts and ends in this line. */
-let dragging: number | null = null
 
 /** The chats of the folder on screen, in the order of the sidebar. */
 export function Tabs() {
@@ -19,6 +18,7 @@ export function Tabs() {
   const tabs = useMemo(() => mates(core, current), [core, current])
   const same = useMemo(() => numbers(core), [core])
   const hereKey = useKey('newHere')
+  const layout = useLayout()
   const line = useRef<HTMLElement>(null)
   useEffect(() => {
     line.current?.querySelector('.sel')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -40,7 +40,7 @@ export function Tabs() {
         onClick={(e) => !(e.target instanceof HTMLInputElement) && terminals.focus()}
       >
         {tabs.map((chat, at) => (
-          <Tab key={chat.id} chat={chat} at={at} tabs={tabs} selected={chat.id === current} number={same.get(chat.id)} />
+          <Tab key={chat.id} chat={chat} at={at} tabs={tabs} selected={chat.id === current} shown={!!layout && has(layout, chatPane(chat.key))} number={same.get(chat.id)} />
         ))}
       </nav>
       <button type="button" className="iconbtn newtab" title={`New chat in ${name} (${hereKey})`} aria-label={`New chat in ${name}`} onClick={() => void newTab(folder)} onContextMenu={(e) => void plusMenu(e, folder, () => void newTab(folder))}>
@@ -50,7 +50,7 @@ export function Tabs() {
   )
 }
 
-function Tab({ chat, at, tabs, selected, number }: { chat: Chat; at: number; tabs: Chat[]; selected: boolean; number: number | undefined }) {
+function Tab({ chat, at, tabs, selected, shown, number }: { chat: Chat; at: number; tabs: Chat[]; selected: boolean; shown: boolean; number: number | undefined }) {
   const renaming = useView((v) => v.renaming?.where === 'top' && v.renaming.chat === chat.id)
   const [over, setOver] = useState<'before' | 'after' | null>(null)
   const label = statusLabel(chat)
@@ -60,7 +60,7 @@ function Tab({ chat, at, tabs, selected, number }: { chat: Chat; at: number; tab
   const [left, right] = [tabs[at - 1], tabs[at + 1]]
   return (
     <div
-      className={`tab${selected ? ' sel' : ''}${asks ? ' asks' : ''}${over ? ` ${over}` : ''}`}
+      className={`tab${selected ? ' sel' : shown ? ' shown' : ''}${asks ? ' asks' : ''}${over ? ` ${over}` : ''}`}
       data-chat={chat.id}
       draggable={!renaming && tabs.length > 1}
       onContextMenu={(event) => {
@@ -74,6 +74,7 @@ function Tab({ chat, at, tabs, selected, number }: { chat: Chat; at: number; tab
               { label: 'Rename', run: rename },
               ...(left ? [{ label: 'Move left', run: () => moveChat(chat.id, left.id) }] : []),
               ...(right ? [{ label: 'Move right', run: () => moveChat(chat.id, right.id) }] : []),
+              ...paneItems(chat),
               ...splitItems(chat),
               ...folderItems(chat.cwd),
               { label: 'Close chat', run: () => void closeChat(chat.id) },
@@ -82,15 +83,15 @@ function Tab({ chat, at, tabs, selected, number }: { chat: Chat; at: number; tab
         })
       }}
       onDragStart={(e) => {
-        dragging = chat.id
+        drag.chat = chat.id
         e.dataTransfer.effectAllowed = 'move'
         e.dataTransfer.setData('text/plain', chat.title)
       }}
       onDragEnd={() => {
-        dragging = null
+        drag.chat = null
       }}
       onDragOver={(e) => {
-        const from = tabs.findIndex((c) => c.id === dragging)
+        const from = tabs.findIndex((c) => c.id === drag.chat)
         if (from < 0 || from === at) return
         e.preventDefault()
         setOver(from < at ? 'after' : 'before')
@@ -99,8 +100,8 @@ function Tab({ chat, at, tabs, selected, number }: { chat: Chat; at: number; tab
       onDrop={(e) => {
         e.preventDefault()
         setOver(null)
-        if (dragging !== null) moveChat(dragging, chat.id)
-        dragging = null
+        if (drag.chat !== null) moveChat(drag.chat, chat.id)
+        drag.chat = null
       }}
     >
       {renaming ? (

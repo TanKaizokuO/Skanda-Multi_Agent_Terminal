@@ -1,19 +1,25 @@
 import { useEffect, useRef } from 'react'
 import { closeFind, find } from '../actions'
+import { boxOf } from '../layout'
 import { useView } from '../store'
 import { Icon } from './Icon'
+import { useLayout } from './Panes'
 
 /** Finds text in what the chat on screen has printed. */
 export function Find() {
   const state = useView((v) => v.find)
+  const layout = useLayout()
   const input = useRef<HTMLInputElement>(null)
   const asked = state?.asked
   // The key pressed again brings the keyboard back here.
   useEffect(() => input.current?.select(), [asked])
   if (!state) return null
   const { query, at, count } = state
+  // Over the pane it looks in, below the pane's name.
+  const box = layout && boxOf(layout.tree, layout.at)
+  const place = box && box.w * box.h < 1 ? { '--top': box.y, '--right': 1 - box.x - box.w } : {}
   return (
-    <div className="find" role="search">
+    <div className={`find${'--top' in place ? ' paned' : ''}`} role="search" style={place as React.CSSProperties}>
       <Icon name="search" />
       <input
         ref={input}

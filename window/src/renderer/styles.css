@@ -181,6 +181,8 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 .tab .nm { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .tab:hover { background: var(--hover); color: var(--text); }
 .tab.sel { background: var(--on); border-color: var(--edge); color: var(--text); }
+/* In another pane on screen. */
+.tab.shown { border-color: var(--edge); }
 .tabs.one .name { font-size: 15px; }
 .tabs.one .tab { min-width: 0; max-width: 420px; background: none; border-color: transparent; }
 .tab.asks .nm { color: var(--text); font-weight: 500; }
@@ -202,6 +204,7 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 
 /* Finding text in the terminal. It floats, so that nothing below it moves. */
 .find { position: absolute; top: 56px; right: 14px; z-index: 3; display: flex; align-items: center; gap: 3px; padding: 4px 5px 4px 11px; border-radius: 11px; background: var(--raise); border: 1px solid var(--edge2); border-top-color: var(--rim); box-shadow: var(--s2); color: var(--faint); animation: drop .14s var(--ease); }
+.find.paned { top: calc(48px + (100% - 48px) * var(--top) + 38px); right: min(calc(100% * var(--right) + 14px), calc(100% - 370px)); }
 .find input { width: 190px; margin-left: 5px; padding: 3px 0; border: 0; outline: 0; background: none; color: var(--text); }
 .find input::placeholder { color: var(--faint); }
 .find .count { min-width: 62px; padding: 0 6px; text-align: right; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -214,10 +217,31 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 .question p { margin: 0 0 13px; color: var(--muted); line-height: 1.5; }
 .question .acts { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 #terms { flex: 1; min-height: 0; position: relative; }
-.term { position: absolute; inset: 14px 4px 10px 20px; }
+#terms .host { position: absolute; inset: 0; }
+/* --x, --y, --w and --h are its part of the room, from terminals.ts. */
+.term { position: absolute; left: calc(var(--x, 0) * 100% + 20px); top: calc(var(--y, 0) * 100% + 14px); width: calc(var(--w, 1) * 100% - 24px); height: calc(var(--h, 1) * 100% - 24px); }
+.term.paned { left: calc(var(--x) * 100% + 14px); top: calc(var(--y) * 100% + 38px); width: calc(var(--w) * 100% - 18px); height: calc(var(--h) * 100% - 44px); }
 .term.dropping { border-radius: 8px; outline: 1.5px solid var(--amber-fill); outline-offset: 2px; }
 .term .xterm { height: 100%; }
 .term .xterm .xterm-viewport { background: transparent !important; overflow: hidden; }
+/* ---------- several panes: each has its name above it, and the one with the keyboard is the brighter one ---------- */
+.pane { position: absolute; pointer-events: none; }
+.pane.beside { border-left: 1px solid var(--edge2); }
+.pane.below { border-top: 1px solid var(--edge2); }
+.pane header { pointer-events: auto; height: 30px; display: flex; align-items: center; gap: 7px; padding: 0 5px 0 14px; border-bottom: 1px solid var(--edge); color: var(--quiet); font-size: 12.5px; white-space: nowrap; user-select: none; }
+.pane .nm { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.pane header .iconbtn { width: 20px; height: 20px; margin-left: auto; opacity: 0; }
+.pane header:hover .iconbtn, .pane header:focus-within .iconbtn, .pane.at .iconbtn { opacity: 1; }
+.pane.at header { background: var(--on); color: var(--text); font-weight: 600; box-shadow: inset 0 2px 0 var(--muted); }
+.edge { position: absolute; z-index: 2; touch-action: none; }
+.edge.row { width: 9px; margin-left: -4px; cursor: col-resize; }
+.edge.column { height: 9px; margin-top: -4px; cursor: row-resize; }
+.edge::after { content: ''; position: absolute; left: 50%; top: 50%; border-radius: 3px; background: var(--quiet); opacity: 0; transition: opacity .15s; }
+.edge.row::after { width: 3px; height: 44px; margin: -22px 0 0 -1.5px; }
+.edge.column::after { width: 44px; height: 3px; margin: -1.5px 0 0 -22px; }
+.edge:hover::after, .edge.on::after, .edge:focus-visible::after { opacity: 1; }
+.edge:focus-visible { outline: 0; }
+.dropat { position: absolute; z-index: 3; pointer-events: none; border: 1.5px solid var(--amber-fill); border-radius: 8px; background: var(--hover); }
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: var(--edge2); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-button, ::-webkit-scrollbar-corner { display: none; }

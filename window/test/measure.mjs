@@ -3,7 +3,7 @@
  * the real graphics card at 60 Hz. Prints one JSON object. Uses only temporary folders.
  */
 import { spawn } from 'node:child_process'
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { appEnv, cleanUp, coreClient, electronPath, launch, makeSandbox, realCore, resize, root, startDisplay, waitFor } from './e2e/harness.mjs'
 
@@ -39,6 +39,41 @@ const display = await startDisplay(sb)
 const env = appEnv(sb, display, { core: realCore, shell })
 let app, page, core
 
+/** Types into the terminal with the keyboard: from each key event to the frame in which xterm drew its echo. */
+async function typing(count) {
+  await page.evaluate(() => {
+    window.__keys = []
+    const term = window.__test.terminal()
+    let t = null
+    let x = 0
+    const down = (e) => {
+      if (e.key !== 'a') return
+      t = e.timeStamp
+      x = term.buffer.active.cursorX
+    }
+    window.addEventListener('keydown', down, true)
+    const drawn = term.onRender(() => {
+      if (t === null || term.buffer.active.cursorX === x) return
+      window.__keys.push(performance.now() - t)
+      t = null
+    })
+    window.__typed = () => {
+      window.removeEventListener('keydown', down, true)
+      drawn.dispose()
+      return window.__keys
+    }
+  })
+  for (let i = 0; i < count; i++) {
+    await page.keyboard.press('a')
+    await page.waitForFunction((n) => window.__keys.length > n, i)
+    // Keys land at every point of the frame, as typing does.
+    await page.waitForTimeout(3 + ((i * 7) % 17))
+    if (i % 40 === 39) await page.keyboard.press('Control+U')
+  }
+  const keys = await page.evaluate(() => window.__typed())
+  return { ...stats(keys), over20ms: keys.filter((k) => k > 20).length, p95: Math.round([...keys].sort((a, b) => a - b)[Math.floor(count * 0.95)] * 10) / 10 }
+}
+
 const promptShown = () => page.evaluate(() => new Promise((done) => {
   const look = () => (/[%$#]\s*$/m.test(window.__test?.screen() ?? '') ? done(Date.now()) : requestAnimationFrame(look))
   look()
@@ -72,30 +107,7 @@ try {
   result.webgl = await page.evaluate(() => window.__test.report().webgl)
 
   // 2. Key to screen: from the key event to the frame in which xterm drew the echo.
-  await page.evaluate(() => {
-    window.__keys = []
-    let t = null
-    let x = 0
-    window.addEventListener('keydown', (e) => {
-      if (e.key !== 'a') return
-      t = e.timeStamp
-      x = window.__test.terminal().buffer.active.cursorX
-    }, true)
-    window.__test.terminal().onRender(() => {
-      if (t === null || window.__test.terminal().buffer.active.cursorX === x) return
-      window.__keys.push(performance.now() - t)
-      t = null
-    })
-  })
-  for (let i = 0; i < 200; i++) {
-    await page.keyboard.press('a')
-    await page.waitForFunction((n) => window.__keys.length > n, i)
-    // Keys land at every point of the frame, as typing does.
-    await page.waitForTimeout(3 + ((i * 7) % 17))
-    if (i % 40 === 39) await page.keyboard.press('Control+U')
-  }
-  const keys = await page.evaluate(() => window.__keys)
-  result.keyToDrawnMs = { ...stats(keys), over20ms: keys.filter((k) => k > 20).length, p95: Math.round([...keys].sort((a, b) => a - b)[190] * 10) / 10 }
+  result.keyToDrawnMs = await typing(200)
   await page.keyboard.press('Control+U')
 
   // 3. Chat switch: from the shortcut to the frame after the other terminal is on screen.
@@ -193,7 +205,42 @@ try {
   }
   if (await page.evaluate(() => window.__test.view().sidebarHidden)) await page.keyboard.press('Control+Shift+B')
 
-  // 5. History search with 120 old chats.
+  // 5. Four panes: typing in one while the others rest, print as agents do, and print without end.
+  const shown = []
+  for (const key of ['E', 'O', 'E']) {
+    const before = await page.evaluate(() => window.__test.view().current)
+    await page.keyboard.press(`Control+Shift+${key}`)
+    await page.waitForFunction((b) => window.__test.view().current !== b, before)
+    await promptShown()
+    shown.push(await page.evaluate(() => window.__test.view().current))
+    await page.keyboard.type(`echo chat-number-${5 + shown.length}\n`)
+    await page.waitForFunction((n) => window.__test.screen().includes(`\nchat-number-${n}`), 5 + shown.length)
+  }
+  const here = shown.pop()
+  const others = await page.evaluate((h) => window.__test.report().onScreen.filter((c) => c !== h), here)
+  result.panes = { onScreen: others.length + 1, restingMs: await typing(100) }
+  // The last tab, and the first one, which takes its pane and gives it back.
+  result.panes.switchAliveMs = await switches(Array.from({ length: 20 }, (_, i) => (i % 2 ? 'Control+Shift+Tab' : 'Control+Tab')))
+  await page.keyboard.press('Control+U')
+  const busy = async (command) => {
+    for (const chat of others) core.input(chat, `${command}\r`)
+    await page.waitForTimeout(700)
+    const ms = await typing(100)
+    const from = Date.now()
+    for (const chat of others) core.input(chat, '\x03')
+    // Stopped, and everything they printed is drawn.
+    for (const chat of others) await page.waitForFunction((c) => /[%$#]\s*$/.test(window.__test.screen(c)), chat, { timeout: 30000 })
+    await page.waitForFunction(() => window.__test.report().owed === 0)
+    return { ...ms, quietAfterMs: Date.now() - from }
+  }
+  // 20 lines in colour, 20 times a second.
+  const agent = join(sb.dir, 'agent.mjs')
+  writeFileSync(agent, "setInterval(() => console.log('\\x1b[32m+\\x1b[0m  some words of a line that an agent writes\\n'.repeat(20)), 50)\n")
+  result.panes.steadyMs = await busy(`${process.execPath} ${agent}`)
+  result.panes.endlessMs = await busy('yes')
+  result.panes.memoryMB = memory(app.process().pid)
+
+  // 6. History search with 120 old chats.
   for (let i = 0; i < 120; i++) {
     const chat = await core.request('chat.create', { cols: 80, rows: 24 })
     core.input(chat.id, ` true\rtrue entry-${i}\r`)
@@ -227,7 +274,7 @@ try {
   result.historySearchMs = searches.length ? stats(searches) : 'not measured'
   await app.close()
 
-  // 6. Launch without automation: from starting the program to its terminal attaching.
+  // 7. Launch without automation: from starting the program to its terminal attaching.
   await core.request('core.shutdown', { force: true })
   core.close()
   const fakeEnv = appEnv(sb, display)

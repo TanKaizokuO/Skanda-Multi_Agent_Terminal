@@ -4,6 +4,7 @@ Chosen by the owner on 2026-12-27. Reference: `mock/looks/glass.html`, dark them
 
 - **The scene is part of the app.** The mock's dusk wallpaper cannot be assumed on a real desktop, so the window carries its own dusk backdrop behind the title bar and sidebar, already blurred and stored as a static image. This looks the same on every system and costs nothing to draw. Showing the real desktop through the window is an optional setting, off by default.
 - **The terminal is a solid pane.** Never blurred, never transparent.
+- **Panes** lie in the same solid pane, parted by one thin line, without gaps or corners of their own. Each has its chat's mark and name above it in small grey text. The one with the keyboard has a light bar with a bright line on top and bold text, and the only solid cursor. Never amber, which means "needs you". Its tab is the filled one; the tabs of the other panes have only an outline. With one pane nothing of this is there.
 - **At most one live blur at a time**, only for a menu, the switcher or a dialog.
 - **Status:** amber dot = needs you. Green tick = finished, ready to keep or discard. Slow arc = working. Pin mark = pinned folder. Three small bars with a percentage = keeps the processor busy; grey, because it asks nothing of the user.
 - **Motion:** 120 to 220 ms, transform and opacity only, never delays input, and clicks always land while something moves. Respects reduced motion.
@@ -13,7 +14,7 @@ Chosen by the owner on 2026-12-27. Reference: `mock/looks/glass.html`, dark them
 ## Keys
 Ctrl with an arrow or Delete goes by the word in zsh and bash: the app binds these where neither the system nor the user has. Ctrl+Backspace is sent as Ctrl+W, which deletes the word before. Shift+Enter is sent as Ctrl+J: a new line in agents, and the same as Enter in shells.
 
-The mock used browser-safe keys. The real app must not take keys that shells use (Ctrl+K, Alt+B, Alt+N). Ctrl with a number is taken only while there is a tab with that number, and Ctrl with Page Up or Page Down only while there is more than one tab.
+The mock used browser-safe keys. The real app must not take keys that shells use (Ctrl+K, Alt+B, Alt+N). Ctrl with a number is taken only while there is a tab with that number, and Ctrl with Page Up or Page Down only while there is more than one tab. The arrows that go between panes and move their edges are taken only while there is more than one pane; zsh and bash give them no meaning.
 
 | Action | Linux, Windows | macOS |
 |---|---|---|
@@ -25,6 +26,10 @@ The mock used browser-safe keys. The real app must not take keys that shells use
 | Hide sidebar | Ctrl+Shift+B | Cmd+B |
 | Close chat | Ctrl+Shift+W | Cmd+W |
 | Bring back the last closed chat | Ctrl+Shift+T | Cmd+T |
+| Split: new chat at the right / below | Ctrl+Shift+E / Ctrl+Shift+O | Cmd+E / Cmd+O |
+| Go to the pane at that side | Ctrl+Shift+arrow | Cmd+Option+arrow |
+| Move the edge of the pane | Alt+Shift+arrow | Cmd+Ctrl+arrow |
+| Close the pane, not the chat | Ctrl+Shift+P | Cmd+P |
 | Find in this chat | Ctrl+Shift+F | Cmd+F |
 | Bigger / smaller / usual text | Ctrl++ / Ctrl+- / Ctrl+0 | Cmd++ / Cmd+- / Cmd+0 |
 | Settings | Ctrl+, | Cmd+, |

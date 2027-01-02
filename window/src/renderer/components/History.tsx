@@ -17,7 +17,7 @@ export function History() {
   const outside = items.filter((i) => i.outside)
   const showOutside = outsideOpen || (!!query && outside.length > 0)
   const row = (item: HistoryItem) => (
-    <button type="button" className="hrow" key={item.key} title={`Resume in ${tilde(item.folder, core.home)}`} onClick={() => void openHistory(item.key)}>
+    <button type="button" className="hrow" key={item.key} title={`Resume in ${tilde(item.folder, core.home)}`} onClick={() => void openHistory(item)}>
       <span className="nm">
         {item.title}
         {item.command && <code className="sub">{item.command}</code>}
@@ -47,7 +47,7 @@ export function History() {
                 if (e.key === 'Escape') {
                   search('')
                   terminals.focus()
-                } else if (e.key === 'Enter' && items[0]) void openHistory(items[0].key)
+                } else if (e.key === 'Enter' && items[0]) void openHistory(items[0])
               }}
             />
           </label>
