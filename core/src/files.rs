@@ -5,10 +5,11 @@
 //! Everything here waits for the disk, so it runs without the lock of the hub.
 
 use crate::copy;
+use crate::desktop::base64;
 use crate::proto::Error;
 use serde_json::{Value, json};
 use std::fs::{self, File, Metadata, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::UNIX_EPOCH;
@@ -17,6 +18,10 @@ use std::time::UNIX_EPOCH;
 const LIMIT: u64 = 5 << 20;
 /// Text that is longer than this as JSON would not fit in a frame.
 const ENCODED: usize = 7 << 20;
+/// The most of a file that is sent as one piece: terminals wait behind it.
+const PIECE: u64 = 1 << 20;
+/// No piece is read beyond this place in a file.
+const PIECES: u64 = 100 << 20;
 /// The most entries of one folder that are sent.
 const MOST: usize = 2_000;
 
@@ -121,8 +126,9 @@ fn list(dir: &Path, known: Option<&str>) -> Result<Value, Error> {
     Ok(json!({ "version": version, "entries": entries, "more": more }))
 }
 
-/// The text of a file. Only its version when `known` is still right.
-fn read(path: &Path, known: Option<&str>) -> Result<Value, Error> {
+/// Opens a file to read it, with what is known about it. Nothing but a real
+/// file is opened.
+fn opened(path: &Path) -> Result<(File, Metadata), Error> {
     let mut options = OpenOptions::new();
     options.read(true);
     // A pipe would keep the open waiting for a writer.
@@ -137,6 +143,12 @@ fn read(path: &Path, known: Option<&str>) -> Result<Value, Error> {
     if !about.is_file() {
         return Err(refused("this is not a file"));
     }
+    Ok((file, about))
+}
+
+/// The text of a file. Only its version when `known` is still right.
+fn read(path: &Path, known: Option<&str>) -> Result<Value, Error> {
+    let (file, about) = opened(path)?;
     // Taken before the text is read, so that a change meanwhile is seen next time.
     let version = version(&about);
     if known == Some(&version) {
@@ -160,6 +172,30 @@ fn read(path: &Path, known: Option<&str>) -> Result<Value, Error> {
         return Err(too_large());
     }
     Ok(json!({ "version": version, "text": text }))
+}
+
+/// The bytes of a file from `offset` on, at most `length` and none past its end,
+/// with the size of the whole. Only its version when `known` is still right.
+fn piece(path: &Path, known: Option<&str>, offset: u64, length: u64) -> Result<Value, Error> {
+    if length == 0 || length > PIECE {
+        return Err(Error::invalid("length must be from 1 to 1 MiB"));
+    }
+    if offset > PIECES - length {
+        return Err(Error::new(
+            "too_large",
+            "files above 100 MiB are not opened",
+        ));
+    }
+    let (mut file, about) = opened(path)?;
+    // As above: pieces of two versions are never taken for one file.
+    let version = version(&about);
+    if known == Some(&version) {
+        return Ok(json!({ "version": version }));
+    }
+    let mut bytes = Vec::new();
+    file.seek(SeekFrom::Start(offset)).map_err(failed)?;
+    file.take(length).read_to_end(&mut bytes).map_err(failed)?;
+    Ok(json!({ "version": version, "size": about.len(), "data": base64(&bytes) }))
 }
 
 /// What is at `path` now, when it may be saved over.
@@ -218,7 +254,7 @@ fn write(path: &Path, text: &str, expected: Option<&str>) -> Result<Value, Error
     saved
 }
 
-/// `files.list`, `files.read` and `files.write`, for a window that may see `folders`.
+/// `files.list`, `files.read`, `files.where` and `files.write`, for a window that may see `folders`.
 pub fn call(folders: &[String], method: &str, p: &Value) -> Result<Value, Error> {
     let text = |name: &str| {
         p[name]
@@ -228,7 +264,25 @@ pub fn call(folders: &[String], method: &str, p: &Value) -> Result<Value, Error>
     let path = inside(&top(folders, text("root")?)?, text("path")?)?;
     match method {
         "files.list" => list(&path, p["known"].as_str()),
-        "files.read" => read(&path, p["known"].as_str()),
+        "files.read" if p["offset"].is_null() && p["length"].is_null() => {
+            read(&path, p["known"].as_str())
+        }
+        "files.read" => {
+            let number = |name: &str| {
+                p[name]
+                    .as_u64()
+                    .ok_or_else(|| Error::invalid(format!("{name} must be a whole number")))
+            };
+            let (offset, length) = (number("offset")?, number("length")?);
+            piece(&path, p["known"].as_str(), offset, length)
+        }
+        // For a program that is to open it: what stands there, not a link to it.
+        "files.where" => match standing(&path)? {
+            Some(_) => {
+                Ok(json!({ "path": path.to_str().ok_or_else(|| refused("its name is not text"))? }))
+            }
+            None => Err(failed(io::ErrorKind::NotFound.into())),
+        },
         _ => {
             let version = match &p["version"] {
                 Value::Null => None,
@@ -440,6 +494,90 @@ mod tests {
         assert_eq!(dir.read("app/large"), Err("too_large"));
         assert_eq!(dir.read("app/escapes"), Err("too_large"));
         assert!(dir.read("app/most").is_ok());
+    }
+
+    #[test]
+    fn a_file_is_read_in_pieces_of_one_version() {
+        let dir = Dir::new("pieces");
+        let bytes: Vec<u8> = (0..(5 << 18) + 7).map(|i| (i * 7 % 251) as u8).collect();
+        let at = dir.0.join("app/picture");
+        fs::write(&at, &bytes).unwrap();
+        let ask = |offset: u64, length: u64| {
+            let p = json!({ "path": "app/picture", "offset": offset, "length": length });
+            dir.call("files.read", p)
+        };
+        // Binary, which is refused as text.
+        assert_eq!(dir.read("app/picture"), Err("binary"));
+        let (one, two) = (ask(0, PIECE).unwrap(), ask(PIECE, PIECE).unwrap());
+        assert_eq!(one["size"], bytes.len());
+        assert_eq!(one["data"], base64(&bytes[..PIECE as usize]));
+        assert_eq!(two["data"], base64(&bytes[PIECE as usize..]));
+        assert_eq!(one["version"], two["version"]);
+        assert_eq!(ask(3, 5).unwrap()["data"], base64(&bytes[3..8]));
+        // At the end and past it there is nothing, and that is no error.
+        for offset in [bytes.len() as u64, 50 << 20] {
+            let past = ask(offset, 10).unwrap();
+            assert_eq!((&past["data"], &past["size"]), (&json!(""), &one["size"]));
+        }
+        let known =
+            json!({ "path": "app/picture", "offset": 0, "length": 9, "known": one["version"] });
+        assert_eq!(
+            dir.call("files.read", known.clone()).unwrap(),
+            json!({ "version": one["version"] })
+        );
+        // Another program saves between two pieces.
+        fs::write(&at, &bytes[1..]).unwrap();
+        assert_ne!(ask(PIECE, PIECE).unwrap()["version"], one["version"]);
+        let new = dir.call("files.read", known).unwrap();
+        assert_eq!(new["data"], base64(&bytes[1..10]));
+    }
+
+    #[test]
+    fn pieces_have_limits_and_stay_in_the_folder() {
+        let dir = Dir::new("limits");
+        let ask = |path: &str, offset: Value, length: Value| {
+            let p = json!({ "path": path, "offset": offset, "length": length });
+            dir.call("files.read", p).map(|_| ())
+        };
+        let bad = Err("invalid_params");
+        assert_eq!(ask("app/notes.md", 0.into(), 0.into()), bad);
+        assert_eq!(ask("app/notes.md", 0.into(), (PIECE + 1).into()), bad);
+        assert_eq!(ask("app/notes.md", (-1).into(), 9.into()), bad);
+        assert_eq!(ask("app/notes.md", 0.into(), Value::Null), bad);
+        assert_eq!(ask("app/notes.md", Value::Null, 9.into()), bad);
+        let last = PIECES - PIECE;
+        assert_eq!(ask("app/notes.md", last.into(), PIECE.into()), Ok(()));
+        let beyond = ask("app/notes.md", (last + 1).into(), PIECE.into());
+        assert_eq!(beyond, Err("too_large"));
+        assert_eq!(
+            ask("app/notes.md", u64::MAX.into(), 1.into()),
+            Err("too_large")
+        );
+        assert_eq!(
+            ask("app/../outside/secret", 0.into(), 9.into()),
+            Err("refused")
+        );
+        assert_eq!(ask("app/src", 0.into(), 9.into()), Err("refused"));
+        assert_eq!(ask("app/none", 0.into(), 9.into()), Err("not_found"));
+    }
+
+    #[test]
+    fn the_real_place_of_a_file_is_told() {
+        let dir = Dir::new("where");
+        let place = |path: &str| dir.call("files.where", json!({ "path": path }));
+        let real = fs::canonicalize(dir.0.join("app/notes.md")).unwrap();
+        let told = place("app/src/../notes.md").unwrap();
+        assert_eq!(told["path"], real.to_str().unwrap());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("notes.md", dir.0.join("app/page.html")).unwrap();
+            assert_eq!(place("app/page.html").unwrap(), told);
+            std::os::unix::fs::symlink("../outside/secret", dir.0.join("app/out.html")).unwrap();
+            assert_eq!(place("app/out.html"), Err("refused"));
+        }
+        assert_eq!(place("app/src"), Err("refused"));
+        assert_eq!(place("app/none.html"), Err("not_found"));
+        assert_eq!(place("outside/secret"), Err("refused"));
     }
 
     #[test]

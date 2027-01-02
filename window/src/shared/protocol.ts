@@ -169,7 +169,13 @@ export type Requests = {
    * they had as `known`, only that comes back when nothing changed.
    */
   'files.list': [{ root: string; path: string; known?: string }, { version: string; entries?: Entry[]; more?: number }]
-  'files.read': [{ root: string; path: string; known?: string }, { version: string; text?: string }]
+  'files.read': [
+    /** With `offset` and `length`, at most 1 MiB, the bytes there come as base64 `data` with the `size` of the whole; else the `text`. */
+    { root: string; path: string; known?: string; offset?: number; length?: number },
+    { version: string; text?: string; size?: number; data?: string },
+  ]
+  /** The real place of a file, with every link followed. */
+  'files.where': [{ root: string; path: string }, { path: string }]
   /** Refused with `changed` when the file is no longer at `version`; null expects none there. */
   'files.write': [{ root: string; path: string; text: string; version: string | null }, { version: string }]
   /** Only for a core that sends `accounts`, as the ones below. */

@@ -3,7 +3,10 @@
  * what looks like HTML is shown as the text it is, and nothing is loaded.
  */
 import { GFM, parser } from '@lezer/markdown'
-import { useMemo, type ReactNode } from 'react'
+import { lazy, Suspense, useMemo, type ReactNode } from 'react'
+
+// Loaded with the first diagram.
+const Block = lazy(() => import('./Diagram').then((all) => ({ default: all.Block })))
 
 type Node = ReturnType<typeof markdown.parse>['topNode']
 
@@ -113,12 +116,21 @@ function draw(source: string): ReactNode {
         )
       }
       case 'FencedCode':
-      case 'CodeBlock':
-        return (
+      case 'CodeBlock': {
+        const code = children(node).filter((c) => c.name === 'CodeText').map(text).join('')
+        const info = child(node, 'CodeInfo')
+        const plain = (
           <pre key={key}>
-            <code>{children(node).filter((c) => c.name === 'CodeText').map(text).join('')}</code>
+            <code>{code}</code>
           </pre>
         )
+        if (!info || !/^mermaid\b/i.test(text(info))) return plain
+        return (
+          <Suspense key={key} fallback={plain}>
+            <Block source={code} />
+          </Suspense>
+        )
+      }
       case 'HorizontalRule':
         return <hr key={key} />
       case 'Table':

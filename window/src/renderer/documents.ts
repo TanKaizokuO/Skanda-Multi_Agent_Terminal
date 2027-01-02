@@ -16,6 +16,7 @@ import { classHighlighter } from '@lezer/highlight'
 import type { Reply } from '../shared/bridge'
 import type { Method, Requests } from '../shared/protocol'
 import { sentence } from './actions'
+import { kindOf, media, type Kind } from './kinds'
 import { get, set, type OpenFile } from './store'
 
 type Doc = {
@@ -41,6 +42,16 @@ const loading = new Set<string>()
 const LOOK = 900
 /** The core refuses more than fits in a frame; main checks it, and this says why. */
 const MOST_BYTES = 7 << 20
+/** Enough of a file to tell what it is. */
+const HEAD = 4096
+/** The most the core gives at once; terminals wait behind it. */
+const PIECE = 1 << 20
+const MOST = { image: 32, pdf: 100 }
+
+/** Where the user is in a picture or PDF, for when it changes on disk or its pane comes back. */
+export const places = new Map<string, unknown>()
+/** How a viewer on screen opens its own search. */
+export const finders = new Map<string, () => void>()
 
 function patch(path: string, change: Partial<OpenFile>): void {
   const file = get().files[path]
@@ -121,7 +132,7 @@ export function open(root: string, path: string): void {
     patch(path, { root })
     return void refresh(path)
   }
-  set({ files: { ...get().files, [path]: { root, status: 'loading', dirty: false, disk: null, problem: null, formatted: false, edit: 0 } } })
+  set({ files: { ...get().files, [path]: { root, status: 'loading', dirty: false, disk: null, problem: null, kind: 'text', bytes: null, formatted: false, edit: 0 } } })
   void load(path)
 }
 
@@ -129,14 +140,66 @@ async function load(path: string): Promise<void> {
   const file = get().files[path]
   if (!file || loading.has(path)) return
   loading.add(path)
-  const reply = await request('files.read', { root: file.root, path })
-  loading.delete(path)
+  await fill(path, file.root).finally(() => loading.delete(path))
+}
+
+/** Finds out what a file is, and reads it as that. */
+async function fill(path: string, root: string): Promise<void> {
+  const had = get().files[path]!.bytes
+  const gone = () => !get().files[path] || docs.has(path)
+  const refuse = (problem: string) => patch(path, { status: 'refused', bytes: null, problem })
+  const head = await request('files.read', { root, path, offset: 0, length: HEAD, ...(had && { known: had.version }) })
+  if (gone()) return
+  if (!head.ok) {
+    if (!had) return refuse(explain(head))
+    // What was read stays on screen.
+    if (head.code === 'not_found') patch(path, { disk: 'deleted' })
+    else if (head.code !== 'disconnected') patch(path, { problem: explain(head) })
+    return
+  }
+  const { version, size = 0, data } = head.result
+  if (version === had?.version) return patch(path, { disk: null, problem: null })
+  const name = path.split(/[\\/]/).pop()!
+  // An older core has no pieces, and gives the text at once.
+  let { kind, mime } = kindOf(Uint8Array.fromBase64(data ?? ''), name)
+  if (kind === 'image' || kind === 'pdf') {
+    const most = MOST[kind]
+    if (size > most << 20) return refuse(`${kind === 'pdf' ? 'PDFs' : 'Pictures'} above ${most} MiB are not opened.`)
+    const blob = await whole(path, root, version, size, mime)
+    if (gone() || !blob) return
+    if (!(blob instanceof Blob)) return refuse(explain(blob))
+    return patch(path, { status: 'ready', kind, bytes: { blob, version }, disk: null, problem: null })
+  }
+  const broken = `This ${/\.pdf$/i.test(name) ? 'PDF' : 'picture'} cannot be shown. It may be broken.`
+  if (data === '' && media(name)) return refuse(broken)
+  // Code and Markdown that only begin like a page or an SVG stay what they are.
+  if ((kind === 'html' || kind === 'svg') && !/\.(x?html?|svg)$/i.test(name) && LanguageDescription.matchFilename(languages, name)) kind = 'text'
+  return edit(path, root, kind, media(name) ? broken : null)
+}
+
+/** All the bytes of a file, piece by piece. Null when it changed meanwhile: the next look at the disk starts again. */
+async function whole(path: string, root: string, version: string, size: number, type = ''): Promise<Blob | Extract<Reply<unknown>, { ok: false }> | null> {
+  const parts: Uint8Array<ArrayBuffer>[] = []
+  for (let offset = 0; offset < size; offset += PIECE) {
+    const reply = await request('files.read', { root, path, offset, length: PIECE })
+    if (!get().files[path]) return null
+    if (!reply.ok) return reply
+    const part = Uint8Array.fromBase64(reply.result.data ?? '')
+    if (reply.result.version !== version || part.length !== Math.min(PIECE, size - offset)) return null
+    parts.push(part)
+  }
+  return new Blob(parts, { type })
+}
+
+/** Reads a file as text into an editor. `broken` is said of one that should be something else. */
+async function edit(path: string, root: string, kind: Kind, broken: string | null): Promise<void> {
+  const reply = await request('files.read', { root, path })
   if (!get().files[path] || docs.has(path)) return
-  if (!reply.ok) return patch(path, { status: 'refused', problem: explain(reply) })
+  if (!reply.ok) return patch(path, { status: 'refused', bytes: null, problem: reply.code === 'binary' && broken ? broken : explain(reply) })
   const { text = '', version } = reply.result
   const view = new EditorView({ state: state(path, text) })
   docs.set(path, { view, saved: view.state.doc, version, seen: version, saves: 0, saving: null, unread: false, scroll: null })
-  patch(path, { status: 'ready', problem: null })
+  patch(path, { status: 'ready', problem: null, disk: null, kind, bytes: null, formatted: kind !== 'text' })
 }
 
 /** Shows the disk's text, as a change that keeps the cursor where it can. */
@@ -175,6 +238,13 @@ export async function refresh(path: string): Promise<void> {
   if (!reply.ok) {
     if (reply.code === 'disconnected') return
     if (reply.code === 'not_found') return patch(path, { disk: 'deleted' })
+    // Another kind of file took its place: it is shown as that.
+    if (reply.code === 'binary' && !get().files[path]!.dirty) {
+      doc.view.destroy()
+      docs.delete(path)
+      patch(path, { status: 'loading', problem: null, disk: null })
+      return load(path)
+    }
     doc.unread = true
     return patch(path, { problem: explain(reply) })
   }
@@ -257,6 +327,7 @@ export function overwrite(path: string): Promise<boolean> {
 export function forget(path: string): void {
   docs.get(path)?.view.destroy()
   docs.delete(path)
+  places.delete(path)
   const { [path]: gone, ...files } = get().files
   if (!gone) return
   set({ files })
@@ -281,6 +352,7 @@ export const focus = (path: string): void => docs.get(path)?.view.focus()
 export const measure = (path: string): void => docs.get(path)?.view.requestMeasure()
 export const text = (path: string): string => docs.get(path)?.view.state.sliceDoc() ?? ''
 export const find = (path: string): void => {
+  finders.get(path)?.()
   const view = docs.get(path)?.view
   if (view) (openSearchPanel as Command)(view)
 }

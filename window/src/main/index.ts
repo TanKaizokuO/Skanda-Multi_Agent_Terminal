@@ -10,6 +10,7 @@ import {
   net,
   Notification,
   protocol,
+  session,
   shell,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
@@ -28,6 +29,7 @@ import { Browser } from './browser'
 import { CoreError, CoreLink } from './core'
 import { editors, openFolder } from './editors'
 import { Flow } from './flow'
+import { browserFile, htmlAt, isShown, showHtml, WORKER_POLICY } from './html'
 import { getPrefs, isTheme, lastBounds, loadPrefs, savePrefs } from './prefs'
 import { carriers, carryOut } from './tools'
 import { readThemeFile } from './theme-file'
@@ -44,7 +46,7 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 /** What tests read instead of the desktop: nothing is shown or opened while testing. */
-const recorded = { notifications: [] as { title: string; body: string }[], links: [] as string[], folders: [] as unknown[] }
+const recorded = { notifications: [] as { title: string; body: string }[], links: [] as string[], folders: [] as unknown[], files: [] as string[] }
 if (testing) Object.assign(globalThis, { recorded, carriers })
 
 let window: BrowserWindow | null = null
@@ -264,6 +266,23 @@ function registerIpc(): void {
     recorded.folders.push([path, editor])
     return true
   })
+  invoke('show-html', (text) => {
+    if (typeof text !== 'string' || text.length > 8 << 20) throw new Error('refused')
+    return showHtml(text)
+  })
+  invoke('open-in-browser', async (root, path) => {
+    const clean = checkRequest('files.where', { root, path })
+    if (!clean) return { ok: false, code: 'invalid_params', message: 'That request is not allowed.' }
+    try {
+      const file = browserFile(((await link.request('files.where', clean)) as { path: string }).path)
+      if (!file) return { ok: false, code: 'refused', message: 'Only HTML files are opened in the browser.' }
+      if (testing) recorded.files.push(file)
+      const problem = testing ? '' : await shell.openPath(file)
+      return problem ? { ok: false, code: 'failed', message: problem } : { ok: true, result: null }
+    } catch (error) {
+      return { ok: false, code: error instanceof CoreError ? error.code : 'internal', message: (error as Error).message }
+    }
+  })
   on('retry', () => link.retry())
   on('page', (id, action) => {
     const clean = checkPageAction(action)
@@ -354,18 +373,36 @@ function createWindow(): void {
   void win.loadURL(pageUrl)
 }
 
+/** With Ctrl or ⌘, what a frame does by itself: copy, select all and scroll, and on macOS what the menu has. */
+const FRAME_KEYS = process.platform === 'darwin' ? /^([acqhm]|home|end|arrow.*)$/i : /^([ac]|insert|home|end|arrow.*)$/i
+
 function lockDown(): void {
   app.on('web-contents-created', (_, contents) => {
     // Only a web page in a pane may go somewhere else. Where to, `browser.ts` decides; the same for its new windows.
     contents.on('will-navigate', (event) => {
       if (!browser.has(contents)) event.preventDefault()
     })
+    // The frame of an HTML file shows that file and nothing else: no link and no refresh leads it away.
+    contents.on('will-frame-navigate', (event) => {
+      if (browser.has(contents)) return
+      if (event.isMainFrame || !isShown(event.url)) event.preventDefault()
+    })
+    // The app's keys work in that frame too. They are taken from it, or the page could hear them a second time.
+    contents.on('before-input-event', (event, input) => {
+      if (contents !== window?.webContents) return
+      const at = contents.focusedFrame
+      if (!at || at === contents.mainFrame || input.type !== 'keyDown' || input.alt || !(input.control || input.meta)) return
+      if (!input.shift && FRAME_KEYS.test(input.key)) return
+      event.preventDefault()
+      const { key, code, control: ctrlKey, alt: altKey, shift: shiftKey, meta: metaKey } = input
+      send({ event: 'app.frameKey', data: { key, code, ctrlKey, altKey, shiftKey, metaKey } })
+    })
     contents.on('will-attach-webview', (event) => event.preventDefault())
     contents.setWindowOpenHandler(() => ({ action: 'deny' }))
-    // Everything is refused but the list of installed fonts, and that only to the app's own page.
-    const fonts = (permission: string, from: string | undefined) => permission === 'local-fonts' && !!from?.startsWith(pageUrl)
-    contents.session.setPermissionRequestHandler((wc, permission, done) => done(fonts(permission, wc?.getURL())))
-    contents.session.setPermissionCheckHandler((wc, permission) => fonts(permission, wc?.getURL()))
+    // Everything is refused but the list of installed fonts, and that only to the app's own page, not to a frame in it.
+    const fonts = (permission: string, own: boolean, from: string | undefined) => permission === 'local-fonts' && own && !!from?.startsWith(pageUrl)
+    contents.session.setPermissionRequestHandler((wc, permission, done, details) => done(fonts(permission, details.isMainFrame, wc?.getURL())))
+    contents.session.setPermissionCheckHandler((wc, permission, _, details) => fonts(permission, details.isMainFrame, wc?.getURL()))
   })
   // Without an answer the first certificate of the user would be sent.
   app.on('select-client-certificate', (event, _contents, _url, _list, done) => {
@@ -388,11 +425,15 @@ function setMenu(): void {
 
 function servePage(): void {
   const folder = join(root, 'out/renderer')
-  protocol.handle('app', (request) => {
+  protocol.handle('app', async (request) => {
     const url = new URL(request.url)
+    if (url.host === 'shown') return htmlAt(request.url)
     const file = resolve(folder, '.' + decodeURIComponent(url.pathname))
     if (url.host !== 'page' || !file.startsWith(folder + sep)) return new Response(null, { status: 404 })
-    return net.fetch(pathToFileURL(file).href)
+    const found = await net.fetch(pathToFileURL(file).href)
+    // A worker does not have the policy of the page that starts it.
+    if (!/\.mjs$|[\\/]workers[\\/]/.test(file)) return found
+    return new Response(found.body, { status: found.status, headers: { 'Content-Type': 'text/javascript', 'Content-Security-Policy': WORKER_POLICY } })
   })
 }
 
@@ -406,8 +447,12 @@ app.on('second-instance', () => {
   window.focus()
 })
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (!first) return
+  // The app itself asks the network for nothing, and files it shows must not either: the policies of the page and of its
+  // frames refuse that, and here no address leads anywhere. Web pages in a pane have a session of their own.
+  // A test can leave the network on, to try the policies alone.
+  if (!devUrl && !(testing && process.env.WINDOW_TEST_NET === '1')) await session.defaultSession.setProxy({ proxyRules: '127.0.0.1:1', proxyBypassRules: '<-loopback>' })
   loadPrefs()
   nativeTheme.themeSource = getPrefs().theme
   setMenu()

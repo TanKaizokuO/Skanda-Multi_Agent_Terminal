@@ -109,6 +109,8 @@ right-click on a + button lists them too. One set to run at once is run at a she
 else it is only typed.
 Open and edit a file beside the terminal: <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>L</kbd> lists the files of the folder,
 <kbd>Enter</kbd> opens one and <kbd>Ctrl</kbd> <kbd>S</kbd> saves it. Markdown can also be shown formatted.
+Pictures, PDFs, HTML files and Mermaid diagrams are shown as what they are, without their scripts and without the
+network.
 See the page you are building beside the terminal: <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>G</kbd>, then an address such as
 `localhost:3000`. It is for testing pages, not an everyday browser: no downloads, saved passwords or extensions.
 

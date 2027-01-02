@@ -2,3 +2,6 @@ packages:
   - .
 onlyBuiltDependencies:
   - electron
+# pdfjs-dist uses it only outside a browser.
+ignoredOptionalDependencies:
+  - "@napi-rs/canvas"
