@@ -77,6 +77,8 @@ describe('an Orchestrator and its workers', () => {
     expect(checkRequest('chat.close', { chat: 1, force: true, workers: 'stop' })).toEqual({ chat: 1, force: true, workers: 'stop' })
     expect(checkRequest('chat.close', { chat: 1, workers: 'all' })).toBeNull()
     expect(checkRequest('orchestrator.start', { folder: 'here', cols: 80, rows: 24 })).toBeNull()
+    expect(checkRequest('chat.setAccount', { chat: 1, agent: 'claude', account: '', resume: true })).toEqual({ chat: 1, agent: 'claude', account: '', resume: true })
+    expect(checkRequest('account.add', { agent: 'aider', name: 'x' })).toBeNull()
   })
 })
 

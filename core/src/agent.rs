@@ -46,6 +46,40 @@ pub fn resume_command(agent: &str, session: &str) -> Option<String> {
     (agent == "claude" && safe && !session.is_empty()).then(|| format!("claude --resume {session}"))
 }
 
+/// What takes a conversation of Claude Code over to another account. It reads
+/// the file of the old one and goes on in a new file of its own: without the
+/// last flag it would write into the folder of the old account.
+pub fn carry_command(transcript: &str) -> Option<String> {
+    // Nothing that ends the quotes, in any shell. Fish also reads `\`.
+    let odd = |c: char| c == '\'' || c.is_control() || (cfg!(unix) && c == '\\');
+    let fine = Path::new(transcript).is_absolute()
+        && transcript.ends_with(".jsonl")
+        && !transcript.contains(odd);
+    fine.then(|| format!("claude --resume '{transcript}' --fork-session"))
+}
+
+/// The id of the account whose folder a transcript is in. Empty for the normal one.
+pub fn account_of(transcript: &str) -> &str {
+    let mut parts = transcript.split(['/', '\\']);
+    parts.find(|part| is_id(part)).unwrap_or_default()
+}
+
+/// Whether a failure is a usage limit. `rate_limit` is also what a server that
+/// is busy for a moment gives, and only the text, which Claude Code documents,
+/// tells them apart. So a text that is not known is "possible": the user is
+/// asked, and nothing happens by itself.
+fn limit(said: &Value) -> Option<&'static str> {
+    if said["error"] != "rate_limit" {
+        return None;
+    }
+    let text = said["last_assistant_message"].as_str().unwrap_or_default();
+    if text.contains("not your usage limit") {
+        return None;
+    }
+    let certain = text.starts_with("You've hit your ");
+    Some(if certain { "certain" } else { "possible" })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     Idle,
@@ -329,7 +363,7 @@ pub fn hook() {
     let mut report = json!({
         "key": key, "event": said["hook_event_name"], "session": said["session_id"],
         "cwd": said["cwd"], "tool": said["tool_name"], "helper": !said["agent_id"].is_null(),
-        "source": said["source"],
+        "source": said["source"], "transcript": said["transcript_path"], "limit": limit(&said),
     });
     if std::env::var("SKANDA_ROLE").is_ok_and(|role| role == "worker")
         && let Some(answer) = said["last_assistant_message"].as_str()
@@ -355,7 +389,8 @@ fn is_id(word: &str) -> bool {
 }
 
 /// `core --place <agent> <its arguments>`: prints the folder the agent has to
-/// run in when that is not the current one.
+/// run in when that is not the current one, and on a second line the variable of
+/// its account as `NAME=folder`, when it has one.
 pub fn place(name: &str, args: &[String]) {
     // `claude mcp list` or `codex --version` is no agent at work.
     let word = |a: &String| !a.is_empty() && a.chars().all(|c| c.is_ascii_lowercase() || c == '-');
@@ -373,9 +408,29 @@ pub fn place(name: &str, args: &[String]) {
     let (Ok(key), Ok(cwd)) = (std::env::var("SKANDA_CHAT"), std::env::current_dir()) else {
         return;
     };
-    if aside {
-        return;
+    let folder = if aside {
+        None
+    } else {
+        work_folder(&key, name, &cwd, old)
+    };
+    let account = ask(
+        "agent.account",
+        &json!({ "key": key, "agent": name, "aside": aside }),
+    );
+    // An older core that still runs knows no accounts.
+    let account = account.as_ref().and_then(|a| {
+        let (variable, folder) = (a["variable"].as_str()?, a["folder"].as_str()?);
+        Some(format!("{variable}={folder}"))
+    });
+    if folder.is_some() || account.is_some() {
+        println!("{}", folder.unwrap_or_default());
     }
+    if let Some(account) = account {
+        println!("{account}");
+    }
+}
+
+fn work_folder(key: &str, name: &str, cwd: &Path, old: bool) -> Option<String> {
     let cwd = std::env::var("PWD")
         .ok()
         .filter(|p| cfg!(unix) && Path::new(p).canonicalize().ok() == cwd.canonicalize().ok())
@@ -384,9 +439,7 @@ pub fn place(name: &str, args: &[String]) {
         "agent.place",
         &json!({ "key": key, "agent": name, "cwd": cwd, "old": old }),
     );
-    if let Some(folder) = answer.as_ref().and_then(|a| a["folder"].as_str()) {
-        println!("{folder}");
-    }
+    answer?["folder"].as_str().map(str::to_owned)
 }
 
 #[cfg(test)]
@@ -472,5 +525,51 @@ mod tests {
         assert!(resume_command("claude", id).is_some());
         assert_eq!(resume_command("claude", "x; rm -rf ~"), None);
         assert_eq!(resume_command("codex", id), None);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_path_is_typed_only_within_its_quotes() {
+        let carried = carry_command("/a b/$(x)/1.jsonl");
+        let line = "claude --resume '/a b/$(x)/1.jsonl' --fork-session";
+        assert_eq!(carried.as_deref(), Some(line));
+        for odd in [
+            "/a'b/1.jsonl",
+            "/a\n/1.jsonl",
+            "/a\\/1.jsonl",
+            "a/1.jsonl",
+            "/a/1",
+        ] {
+            assert_eq!(carry_command(odd), None);
+        }
+    }
+
+    #[test]
+    fn a_transcript_tells_its_account() {
+        let id = "39046842-a3d3-448e-aa0c-a134776c070c";
+        let file = format!("/data/accounts/{id}/projects/-home/11111111.jsonl");
+        assert_eq!(account_of(&file), id);
+        assert_eq!(
+            account_of(&format!(r"C:\data\accounts\{id}\projects\x\1.jsonl")),
+            id
+        );
+        assert_eq!(
+            account_of(&format!("/home/.claude/projects/-home/{id}.jsonl")),
+            ""
+        );
+    }
+
+    #[test]
+    fn only_the_documented_words_make_a_limit_certain() {
+        let limit = |error: &str, text: &str| {
+            limit(&json!({ "error": error, "last_assistant_message": text }))
+        };
+        let words = "You've hit your session limit · resets 3:45pm";
+        assert_eq!(limit("rate_limit", words), Some("certain"));
+        let words = "API Error: Request rejected (429) · slow down";
+        assert_eq!(limit("rate_limit", words), Some("possible"));
+        let words = "API Error: Server is temporarily limiting requests (not your usage limit)";
+        assert_eq!(limit("rate_limit", words), None);
+        assert_eq!(limit("server_error", "You've hit your head"), None);
     }
 }

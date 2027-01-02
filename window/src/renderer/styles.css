@@ -198,6 +198,7 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 .newtab { margin-left: 1px; }
 #topline .path { font: 12px/1.5 var(--mono); color: var(--quiet); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 6 auto; position: relative; top: 1px; }
 .copytag { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--edge2); border-radius: 20px; padding: 2px 11px 2px 9px; font-size: 12.5px; font-weight: 500; color: var(--muted); flex: none; }
+.acct { flex: none; max-width: 180px; overflow: hidden; text-overflow: ellipsis; border: 1px solid var(--edge2); border-radius: 20px; padding: 2px 11px; font-size: 12.5px; font-weight: 500; color: var(--muted); }
 .copytag:hover, .copytag[aria-expanded='true'] { background: var(--press); color: var(--text); }
 .copytag .ic svg { width: 12px; height: 12px; }
 .note { color: var(--quiet); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 0; }
@@ -217,6 +218,9 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 /* An agent asks to use tools. Below the box that finds text. */
 .question { position: absolute; top: 56px; right: 14px; z-index: 3; width: min(400px, calc(100% - 28px)); padding: 15px 17px 13px; border-radius: 13px; background: var(--raise); border: 1px solid var(--edge2); border-top-color: var(--rim); box-shadow: var(--s3); animation: drop .14s var(--ease); }
 .find + .question { top: 102px; }
+/* One question at a time; the other waits behind it. */
+.question + .question { display: none; }
+.question .acts .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .question h2 { margin: 0 0 5px; font-size: 14.5px; font-weight: 600; line-height: 1.4; }
 .question p { margin: 0 0 13px; color: var(--muted); line-height: 1.5; }
 .question .acts { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
@@ -352,9 +356,13 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 .entry input, .entry textarea, .entry select { font: inherit; color: var(--text); background: var(--hover); border: 1px solid var(--edge2); border-radius: 8px; padding: 6px 10px; }
 .entry textarea { font: 12.5px/1.5 var(--mono); resize: vertical; min-height: 60px; }
 .entry select { flex: 1; min-width: 0; }
-.entry option { background: var(--raise); color: var(--text); }
+.set select { flex: none; max-width: 220px; font: inherit; color: var(--text); background: var(--hover); border: 1px solid var(--edge2); border-radius: 8px; padding: 6px 10px; }
+.set option, .entry option { background: var(--raise); color: var(--text); }
 .entry .where { display: flex; gap: 8px; }
+.entry .where input { flex: 2; min-width: 0; }
+.entry.bare { border-bottom: 0; }
 .entry .set { border-bottom: 0; padding: 0; }
+.entry p { margin: 0; font-weight: 400; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
 .entry .acts { display: flex; gap: 8px; justify-content: flex-end; }
 .keybtn { border-radius: 6px; flex: none; }
 .keybtn:hover kbd, .keybtn:focus-visible kbd { color: var(--text); background: var(--press); }
@@ -390,7 +398,7 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
   #topline:has(.pulltag) .copytag { font-size: 0; gap: 0; padding-right: 9px; min-height: 24px; }
 }
 @container topline (max-width: 600px) {
-  .copytag { display: none; }
+  .copytag, .acct { display: none; }
 }
 @container topline (max-width: 420px) {
   .review .count, .pulltag { display: none; }

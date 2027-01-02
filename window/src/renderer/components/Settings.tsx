@@ -5,6 +5,7 @@ import { ACTIONS, FIXED, keyLabel, mac, setKey, type Action } from '../keys'
 import { tilde } from '../paths'
 import { useView } from '../store'
 import { FONT_SIZE } from '../theme'
+import { AccountSettings } from './Accounts'
 import { Icon } from './Icon'
 import { Scrim } from './Overlays'
 import { SavedEntries } from './SavedEntries'
@@ -97,6 +98,7 @@ export function Settings() {
           </span>
           <button type="button" role="switch" className="switch" aria-label="Copying by programs" aria-checked={programsCopy} onClick={() => setProgramsCopy(!programsCopy)} />
         </div>
+        <AccountSettings />
         <SavedEntries />
         <ToolSettings />
         <h3>Keys</h3>

@@ -1,5 +1,6 @@
 //! The one place that holds state: chats, folders, connected windows.
 
+mod accounts;
 mod calls;
 mod pulls;
 mod workers;
@@ -58,6 +59,9 @@ struct Info {
     last_used_at: i64,
     orchestrator: bool,
     parent: Option<String>,
+    accounts: BTreeMap<String, String>,
+    account: Option<String>,
+    limited: bool,
 }
 
 struct Chat {
@@ -78,6 +82,10 @@ struct Chat {
     agent: Option<Agent>,
     /// The user has to say whether its agent may use a tool.
     asks: bool,
+    /// The account its agent was started with, whatever is set for the next start.
+    account: Option<String>,
+    /// A usage limit has stopped its agent, which has done nothing since.
+    limited: bool,
     /// Files changed in its separate copy, when last looked at.
     changed_files: usize,
     /// Percent of the whole processor, while it is heavy and steady.
@@ -126,6 +134,9 @@ impl Chat {
             last_used_at: self.record.at,
             orchestrator: self.record.more.orchestrator,
             parent: self.record.more.parent.clone(),
+            accounts: self.record.more.accounts.clone(),
+            account: self.account.clone(),
+            limited: self.limited,
         }
     }
 
@@ -168,6 +179,7 @@ struct State {
     /// Where separate copies are made.
     copies: PathBuf,
     hub: Weak<Hub>,
+    accounts: accounts::Accounts,
     tools: calls::Desk,
     /// Events waiting until the response to the current request is queued.
     events: Vec<Value>,
@@ -245,12 +257,6 @@ fn existing(path: String) -> Result<String, Error> {
     }
 }
 
-/// What brings the conversation of a chat back.
-fn resume(record: &Record) -> Option<String> {
-    let more = &record.more;
-    agent::resume_command(more.agent.as_deref()?, more.session.as_deref()?)
-}
-
 fn git_failed(e: std::io::Error) -> Error {
     Error::new("failed", e.to_string())
 }
@@ -285,7 +291,7 @@ impl State {
         json!({
             "mainFolder": self.main_folder, "pinned": self.pinned, "joined": self.joined,
             "chats": chats, "home": self.home, "awake": self.awake.view(),
-            "tools": self.tools_view(),
+            "tools": self.tools_view(), "accounts": self.accounts_view(),
         })
     }
 
@@ -414,6 +420,8 @@ impl State {
             viewed: false,
             agent: None,
             asks: false,
+            account: None,
+            limited: false,
             changed_files: 0,
             load: None,
             first,
@@ -508,6 +516,7 @@ impl State {
                 chat.integrated = true;
                 chat.running = false;
                 let left = chat.agent.take().is_some();
+                (chat.account, chat.limited) = (None, false);
                 if let Some(mut first) = chat.first.take() {
                     first.push('\r');
                     let hub = hub.clone();
@@ -583,10 +592,13 @@ impl State {
         }
         let mut more = chat.record.more.clone();
         // A conversation without a word in it cannot be brought back.
-        let resumed = event == "SessionStart" && p["source"] == "resume";
+        // "fork" is one that goes on with another account.
+        let old = p["source"] == "resume" || p["source"] == "fork";
+        let resumed = event == "SessionStart" && old;
         if event == "UserPromptSubmit" || resumed {
             more.agent = Some("claude".into());
             more.session = p["session"].as_str().map(str::to_owned);
+            more.transcript = p["transcript"].as_str().map(str::to_owned);
             more.live = true;
         }
         if event != "SessionStart" && !helper {
@@ -613,6 +625,9 @@ impl State {
         }
         if stopped {
             self.recount(hub, id);
+        }
+        if !helper {
+            self.follow_limit(hub, id, event, p);
         }
         if event == "SessionStart" {
             self.hand_over(hub, id, p["cwd"].as_str().unwrap_or_default());
@@ -720,6 +735,10 @@ impl State {
                 Ok(json!({}))
             }
             "agent.report" => self.agent_report(hub, p),
+            "agent.account" => self.account_for(p),
+            "chat.setAccount" => self.set_account(p),
+            "account.add" | "account.rename" | "account.remove" | "account.choose"
+            | "account.switch" | "account.open" => self.account_call(hub, method, p),
             "chat.detach" => {
                 let id = chat_id(p)?;
                 self.chat(id)?.viewers.remove(&client.id);
@@ -805,7 +824,7 @@ impl State {
                 record.folder = existing(record.folder)?;
                 record.at = now();
                 // Touched, so that closing it again puts it back.
-                let first = resume(&record);
+                let first = accounts::resume(&record.more);
                 record.more.live = first.is_some();
                 let id = self.open_chat(hub, record, true, size, first)?;
                 self.store.remove_history(key)?;
@@ -1112,6 +1131,7 @@ impl Hub {
             socket,
             copies: scripts.with_file_name("copies"),
             hub: Weak::new(),
+            accounts: accounts::Accounts::new(scripts.with_file_name("accounts")),
             tools: calls::Desk::default(),
             scripts,
             events: Vec::new(),
@@ -1142,7 +1162,7 @@ impl Hub {
         thread::spawn(move || keys.iter().for_each(|key| hub.look_at_copy(key)));
         for record in left {
             let key = record.key.clone();
-            let first = resume(&record).filter(|_| record.more.live);
+            let first = accounts::resume(&record.more).filter(|_| record.more.live);
             let opened = existing(record.folder.clone())
                 .and_then(|_| state.open_chat(self, record, true, (80, 24), first));
             // Its folder is gone.

@@ -27,6 +27,10 @@ The pull request of a chat (`src/pull.rs`) is read with the user's own `gh`;
 `CORE_GH=<program>` runs another one in its place. The tests use a stand-in, and
 never reach GitHub.
 
+An account (`src/hub/accounts.rs`) is the folder `accounts/<id>` in the data
+folder, readable only by the user. Claude Code and Codex keep their sign-in in
+it. The core makes it, names it to them, and neither opens nor deletes it.
+
 ## Tools for agents
 
 `core --tools` is an MCP server over standard input and output, which passes

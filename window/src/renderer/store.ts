@@ -29,6 +29,7 @@ export type Dialog =
   | { type: 'close' }
   | { type: 'settings' }
   | { type: 'stop'; chat: number }
+  | { type: 'account'; chat: number }
   | { type: 'discard'; chat: number } | { type: 'conflict'; chat: number; files: string[] }
   | { type: 'paste'; text: string; lines: number; chat: number }
   /** `found` is null while the log is read. */

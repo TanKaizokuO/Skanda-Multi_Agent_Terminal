@@ -353,7 +353,8 @@ impl State {
         if self.stopping {
             return Err(Error::new("busy", "Skanda is shutting down."));
         }
-        let parent = self.chat(call.chat)?.record.key.clone();
+        let lead = &self.chat(call.chat)?.record;
+        let (parent, accounts) = (lead.key.clone(), lead.more.accounts.clone());
         let here = |c: &Chat| {
             let more = &c.record.more;
             c.manned() && more.parent.is_some() && more.copy.is_none()
@@ -380,6 +381,7 @@ impl State {
                 live: true,
                 home: Some(plan.folder.clone()),
                 parent: Some(parent),
+                accounts,
                 copy,
                 ..More::default()
             },

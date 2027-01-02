@@ -25,7 +25,7 @@ chmodSync(dirname(socketPath), 0o700)
 
 const store = join(dataDir, 'fake.json')
 const saved = existsSync(store) ? JSON.parse(readFileSync(store, 'utf8')) : {}
-const state = { mainFolder: saved.mainFolder ?? null, pinned: saved.pinned ?? [], joined: saved.joined ?? [], awake: saved.awake ?? 'never', history: saved.history ?? [], quick: saved.quick ?? [] }
+const state = { mainFolder: saved.mainFolder ?? null, pinned: saved.pinned ?? [], joined: saved.joined ?? [], awake: saved.awake ?? 'never', history: saved.history ?? [], quick: saved.quick ?? [], accounts: saved.accounts ?? { list: [], chosen: { claude: '', codex: '' }, switch: false } }
 const tools = { groups: [{ id: 'chats', name: 'See your chats', about: 'The names, folders and states of all open chats.', on: true }, { id: 'orchestrator', name: 'Lead workers', about: 'Start other agents as workers, read their answers, send them messages and stop them. Only the Orchestrator can, and starting it allows this.', on: true }], asks: [], answers: [] }
 const save = () => writeFileSync(store, JSON.stringify(state))
 
@@ -57,11 +57,18 @@ const view = (c) => ({
   id: c.id, order: c.order, key: c.key, title: c.title, titleSet: c.titleSet, folder: c.agent ? c.home : listing(c.cwd), cwd: c.cwd,
   agent: c.agent, status: c.status, untouched: c.untouched, copy: c.copy, load: c.load, createdAt: c.createdAt, lastUsedAt: c.lastUsedAt,
   orchestrator: !!c.orchestrator, parent: c.parent ?? null,
+  accounts: c.accounts ?? {}, account: c.account ?? null, limited: !!c.limited,
 })
 let awakeProblem = null
 const awake = () => ({ mode: state.awake, problem: awakeProblem })
-const fullState = () => ({ mainFolder: state.mainFolder, pinned: state.pinned, joined: state.joined, chats: [...chats.values()].map(view), home: homedir(), awake: awake(), tools })
+const fullState = () => ({ mainFolder: state.mainFolder, pinned: state.pinned, joined: state.joined, chats: [...chats.values()].map(view), home: homedir(), awake: awake(), tools, accounts: state.accounts })
 const changed = (c) => emit('chat.updated', { chat: view(c) })
+
+const accountsChanged = (answer = {}) => {
+  save()
+  emit('accounts.updated', { accounts: state.accounts })
+  return answer
+}
 
 class Refused extends Error {
   constructor(code, message) {
@@ -316,6 +323,45 @@ const methods = {
     tools.groups.find((g) => g.id === group).on = on
     emit('tools.updated', { tools })
     return {}
+  },
+
+  'account.add': ({ agent, name }) => {
+    const id = randomUUID()
+    const account = { id, agent, name: name.trim(), folder: join(dataDir, 'accounts', id) }
+    state.accounts.list.push(account)
+    return accountsChanged(account)
+  },
+  'account.rename': ({ id, name }) => {
+    state.accounts.list.find((a) => a.id === id).name = name.trim()
+    return accountsChanged()
+  },
+  'account.remove': ({ id }) => {
+    const { list, chosen } = state.accounts
+    state.accounts.list = list.filter((a) => a.id !== id)
+    for (const agent in chosen) if (chosen[agent] === id) chosen[agent] = ''
+    return accountsChanged()
+  },
+  'account.choose': ({ agent, account }) => {
+    state.accounts.chosen[agent] = account
+    return accountsChanged()
+  },
+  'account.switch': ({ on }) => {
+    state.accounts.switch = on
+    return accountsChanged()
+  },
+  'account.open': ({ id, cols, rows }) => {
+    const { agent, name } = state.accounts.list.find((a) => a.id === id)
+    const c = open(state.mainFolder, { size: [cols, rows] })
+    Object.assign(c, { title: name, titleSet: true, agent, home: c.cwd, status: 'idle', accounts: { [agent]: id }, account: id })
+    changed(c)
+    return view(c)
+  },
+  'chat.setAccount': ({ chat, agent, account, resume }) => {
+    const c = need(chat)
+    c.accounts = { ...c.accounts, [agent]: account }
+    if (resume) Object.assign(c, { account, limited: false })
+    changed(c)
+    return { chat: view(c), ended: true }
   },
 
   'quick.list': (p) =>

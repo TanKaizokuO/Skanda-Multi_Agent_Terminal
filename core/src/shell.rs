@@ -386,6 +386,19 @@ impl Pty {
         false
     }
 
+    /// Hangs up the program in front of the shell, which then shows its prompt
+    /// again. `false` where that is not possible.
+    pub fn end_front(&self) -> bool {
+        #[cfg(unix)]
+        if self.busy()
+            && let Some(front) = self.master.process_group_leader()
+        {
+            os::signal_group(front, false);
+            return true;
+        }
+        false
+    }
+
     /// Hangs up the shell and its foreground program, and kills them if they
     /// are still there a second later. The thread ends when that is settled.
     #[cfg(unix)]

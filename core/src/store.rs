@@ -29,6 +29,11 @@ pub struct More {
     pub orchestrator: bool,
     /// The key of the Orchestrator that started this chat as a worker.
     pub parent: Option<String>,
+    /// The account of each agent that was started here, by the agent's command.
+    /// Empty is the normal one.
+    pub accounts: BTreeMap<String, String>,
+    /// Where Claude Code keeps the conversation.
+    pub transcript: Option<String>,
 }
 
 /// An open chat, or a closed one in the history.
@@ -64,6 +69,15 @@ pub struct Quick {
     pub run: bool,
 }
 
+/// An account the user has added. Its id is also the name of its folder.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Account {
+    pub id: String,
+    /// The command of the agent it is for.
+    pub agent: String,
+    pub name: String,
+}
+
 pub struct Store {
     db: Connection,
 }
@@ -84,6 +98,8 @@ CREATE INDEX IF NOT EXISTS commands_chat ON commands (chat_key);
 CREATE TABLE IF NOT EXISTS more (key TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS quick (id INTEGER PRIMARY KEY AUTOINCREMENT, position INTEGER NOT NULL,
   name TEXT NOT NULL, text TEXT NOT NULL, folder TEXT, run INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS accounts (position INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
+  agent TEXT NOT NULL, name TEXT NOT NULL);
 PRAGMA user_version = 1;
 ";
 
@@ -267,6 +283,84 @@ impl Store {
             )?;
         }
         tx.commit()
+    }
+
+    pub fn accounts(&self) -> Result<Vec<Account>> {
+        let mut q = self
+            .db
+            .prepare_cached("SELECT id, agent, name FROM accounts ORDER BY position")?;
+        q.query_map([], |r| {
+            Ok(Account {
+                id: r.get(0)?,
+                agent: r.get(1)?,
+                name: r.get(2)?,
+            })
+        })?
+        .collect()
+    }
+
+    pub fn add_account(&self, account: &Account) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO accounts (id, agent, name) VALUES (?1, ?2, ?3)",
+            [&account.id, &account.agent, &account.name],
+        )?;
+        Ok(())
+    }
+
+    /// `false` when there is none with that id.
+    pub fn rename_account(&self, id: &str, name: &str) -> Result<bool> {
+        let changed = self
+            .db
+            .execute("UPDATE accounts SET name = ?2 WHERE id = ?1", [id, name])?;
+        Ok(changed > 0)
+    }
+
+    /// New chats get the normal account again if they got this one.
+    pub fn remove_account(&mut self, id: &str) -> Result<()> {
+        let tx = self.db.transaction()?;
+        tx.execute("DELETE FROM accounts WHERE id = ?1", [id])?;
+        tx.execute(
+            "DELETE FROM settings WHERE name LIKE 'account.%' AND value = ?1",
+            [id],
+        )?;
+        tx.commit()
+    }
+
+    /// The account for new chats, once the user has chosen one.
+    pub fn account_chosen(&self, agent: &str) -> Result<Option<String>> {
+        self.db
+            .query_row(
+                "SELECT value FROM settings WHERE name = 'account.' || ?1",
+                [agent],
+                |r| r.get(0),
+            )
+            .optional()
+    }
+
+    pub fn choose_account(&self, agent: &str, id: &str) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO settings VALUES ('account.' || ?1, ?2)",
+            [agent, id],
+        )?;
+        Ok(())
+    }
+
+    /// Go on with another account after a limit, without a question?
+    pub fn accounts_switch(&self) -> Result<bool> {
+        let on = self.db.query_row(
+            "SELECT value = 'on' FROM settings WHERE name = 'accounts.switch'",
+            [],
+            |r| r.get(0),
+        );
+        Ok(on.optional()?.unwrap_or(false))
+    }
+
+    pub fn set_accounts_switch(&self, on: bool) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO settings VALUES ('accounts.switch', ?1)",
+            [if on { "on" } else { "off" }],
+        )?;
+        Ok(())
     }
 
     pub fn save_chat(&self, c: &Record, touched: bool) -> Result<()> {

@@ -48,9 +48,11 @@ _ta_preexec() {
 # Coding agents: Claude Code is asked to report what it does and gets the
 # tools of this app, and a second agent in a repository starts in a copy of it.
 _ta_agent() {
-  local name=$1 dir arg own= strict=
+  local name=$1 dir account= arg own= strict=
   shift
+  # The folder to run in, and on a second line the variable of the account.
   dir=$("$SKANDA_CORE" --place "$name" "$@" 2>/dev/null)
+  if [[ $dir == *$'\n'* ]]; then account=${dir#*$'\n'} dir=${dir%%$'\n'*}; fi
   for arg in "$@"; do
     case $arg in
       --settings | --settings=*) own=1 ;;
@@ -60,10 +62,12 @@ _ta_agent() {
   # With a space instead of the =, it would take the words after it as well.
   if [[ $name == claude && -z $strict ]]; then set -- "--mcp-config=$SKANDA_TOOLS" "$@"; fi
   if [[ $name == claude && -z $own ]]; then set -- --settings "$SKANDA_HOOKS" "$@"; fi
+  set -- "$name" "$@"
+  if [[ -n $account ]]; then set -- env "$account" "$@"; fi
   if [[ -n $dir ]]; then
-    (CDPATH= builtin cd -- "$dir" >/dev/null && command "$name" "$@")
+    (CDPATH= builtin cd -- "$dir" >/dev/null && command "$@")
   else
-    command "$name" "$@"
+    command "$@"
   fi
 }
 for _ta_name in $SKANDA_AGENTS; do

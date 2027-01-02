@@ -65,8 +65,12 @@ if [[ -o interactive ]]; then
   _ta_agent() {
     emulate -L zsh
     local name=$1 dir
+    local -a answer start
     shift
-    dir=$("$SKANDA_CORE" --place $name "$@" 2>/dev/null)
+    # The folder to run in, and the variable of the account.
+    answer=("${(@f)$("$SKANDA_CORE" --place $name "$@" 2>/dev/null)}")
+    dir=$answer[1]
+    start=(${answer[2]:+env} ${answer[2]} $name)
     # With a space instead of the =, it would take the words after it as well.
     if [[ $name == claude && -z ${(M)@:#--strict-mcp-config} ]]; then
       set -- "--mcp-config=$SKANDA_TOOLS" "$@"
@@ -75,9 +79,9 @@ if [[ -o interactive ]]; then
       set -- --settings "$SKANDA_HOOKS" "$@"
     fi
     if [[ -n $dir ]]; then
-      (builtin cd -q -- "$dir" && command $name "$@")
+      (builtin cd -q -- "$dir" && command $start "$@")
     else
-      command $name "$@"
+      command $start "$@"
     fi
   }
   typeset -ga precmd_functions preexec_functions
