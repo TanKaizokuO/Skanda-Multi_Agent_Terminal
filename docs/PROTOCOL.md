@@ -34,9 +34,15 @@ type Pull = { folder: string /* where `gh` was run */; number: number; title: st
   state: 'open' | 'draft' | 'merged' | 'closed'; review: 'approved' | 'changes_requested' | 'review_required' | null;
   checks: { name: string /* "workflow / job" */; state: 'passed' | 'failed' | 'running' | 'skipped' }[] }
 type State = { mainFolder: string | null; pinned: string[]; joined: Join[]; chats: Chat[]; home: string; awake: Awake; tools: Tools; accounts: Accounts }
-type Tools = { groups: { id: string; name: string; about: string; on: boolean }[]
+type Tools = { groups: { id: string; name: string; about: string; on: boolean
+                       problem: string | null /* why this computer cannot have it */
+                       minutes: number | null /* an "allow" ends after them */ }[]
   asks: { chat: number; group: string }[] /* wait for the user */
-  answers: { chat: number; group: string; allow: boolean }[] }
+  answers: { chat: number; group: string; allow: boolean }[]
+  control: { chat: number; until: number; stopKey: string | null } | null /* the chat that controls the desktop */
+  stopLine: string | null /* for the user's own Sway configuration */ }
+type Action = { at: number; tool: string; done: boolean; window: string | null; x: number | null; y: number | null
+  characters: number | null /* how many were typed */; keys: string | null }
 ```
 Paths are absolute. Times are Unix milliseconds. An account is named by its `id`, and the normal one by an empty string.
 
@@ -69,6 +75,8 @@ Paths are absolute. Times are Unix milliseconds. An account is named by its `id`
 | `tools.offer` | `{groups: string[] \| null}` | ; this window can ask the user about tools, and carries out those groups itself. `null` takes that back |
 | `tools.permit` | `{chat, group, answer}` | ; `allow` or `never` is kept for the chat, `ask` refuses what waits now and asks the next time |
 | `tools.switch` | `{group, on}` | ; for all chats |
+| `control.stop` | `{}` | ; ends the control of the desktop, whoever has it. That chat is then refused until `tools.permit` says `ask` |
+| `control.actions` | `{chat}` | `{actions: Action[]}`, the last 200, oldest first |
 | `tool.answer` | `{call, content}` or `{call, error}` | ; the window's answer to the event `tool.call` |
 | `quick.list` | `{folder?}` | `Quick[]` in the user's order; with `folder`, those offered there: saved for every folder, or for one that contains it (folders put together count as one) |
 | `quick.save` | `{id?, name, text, folder?, run}` | `Quick`; without `id` a new one, last. Line breaks are kept as LF, blank space at the end is dropped |
@@ -156,6 +164,8 @@ Groups and tools are listed in `core/src/tools.rs`. A group can be off until the
 
 Some tools the core carries out. Any other goes to one window that offers the group, as the event `tool.call {call, chat, group, tool, arguments}`. A window that closes ends the call, and one that does not answer within the time limit of that tool fails it with `timeout`.
 
+The group `computer` controls the desktop (`core/src/hub/control.rs`). Its "allow" is for one chat at a time and never outlives the core. Coordinates are those of the last picture the chat was given; a call with others is refused, and so is one whose target is the window of Skanda. `tools.permit` with `allow` and `tools.switch` for this group fail with `refused` when the program that sends them was started in a chat. `core --stop-control` sends `control.stop` to the running core.
+
 `SKANDA_CHAT` says which chat asks, but any program of the same user can claim it, or connect to the socket and answer in the user's place. The question protects against an agent that does more than the user wants, not against the user's own programs.
 
 ### Web pages
@@ -194,6 +204,6 @@ News about workers is sent to the Orchestrator as a message, when its agent rest
 A core older than this has no group `orchestrator` in `tools`, and the window then shows no entry for it.
 
 ## Events
-`chat.updated {chat: Chat}`, `chat.removed {chat: id}`, `pinned.updated {pinned}`, `joined.updated {joined}`, `awake.updated {awake}`, `history.changed {}`, `quick.updated {quick: Quick[]}`, `quick.held {chat: id, text}` (the window asks before it pastes), `tools.updated {tools: Tools}`, `accounts.updated {accounts: Accounts}`, `account.switched {chat: id, account}` (a chat has changed its account by itself after a limit). `tool.call` goes only to the window that has to carry it out.
+`chat.updated {chat: Chat}`, `chat.removed {chat: id}`, `pinned.updated {pinned}`, `joined.updated {joined}`, `awake.updated {awake}`, `history.changed {}`, `quick.updated {quick: Quick[]}`, `quick.held {chat: id, text}` (the window asks before it pastes), `tools.updated {tools: Tools}`, `control.acted {chat: id}` (an agent did something on the desktop; what is only in `control.actions`), `accounts.updated {accounts: Accounts}`, `account.switched {chat: id, account}` (a chat has changed its account by itself after a limit). `tool.call` goes only to the window that has to carry it out.
 
 Several windows may connect. Events go to all; output goes only to attached ones. A slow window must never block a shell or another window.

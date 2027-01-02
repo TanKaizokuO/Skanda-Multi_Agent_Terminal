@@ -1,4 +1,4 @@
-import { permitTools, switchTools } from '../actions'
+import { copyText, permitTools, switchTools } from '../actions'
 import { baseName } from '../paths'
 import { useView } from '../store'
 
@@ -12,11 +12,15 @@ export function Question() {
   const ask = core?.tools?.asks.find((a) => a.chat === current)
   const group = core?.tools?.groups.find((g) => g.id === ask?.group)
   if (!ask || !group) return null
+  const other = group.id === 'computer' && core?.chats.find((c) => c.id === core.tools?.control?.chat && c.id !== ask.chat)
   const answer = (to: 'ask' | 'allow' | 'never') => () => void permitTools(ask.chat, ask.group, to)
   return (
     <section className="question" role="alertdialog" aria-label="An agent asks">
       <h2>Let the agent {group.name[0]?.toLowerCase() + group.name.slice(1)}?</h2>
-      <p>{group.about}</p>
+      <p>
+        {group.about}
+        {other && ` This takes it away from ${other.title}.`}
+      </p>
       <div className="acts">
         <button type="button" className="btn plain" title="Refuses this and every later time in this chat" onClick={answer('never')}>
           Never
@@ -25,7 +29,7 @@ export function Question() {
           Not now
         </button>
         <button type="button" className="btn primary" onClick={answer('allow')}>
-          Allow for this chat
+          {group.minutes ? `Allow for ${group.minutes} minutes` : 'Allow for this chat'}
         </button>
       </div>
     </section>
@@ -36,7 +40,7 @@ export function Question() {
 export function ToolSettings() {
   const core = useView((v) => v.core)
   if (!core?.tools) return null
-  const { groups, answers } = core.tools
+  const { groups, answers, stopLine } = core.tools
   return (
     <>
       <h3>What agents may use</h3>
@@ -45,11 +49,30 @@ export function ToolSettings() {
           <div className="set">
             <span>
               {group.name}
-              <small className="long">{group.about}
-                {group.id !== 'orchestrator' && ' Each chat asks first.'}</small>
+              <small className="long">
+                {group.about}
+                {group.id !== 'orchestrator' && ' Each chat asks first.'}
+                {group.id === 'computer' && !group.problem && ' An agent that already runs gets it after its next start.'}
+              </small>
+              {group.problem && <small className="long">{group.problem}</small>}
             </span>
-            <button type="button" role="switch" className="switch" aria-label={group.name} aria-checked={group.on} onClick={() => void switchTools(group.id, !group.on)} />
+            <button type="button" role="switch" className="switch" aria-label={group.name} aria-checked={group.on} disabled={!!group.problem} onClick={() => void switchTools(group.id, !group.on)} />
           </div>
+          {group.id === 'computer' && group.on && stopLine && (
+            <div className="set">
+              <span>
+                A stop key of your own
+                <small className="long">
+                  Ctrl+Alt+Esc stops the agent in front of any app, unless your Sway configuration uses that key. This line there
+                  gives you another one; choose any key.
+                </small>
+                <code className="line">{stopLine}</code>
+              </span>
+              <button type="button" className="btn" aria-label="Copy the line for Sway" onClick={() => copyText(stopLine)}>
+                Copy
+              </button>
+            </div>
+          )}
           {answers.map((answer) => {
             const chat = core.chats.find((c) => c.id === answer.chat)
             if (!chat || answer.group !== group.id) return null

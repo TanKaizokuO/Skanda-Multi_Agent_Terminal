@@ -4,6 +4,7 @@ import { workersOf } from '../groups'
 import { baseName, tilde } from '../paths'
 import { set, useView, type MenuItem } from '../store'
 import { AccountDialog } from './Accounts'
+import { ActionsDialog } from './Control'
 import { Mark } from './Mark'
 import { FailuresDialog, PullDetails } from './Pull'
 import { Settings } from './Settings'
@@ -95,6 +96,7 @@ function Dialogs() {
   if (dialog.type === 'unsaved') return <Unsaved path={dialog.path} />
   if (dialog.type === 'settings') return core.mainFolder ? <Settings /> : null
   if (dialog.type === 'account') return <AccountDialog chat={dialog.chat} />
+  if (dialog.type === 'actions') return <ActionsDialog id={dialog.chat} />
   if (dialog.type === 'stop') {
     const chat = core.chats.find((c) => c.id === dialog.chat)
     if (!chat) return null
@@ -293,6 +295,7 @@ function Details() {
   const open = useView((v) => v.details === true)
   const chat = useView((v) => v.core?.chats.find((c) => c.id === v.current))
   const home = useView((v) => v.core?.home ?? '')
+  const controls = useView((v) => !!v.core?.tools?.groups.some((g) => g.id === 'computer' && g.on))
   const [at, setAt] = useState({ left: 0, top: 0 })
   useEffect(() => {
     const tag = document.querySelector('.copytag')?.getBoundingClientRect()
@@ -313,6 +316,11 @@ function Details() {
           <dt>Changed</dt>
           <dd>{chat.copy.filesChanged ? `${chat.copy.filesChanged} files` : 'Nothing yet'}</dd>
         </dl>
+        {controls && (
+          <button type="button" className="btn" onClick={() => set({ dialog: { type: 'actions', chat: chat.id }, details: false })}>
+            Desktop actions…
+          </button>
+        )}
       </div>
     </div>
   )

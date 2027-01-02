@@ -2,6 +2,7 @@
 
 mod accounts;
 mod calls;
+mod control;
 mod pulls;
 mod workers;
 
@@ -16,7 +17,7 @@ use crate::rules::{Join, PATHS};
 use crate::shell::{self, Pty};
 use crate::store::{More, Quick, Record, Store};
 use crate::term::{Replay, Report, Scanner, report};
-use crate::{os, rules};
+use crate::{os, rules, tools};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -96,6 +97,8 @@ struct Chat {
     waiting: Option<Quick>,
     /// For an Orchestrator and its workers.
     crew: workers::Crew,
+    /// What its agent did on the desktop.
+    seen: control::Seen,
     nonce: String,
     size: (u16, u16),
     pty: Pty,
@@ -181,6 +184,7 @@ struct State {
     hub: Weak<Hub>,
     accounts: accounts::Accounts,
     tools: calls::Desk,
+    control: control::Control,
     /// Events waiting until the response to the current request is queued.
     events: Vec<Value>,
     /// Chats, by key, whose programs were told to end and may still run, and how
@@ -362,6 +366,7 @@ impl State {
     /// use alone is not a change worth sending.
     fn publish(&mut self) {
         self.follow_workers();
+        self.follow_control();
         for e in std::mem::take(&mut self.events) {
             self.broadcast(&e);
         }
@@ -415,6 +420,9 @@ impl State {
         let nonce = self.store.uuid()?;
         let pty = Pty::spawn(hub, id, &self.scripts, &record, size, &nonce, &self.socket)?;
         record.more.place = id;
+        // Control of the desktop ends with the chat and with the core.
+        let permits = &mut record.more.tools;
+        permits.retain(|group, permit| *group != tools::COMPUTER.id || !permit.allow);
         if let Err(e) = self.store.save_chat(&record, touched) {
             pty.kill();
             return Err(e.into());
@@ -438,6 +446,7 @@ impl State {
             first,
             waiting: None,
             crew: workers::Crew::default(),
+            seen: control::Seen::default(),
             nonce,
             size,
             pty,
@@ -821,6 +830,7 @@ impl State {
             "folder.join" | "folder.split" => self.join(method, p),
             "tool.list" | "tool.cancel" | "tool.answer" | "tools.offer" | "tools.permit"
             | "tools.switch" => self.tools_call(client, method, p),
+            "control.stop" | "control.actions" => self.control_call(method, p),
             "quick.list" | "quick.save" | "quick.remove" | "quick.reorder" => self.quick(method, p),
             "quick.run" => self.run_quick(hub, p),
             "pull.send" => self.send_to_agent(hub, p),
@@ -1146,6 +1156,7 @@ impl Hub {
             hub: Weak::new(),
             accounts: accounts::Accounts::new(scripts.with_file_name("accounts")),
             tools: calls::Desk::default(),
+            control: control::Control::default(),
             scripts,
             events: Vec::new(),
             ending: BTreeMap::new(),
@@ -1406,11 +1417,11 @@ impl Hub {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn add_client(&self, close: Box<dyn Fn() + Send + Sync>) -> Arc<Client> {
+    pub fn add_client(&self, peer: Option<u32>, close: Box<dyn Fn() + Send + Sync>) -> Arc<Client> {
         let mut state = self.lock();
         state.last_client += 1;
         let id = state.last_client;
-        let client = Arc::new(Client::new(id, close));
+        let client = Arc::new(Client::new(id, peer, close));
         state.clients.insert(id, client.clone());
         client
     }
@@ -1492,6 +1503,9 @@ impl Hub {
             }
         } else {
             reply(state.call(self, client, method, params));
+            if method == "tools.offer" {
+                self.look_at_desktop();
+            }
         }
         state.publish();
         true

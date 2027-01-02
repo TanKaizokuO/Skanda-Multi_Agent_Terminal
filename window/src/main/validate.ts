@@ -56,6 +56,8 @@ const SHAPES: Record<Method, Record<string, Check>> = {
   'copy.discard': chat,
   'tools.permit': { ...chat, group: text, answer: (v) => v === 'ask' || v === 'allow' || v === 'never' },
   'tools.switch': { group: text, on: (v) => typeof v === 'boolean' },
+  'control.stop': {},
+  'control.actions': chat,
   'quick.list': { folder: optional(path) },
   'quick.save': { id: optional(id), name: title, text: entry, folder: optional(path), run: flag },
   'quick.remove': { id },

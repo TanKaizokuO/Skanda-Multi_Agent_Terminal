@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Chat } from '../../shared/protocol'
-import { accountItems, closeChat, fold, folderItems, joinFolder, movePin, newChat, newIn, openFolder, openSwitcher, plusMenu, select, splitFolder, splitItems, startOrchestrator, stopWorkers, terminals, togglePin } from '../actions'
+import { accountItems, actionItems, closeChat, fold, folderItems, joinFolder, movePin, newChat, newIn, openFolder, openSwitcher, plusMenu, select, splitFolder, splitItems, startOrchestrator, stopWorkers, terminals, togglePin } from '../actions'
 import { groups, leadOf, numbers, pins, whereIn, workersOf, type Group } from '../groups'
 import { useKey } from '../keys'
 import { tilde } from '../paths'
@@ -213,6 +213,7 @@ function Row({ chat, group, selected, home, number }: { chat: Chat; group: Group
           ...splitItems(chat),
           ...folderItems(chat.cwd),
           ...accountItems(chat),
+          ...actionItems(chat),
           ...(leads ? [{ label: 'Stop all workers', run: () => stopWorkers(chat.id) }] : []),
           { label: 'Close chat', run: () => void closeChat(chat.id) },
         ],

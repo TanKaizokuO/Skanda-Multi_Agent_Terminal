@@ -144,6 +144,7 @@ impl Listener {
         let stream = Arc::new(self.0.accept()?);
         let closing = stream.clone();
         Ok(Conn {
+            peer: None,
             read: Box::new(Shared(stream.clone())),
             write: Box::new(Shared(stream)),
             close: Box::new(move || {

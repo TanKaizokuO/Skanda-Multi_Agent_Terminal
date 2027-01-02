@@ -31,6 +31,8 @@ export type Dialog =
   | { type: 'settings' }
   | { type: 'stop'; chat: number }
   | { type: 'account'; chat: number }
+  /** What the agent of the chat did on the desktop. */
+  | { type: 'actions'; chat: number }
   | { type: 'discard'; chat: number } | { type: 'conflict'; chat: number; files: string[] }
   | { type: 'paste'; text: string; lines: number; chat: number }
   /** `found` is null while the log is read. */
@@ -75,6 +77,8 @@ export type View = {
   theme: Theme
   maximized: boolean
   toast: string | null
+  /** Counts what agents do on the desktop, so that an open list of it reads on. */
+  acted: number
   fontSize: number
   /** The terminal's font by name; '' for the bundled one. */
   font: string
@@ -112,6 +116,7 @@ let view: View = {
   folded: saved.folded ?? [],
   outsideOpen: false,
   query: '',
+  acted: 0,
   history: [],
   quick: null,
   menu: null,

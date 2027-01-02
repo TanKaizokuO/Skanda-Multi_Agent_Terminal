@@ -1,6 +1,6 @@
 /** Everything the user can do, and what the window does with what the core says. */
 import type { AppEvent, Connection, PageAction, Theme } from '../shared/bridge'
-import type { AgentId, Awake, Chat, HistoryItem, Join, Method, Quick, Requests, State } from '../shared/protocol'
+import type { Action, AgentId, Awake, Chat, HistoryItem, Join, Method, Quick, Requests, State } from '../shared/protocol'
 import { mates, moved, neighbour, partOf, recent, reordered, shownIn } from './groups'
 import { alone, boxes, boxOf, browserPane, chatPane, close, filePane, has, kept, living, MOST, nudge, panes, put, resize, same, split, toward, type Layout, type Pane, type Side } from './layout'
 import { cleanPaste, pastedLines, quotePath } from './paste'
@@ -350,6 +350,9 @@ function onEvent(event: AppEvent): void {
       break
     case 'tools.updated':
       if (core) set({ core: { ...core, tools: event.data.tools } })
+      break
+    case 'control.acted':
+      set({ acted: get().acted + 1 })
       break
     case 'accounts.updated':
       if (core) set({ core: { ...core, accounts: event.data.accounts } })
@@ -708,6 +711,23 @@ export async function permitTools(chat: number, group: string, answer: 'ask' | '
 }
 
 export const switchTools = (group: string, on: boolean): Promise<unknown> => call('tools.switch', { group, on })
+
+/** What the agent of a chat did on the desktop, the latest first. */
+export const actionsOf = async (chat: number): Promise<Action[] | undefined> => (await call('control.actions', { chat }))?.actions.toReversed()
+
+export function copyText(text: string): void {
+  app.writeClipboard(text)
+  toast('Copied')
+}
+
+/** Ends the control of the desktop at once. */
+export async function stopControl(): Promise<void> {
+  if (await call('control.stop', {})) toast('Stopped. The agent is refused until you press Ask again in Settings.')
+}
+
+/** The line in the menu of a chat about what its agent did on the desktop, where agents may use that. */
+export const actionItems = (chat: Chat): MenuItem[] =>
+  get().core?.tools?.groups.some((g) => g.id === 'computer' && g.on) ? [{ label: 'Desktop actions…', run: () => set({ dialog: { type: 'actions', chat: chat.id } }) }] : []
 
 /** The name of an account; one that was taken off the list has none any more. */
 export const accountName = (id: string): string =>

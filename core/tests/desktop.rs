@@ -1,0 +1,824 @@
+//! Control of the desktop, against a compositor or an X server that each test
+//! starts for itself. The core is told that one and never learns of the desktop
+//! of the person who runs the tests: `common::command` takes it away.
+
+// Only Linux has a desktop part so far.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
+
+mod common;
+
+use common::{Core, DISPLAY, Dir, LIMIT, Window, command, contains};
+use serde_json::{Value, json};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+fn shell() -> String {
+    std::env::var("CORE_TEST_SHELL").unwrap_or_else(|_| {
+        if cfg!(windows) {
+            "powershell"
+        } else {
+            "/bin/bash"
+        }
+        .into()
+    })
+}
+
+/// A core for a desktop, its window, and the chats whose agents use tools.
+struct Test {
+    core: Core,
+    w: Window,
+    dir: Dir,
+}
+
+impl Test {
+    /// Started in the desktop that `env` names.
+    fn start(env: &[(String, String)], ms: Option<u32>) -> Self {
+        let dir = Dir::new();
+        let mut command = command(&dir, &shell());
+        command.envs(env.iter().cloned());
+        let log = std::fs::File::create(dir.0.join("core.log")).unwrap();
+        command.stderr(log);
+        if let Some(ms) = ms {
+            command.env("CORE_TEST_CONTROL_MS", ms.to_string());
+        }
+        let core = Core::spawn(&dir, command);
+        let mut w = Window::new(&dir);
+        w.ok("tools.offer", json!({"groups": []}));
+        Self { core, w, dir }
+    }
+
+    fn chat(&mut self) -> (u64, String) {
+        let chat = self.w.chat(&self.dir.folder("a"));
+        let key = self.w.chats[&chat]["key"].as_str().unwrap().to_owned();
+        (chat, key)
+    }
+
+    fn tools(&mut self) -> Value {
+        self.w.ok("state.get", json!({}))["tools"].take()
+    }
+
+    fn group(&mut self) -> Value {
+        let tools = self.tools();
+        let mut groups = tools["groups"].as_array().unwrap().iter();
+        groups.find(|g| g["id"] == "computer").unwrap().clone()
+    }
+
+    /// Waits for a state of the tools, as the window is told it.
+    fn until(&mut self, what: &str, done: impl Fn(&Value) -> bool) {
+        let until = Instant::now() + LIMIT;
+        loop {
+            let tools = self.tools();
+            if done(&tools) {
+                return;
+            }
+            assert!(Instant::now() < until, "waiting for {what}: {tools}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Waits until the core knows the desktop.
+    fn looked(&mut self) {
+        self.until("the look at the desktop", |tools| {
+            let mut groups = tools["groups"].as_array().unwrap().iter();
+            groups.any(|g| g["id"] == "computer" && g["problem"].is_null())
+        });
+    }
+
+    /// Waits until a window has the keyboard.
+    fn front(&mut self, key: &str) {
+        let until = Instant::now() + LIMIT;
+        loop {
+            let list = self.run(key, "list_windows", json!({})).unwrap();
+            if list.to_string().contains(r#"\"hasKeyboard\":true"#) {
+                return;
+            }
+            assert!(Instant::now() < until, "no window has the keyboard: {list}");
+        }
+    }
+
+    fn switch_on(&mut self) {
+        self.looked();
+        self.w
+            .ok("tools.switch", json!({"group": "computer", "on": true}));
+    }
+
+    fn allow(&mut self, chat: u64) {
+        self.answer(chat, "allow");
+    }
+
+    fn answer(&mut self, chat: u64, answer: &str) {
+        self.w.ok(
+            "tools.permit",
+            json!({"chat": chat, "group": "computer", "answer": answer}),
+        );
+    }
+
+    fn send(&mut self, key: &str, tool: &str, arguments: Value) -> u64 {
+        let call = json!({"key": key, "tool": tool, "arguments": arguments});
+        self.w.send("tool.call", call)
+    }
+
+    fn run(&mut self, key: &str, tool: &str, arguments: Value) -> Result<Value, String> {
+        let id = self.send(key, tool, arguments);
+        self.w.said(id)
+    }
+
+    fn refused(&mut self, key: &str, tool: &str, arguments: Value, why: &str) {
+        let said = self.run(key, tool, arguments).unwrap_err();
+        assert!(said.contains(why), "{said:?} does not say {why:?}");
+    }
+
+    fn actions(&mut self, chat: u64) -> Vec<Value> {
+        let list = self.w.ok("control.actions", json!({"chat": chat}));
+        list["actions"].as_array().unwrap().clone()
+    }
+}
+
+/// Where nothing can be controlled: no desktop at all, and every system but Linux.
+#[test]
+fn without_a_known_desktop_the_tools_are_not_there_and_settings_says_why() {
+    let mut t = Test::start(&[], None);
+    let (_, key) = t.chat();
+    let words = if cfg!(target_os = "linux") {
+        "without a desktop"
+    } else {
+        "cannot do this on"
+    };
+    t.until("the reason", |tools| {
+        let mut groups = tools["groups"].as_array().unwrap().iter();
+        groups.any(|g| g["problem"].as_str().is_some_and(|p| p.contains(words)))
+    });
+    assert_eq!(t.group()["on"], false);
+    let on = json!({"group": "computer", "on": true});
+    assert_eq!(t.w.call("tools.switch", on), Err("refused".into()));
+    let list = t.w.ok("tool.list", json!({"key": key}));
+    assert!(!list.to_string().contains("take_picture"), "{list}");
+    t.refused(&key, "take_picture", json!({}), words);
+    t.refused(&key, "type_text", json!({"text": "a"}), words);
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use std::path::{Path, PathBuf};
+    use std::process::{Child, Stdio};
+    use std::sync::{Arc, Mutex};
+
+    /// Ends a program that a test started, and only that.
+    struct Ends(Child);
+
+    impl Drop for Ends {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn there(program: &str) -> bool {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let found = std::env::split_paths(&path).any(|dir| dir.join(program).is_file());
+        if !found {
+            eprintln!("SKIPPED: {program} is not installed");
+        }
+        found
+    }
+
+    fn wait<T>(what: &str, mut get: impl FnMut() -> Option<T>) -> T {
+        let until = Instant::now() + LIMIT;
+        loop {
+            if let Some(got) = get() {
+                return got;
+            }
+            assert!(Instant::now() < until, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// A Sway without a screen or devices, in a runtime folder of its own.
+    struct Sway {
+        /// In the order in which they have to end.
+        clients: Vec<Ends>,
+        _sway: Ends,
+        dir: Dir,
+        env: Vec<(String, String)>,
+    }
+
+    impl Sway {
+        fn start(more: &str) -> Option<Self> {
+            if !there("sway") || !there("foot") {
+                return None;
+            }
+            let dir = Dir::new();
+            let run = dir.0.join("run");
+            use std::os::unix::fs::DirBuilderExt;
+            let mut private = std::fs::DirBuilder::new();
+            private.recursive(true).mode(0o700).create(&run).unwrap();
+            let config = dir.0.join("sway.conf");
+            let text = format!(
+                "xwayland disable\noutput HEADLESS-1 resolution 1280x800 position 0 0\ndefault_border none\n{more}\n"
+            );
+            std::fs::write(&config, text).unwrap();
+            let mut sway = Command::new("sway");
+            DISPLAY.iter().for_each(|name| {
+                sway.env_remove(name);
+            });
+            sway.arg("-c").arg(config);
+            sway.env("XDG_RUNTIME_DIR", &run)
+                .env("WLR_BACKENDS", "headless")
+                .env("WLR_RENDERER", "pixman")
+                .env("WLR_LIBINPUT_NO_DEVICES", "1")
+                .stdout(Stdio::null())
+                .stderr(std::fs::File::create(dir.0.join("sway.log")).unwrap());
+            let sway = Ends(sway.spawn().unwrap());
+            let ipc = format!(".{}.sock", sway.0.id());
+            wait("Sway", || {
+                let names = std::fs::read_dir(&run).ok()?;
+                let names: Vec<String> = names
+                    .filter_map(|f| f.ok()?.file_name().into_string().ok())
+                    .collect();
+                let has = |end: &str| names.iter().any(|n| n.ends_with(end));
+                (has("wayland-1") && has(&ipc)).then_some(())
+            });
+            let env = vec![
+                ("XDG_RUNTIME_DIR".into(), run.to_str().unwrap().to_owned()),
+                ("WAYLAND_DISPLAY".into(), "wayland-1".into()),
+            ];
+            Some(Self {
+                clients: Vec::new(),
+                _sway: sway,
+                dir,
+                env,
+            })
+        }
+
+        fn client(&mut self, program: &str, arguments: &[&str]) {
+            let mut client = Command::new(program);
+            DISPLAY.iter().for_each(|name| {
+                client.env_remove(name);
+            });
+            client.args(arguments).envs(self.env.iter().cloned());
+            client.stdout(Stdio::null()).stderr(Stdio::null());
+            self.clients.push(Ends(client.spawn().unwrap()));
+        }
+
+        /// A terminal with a green ground that writes all it gets into a file:
+        /// what is typed, and clicks as codes.
+        fn terminal(&mut self, app: &str) -> PathBuf {
+            let file = self.dir.0.join(format!("{app}.txt"));
+            let script = format!(
+                "stty -icanon -isig -ixon; printf '\\033]11;#00c800\\033\\\\\\033[?1000h\\033[?1006h'; exec cat > '{}'",
+                file.display()
+            );
+            self.client(
+                "foot",
+                &["-c", "/dev/null", "--app-id", app, "sh", "-c", &script],
+            );
+            wait("the terminal", || file.exists().then_some(()));
+            file
+        }
+    }
+
+    /// A terminal that has just appeared loses the first keys. One that hears a
+    /// click hears those too.
+    fn awake(t: &mut Test, key: &str, file: &Path) {
+        t.run(key, "take_picture", json!({})).unwrap();
+        wait("a click", || {
+            t.run(key, "click", json!({"x": 300, "y": 300})).unwrap();
+            read(file).contains("\x1b[<0;").then_some(())
+        });
+    }
+
+    /// Waits until the terminal has got a text, and says what it got instead.
+    fn arrives(file: &Path, text: &str) {
+        let until = Instant::now() + LIMIT;
+        while !read(file).contains(text) {
+            assert!(Instant::now() < until, "{:?} has no {text:?}", read(file));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn read(file: &Path) -> String {
+        String::from_utf8_lossy(&std::fs::read(file).unwrap()).into_owned()
+    }
+
+    /// The dots of a picture that a tool gave: width, height, and red, green, blue.
+    fn dots(result: &Value) -> (usize, usize, Vec<u8>) {
+        let signs = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let data = result["content"][0]["data"].as_str().unwrap();
+        let (mut file, mut all, mut bits) = (Vec::new(), 0u32, 0);
+        for c in data.trim_end_matches('=').chars() {
+            all = all << 6 | signs.find(c).unwrap() as u32;
+            bits += 6;
+            if bits >= 8 {
+                bits -= 8;
+                file.push((all >> bits) as u8);
+            }
+        }
+        let decoder = png::Decoder::new(std::io::Cursor::new(file));
+        let mut reader = decoder.read_info().unwrap();
+        let mut out = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut out).unwrap();
+        (info.width as usize, info.height as usize, out)
+    }
+
+    fn dot(picture: &(usize, usize, Vec<u8>), x: usize, y: usize) -> [u8; 3] {
+        picture.2[(y * picture.0 + x) * 3..][..3]
+            .try_into()
+            .unwrap()
+    }
+
+    fn green([red, green, blue]: [u8; 3]) -> bool {
+        red < 40 && green > 150 && blue < 40
+    }
+
+    /// Letters, signs with Shift, and what is on no US keyboard.
+    const TEXT: &str = "Hi é ß @ { } ~ \\ | \" ' € 日 😀 É!";
+
+    #[test]
+    fn under_sway_a_terminal_is_clicked_typed_into_and_seen() {
+        let Some(mut sway) = Sway::start("") else {
+            return;
+        };
+        let file = sway.terminal("plain");
+        let mut t = Test::start(&sway.env, None);
+        let (chat, key) = t.chat();
+        t.switch_on();
+        t.allow(chat);
+        t.front(&key);
+
+        let list = t.run(&key, "list_windows", json!({})).unwrap();
+        let list: Value =
+            serde_json::from_str(list["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(list["screens"][0]["name"], "HEADLESS-1");
+        assert_eq!(list["windows"][0]["app"], "plain");
+        assert_eq!(list["windows"][0]["hasKeyboard"], true);
+
+        t.refused(&key, "click", json!({"x": 1, "y": 1}), "picture first");
+        let before = wait("the green ground", || {
+            let before = dots(&t.run(&key, "take_picture", json!({})).unwrap());
+            green(dot(&before, 640, 400)).then_some(before)
+        });
+        assert_eq!((before.0, before.1), (1280, 800));
+        // The mark lies over it, at the middle of the top.
+        assert!(!green(dot(&before, 640, 25)));
+
+        // The mark lets the click through.
+        for (x, y) in [(640, 400), (640, 25)] {
+            t.run(&key, "click", json!({"x": x, "y": y})).unwrap();
+        }
+        wait("two clicks", || {
+            (read(&file).matches("\x1b[<0;").count() >= 4).then_some(())
+        });
+        t.run(&key, "scroll", json!({"x": 640, "y": 400, "down": 2}))
+            .unwrap();
+        wait("the wheel", || {
+            read(&file).contains("\x1b[<65;").then_some(())
+        });
+        let so_far = read(&file).len();
+        t.run(&key, "type_text", json!({"text": TEXT})).unwrap();
+        arrives(&file, TEXT);
+        assert_eq!(&read(&file)[so_far..], TEXT);
+        t.run(&key, "press_keys", json!({"keys": "ctrl+a"}))
+            .unwrap();
+        wait("the key", || read(&file).ends_with('\x01').then_some(()));
+        let after = dots(&t.run(&key, "take_picture", json!({})).unwrap());
+        assert_ne!(before.2, after.2, "the picture shows the text");
+
+        for at in [
+            json!({"x": 1280, "y": 0}),
+            json!({"x": 0, "y": 800}),
+            json!({"x": -1, "y": 0}),
+        ] {
+            t.refused(&key, "click", at, "outside");
+        }
+        let id = list["windows"][0]["id"].clone();
+        let one = t.run(&key, "take_picture", json!({"window": id})).unwrap();
+        assert_eq!(dots(&one).0, 1280);
+
+        let acts = t.actions(chat);
+        let typed = acts.iter().find(|a| a["tool"] == "type_text").unwrap();
+        assert_eq!(typed["characters"], TEXT.chars().count());
+        let clicked = acts
+            .iter()
+            .find(|a| a["tool"] == "click" && a["done"] == true);
+        assert_eq!(clicked.unwrap()["x"], 640);
+    }
+
+    #[test]
+    fn what_is_typed_stays_out_of_the_list_the_log_the_database_and_the_events() {
+        let Some(mut sway) = Sway::start("") else {
+            return;
+        };
+        let file = sway.terminal("plain");
+        let mut t = Test::start(&sway.env, None);
+        let (chat, key) = t.chat();
+        t.switch_on();
+        t.allow(chat);
+        t.front(&key);
+        awake(&mut t, &key, &file);
+        let secret = "tr0ub4dor-planted";
+        t.run(&key, "type_text", json!({"text": secret})).unwrap();
+        arrives(&file, secret);
+        // One that fails, and one that is spelled key by key.
+        let broken = format!("{secret}\u{7}");
+        t.refused(&key, "type_text", json!({"text": broken}), "17 characters");
+        t.run(&key, "press_keys", json!({"keys": "q"})).unwrap();
+        let mut acts = t.actions(chat);
+        acts.retain(|a| a["tool"] == "type_text" || a["tool"] == "press_keys");
+        assert_eq!(acts.len(), 3);
+        assert_eq!(acts[2]["keys"], Value::Null, "{acts:?}");
+
+        let shown = json!([acts, t.w.events, t.tools()]).to_string();
+        assert!(!shown.contains(secret), "{shown}");
+        t.w.ok("core.shutdown", json!({"force": true}));
+        t.core.wait();
+        let mut folders = vec![t.dir.0.clone()];
+        let mut files = 0;
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.is_file() {
+                    files += 1;
+                    let bytes = std::fs::read(&path).unwrap();
+                    assert!(!contains(&bytes, secret), "{}", path.display());
+                }
+            }
+        }
+        assert!(files > 2, "the log and the database were looked at");
+    }
+
+    #[test]
+    fn it_is_off_then_asks_then_ends_by_itself() {
+        let Some(sway) = Sway::start("") else {
+            return;
+        };
+        let mut t = Test::start(&sway.env, Some(1500));
+        let (chat, key) = t.chat();
+        t.looked();
+        assert_eq!(t.group()["on"], false, "off by default");
+        t.refused(&key, "list_windows", json!({}), "switched these tools off");
+        t.switch_on();
+
+        let asked = t.send(&key, "list_windows", json!({}));
+        t.until("the question", |tools| {
+            tools["asks"] == json!([{"chat": chat, "group": "computer"}])
+        });
+        t.answer(chat, "ask");
+        assert!(t.w.said(asked).unwrap_err().contains("did not allow"));
+
+        t.allow(chat);
+        t.run(&key, "list_windows", json!({})).unwrap();
+        t.until("the mark", |tools| {
+            tools["control"]["chat"] == chat && tools["control"]["stopKey"] == "Ctrl+Alt+Escape"
+        });
+        t.until("the end of the time", |tools| tools["control"].is_null());
+        // It asks again, and does nothing meanwhile.
+        t.send(&key, "list_windows", json!({}));
+        t.until("the next question", |tools| {
+            tools["asks"].as_array().unwrap().len() == 1
+        });
+    }
+
+    #[test]
+    fn a_stop_ends_the_typing_lets_go_of_the_keys_and_holds() {
+        let Some(mut sway) = Sway::start("") else {
+            return;
+        };
+        let file = sway.terminal("plain");
+        let mut t = Test::start(&sway.env, None);
+        let (chat, key) = t.chat();
+        t.switch_on();
+        t.allow(chat);
+        t.front(&key);
+        let long = "A".repeat(2000);
+        let call = t.send(&key, "type_text", json!({"text": long}));
+        wait("some text", || (read(&file).len() > 20).then_some(()));
+        t.w.ok("control.stop", json!({}));
+        assert!(t.w.said(call).unwrap_err().contains("has stopped this"));
+        wait("the line in the list", || {
+            let acts = t.actions(chat);
+            (acts.last()?["done"] == false).then_some(())
+        });
+        // A key that is held would go on by itself.
+        let now = read(&file).len();
+        std::thread::sleep(Duration::from_millis(900));
+        assert_eq!(read(&file).len(), now);
+        assert!(now < 2000, "{now}");
+        t.refused(&key, "list_windows", json!({}), "has stopped this");
+        assert_eq!(t.tools()["asks"], json!([]), "it does not even ask");
+
+        // The user lets it go on, and stops it with the key while the other app
+        // is in front.
+        t.allow(chat);
+        t.until("the stop key", |tools| {
+            tools["control"]["stopKey"] == "Ctrl+Alt+Escape"
+        });
+        let _ = t.run(&key, "press_keys", json!({"keys": "ctrl+alt+escape"}));
+        t.until("the end", |tools| tools["control"].is_null());
+        t.refused(&key, "list_windows", json!({}), "has stopped this");
+
+        // And with the command, for a desktop without that key.
+        t.allow(chat);
+        t.run(&key, "list_windows", json!({})).unwrap();
+        let stop = Command::new(env!("CARGO_BIN_EXE_core"))
+            .args(["--stop-control", "--socket"])
+            .arg(t.dir.socket())
+            .status();
+        assert!(stop.unwrap().success());
+        t.refused(&key, "list_windows", json!({}), "has stopped this");
+    }
+
+    #[test]
+    fn the_own_window_of_skanda_is_left_alone() {
+        let Some(mut sway) = Sway::start("") else {
+            return;
+        };
+        let file = sway.terminal("skanda");
+        let mut t = Test::start(&sway.env, None);
+        let (chat, key) = t.chat();
+        t.switch_on();
+        t.allow(chat);
+        t.front(&key);
+        t.run(&key, "take_picture", json!({})).unwrap();
+        let own = "Skanda's own window";
+        t.refused(&key, "click", json!({"x": 600, "y": 300}), own);
+        t.refused(&key, "scroll", json!({"x": 600, "y": 300, "down": 1}), own);
+        t.refused(&key, "type_text", json!({"text": "y"}), own);
+        t.refused(&key, "press_keys", json!({"keys": "enter"}), own);
+        assert_eq!(read(&file), "");
+
+        // While a question waits, nothing is done at all.
+        let other = t.chat().1;
+        t.send(&other, "list_chats", json!({}));
+        t.until("the question", |tools| {
+            tools["asks"].as_array().unwrap().len() == 1
+        });
+        t.refused(&key, "list_windows", json!({}), "asking the user");
+    }
+
+    #[test]
+    fn it_ends_with_another_chat_the_switch_and_the_chat() {
+        let Some(sway) = Sway::start("bindsym Ctrl+Mod1+Escape nop") else {
+            return;
+        };
+        let mut t = Test::start(&sway.env, None);
+        let ((one, first), (two, second)) = (t.chat(), t.chat());
+        t.switch_on();
+        t.allow(one);
+        t.run(&first, "list_windows", json!({})).unwrap();
+        assert_eq!(
+            t.tools()["control"]["stopKey"],
+            Value::Null,
+            "the user's key stays"
+        );
+        t.allow(two);
+        t.run(&second, "list_windows", json!({})).unwrap();
+        assert_eq!(t.tools()["control"]["chat"], two);
+        let answers = t.tools()["answers"].clone();
+        assert_eq!(answers.as_array().unwrap().len(), 1, "{answers}");
+
+        for on in [false, true] {
+            t.w.ok("tools.switch", json!({"group": "computer", "on": on}));
+            assert_eq!(t.tools()["control"], Value::Null);
+        }
+        assert_eq!(t.tools()["answers"], json!([]));
+        t.allow(two);
+        t.w.ok("chat.close", json!({"chat": two, "force": true}));
+        assert_eq!(t.tools()["control"], Value::Null);
+    }
+
+    #[test]
+    fn a_locked_screen_ends_it() {
+        if !there("swaylock") {
+            return;
+        }
+        let Some(mut sway) = Sway::start("") else {
+            return;
+        };
+        sway.terminal("plain");
+        let mut t = Test::start(&sway.env, None);
+        let (chat, key) = t.chat();
+        t.switch_on();
+        t.allow(chat);
+        t.front(&key);
+        sway.client("swaylock", &["-C", "/dev/null", "-c", "000000"]);
+        t.until("the end", |tools| tools["control"].is_null());
+    }
+
+    /// What a command in a chat asks for is not the user's word.
+    #[test]
+    fn a_program_in_a_chat_cannot_allow_it() {
+        if !there("python3") {
+            return;
+        }
+        let Some(sway) = Sway::start("") else {
+            return;
+        };
+        let mut t = Test::start(&sway.env, None);
+        let (chat, _) = t.chat();
+        t.switch_on();
+        let script = t.dir.0.join("ask.py");
+        let permit = json!({"chat": chat, "group": "computer", "answer": "allow"});
+        let text = format!(
+            "import json,socket,struct\ns=socket.socket(socket.AF_UNIX);s.connect({:?})\n\
+             def ask(i,m,p):\n b=b'\\0'+json.dumps(dict(id=i,method=m,params=p)).encode();s.sendall(struct.pack('<I',len(b))+b)\n\
+             ask(1,'hello',dict(protocol=1,events=False));ask(2,'tools.permit',{permit})\n\
+             while True:\n n=struct.unpack('<I',s.recv(4,socket.MSG_WAITALL))[0];m=json.loads(s.recv(n,socket.MSG_WAITALL)[1:])\n \
+             if m['id']==2: print('CODE='+m['error']['code'] if 'error' in m else 'IN');break\n",
+            t.dir.socket()
+        );
+        std::fs::write(&script, text).unwrap();
+        t.w.input(chat, &format!("python3 {}\n", script.display()));
+        t.w.saw(chat, "CODE=refused");
+        assert_eq!(t.tools()["control"], Value::Null);
+    }
+
+    /// An X server without a screen, and a window on it that notes what it gets.
+    struct X {
+        _server: Ends,
+        env: Vec<(String, String)>,
+        name: String,
+    }
+
+    #[derive(Default)]
+    struct Got {
+        text: String,
+        clicks: Vec<(u8, i16, i16)>,
+    }
+
+    impl X {
+        fn start() -> Option<Self> {
+            if !there("Xvfb") {
+                return None;
+            }
+            let mut server = Command::new("Xvfb");
+            DISPLAY.iter().for_each(|name| {
+                server.env_remove(name);
+            });
+            // The server picks a free number and writes it to its output.
+            server.args(["-displayfd", "1", "-screen", "0", "1600x900x24"]);
+            server.args(["-nolisten", "tcp"]);
+            server.stdout(Stdio::piped()).stderr(Stdio::null());
+            let mut server = server.spawn().unwrap();
+            let mut number = String::new();
+            let out = server.stdout.take().unwrap();
+            std::io::BufRead::read_line(&mut std::io::BufReader::new(out), &mut number).unwrap();
+            let name = format!(":{}", number.trim());
+            assert!(name.len() > 1, "Xvfb did not start");
+            Some(Self {
+                _server: Ends(server),
+                env: vec![("DISPLAY".into(), name.clone())],
+                name,
+            })
+        }
+
+        /// A window at 100,100 of 800 by 600, which turns green at a click.
+        fn window(&self, pid: u32) -> Arc<Mutex<Got>> {
+            use x11rb::connection::Connection;
+            use x11rb::protocol::xproto::*;
+            use x11rb::protocol::{Event, xproto};
+            use x11rb::wrapper::ConnectionExt as _;
+            let (x, screen) = x11rb::connect(Some(&self.name)).unwrap();
+            let root = x.setup().roots[screen].root;
+            let window = x.generate_id().unwrap();
+            let mask = EventMask::KEY_PRESS | EventMask::BUTTON_PRESS | EventMask::EXPOSURE;
+            let look = CreateWindowAux::new().background_pixel(0).event_mask(mask);
+            let kind = WindowClass::INPUT_OUTPUT;
+            x.create_window(24, window, root, 100, 100, 800, 600, 0, kind, 0, &look)
+                .unwrap();
+            let name = (AtomEnum::WM_NAME, AtomEnum::STRING);
+            x.change_property8(PropMode::REPLACE, window, name.0, name.1, b"Target")
+                .unwrap();
+            let atom = x.intern_atom(false, b"_NET_WM_PID").unwrap().reply();
+            let atom = atom.unwrap().atom;
+            x.change_property32(PropMode::REPLACE, window, atom, AtomEnum::CARDINAL, &[pid])
+                .unwrap();
+            x.map_window(window).unwrap();
+            x.sync().unwrap();
+            let got = std::sync::Arc::new(Mutex::new(Got::default()));
+            let notes = got.clone();
+            std::thread::spawn(move || {
+                while let Ok(event) = x.wait_for_event() {
+                    match event {
+                        Event::KeyPress(e) => {
+                            let map = xproto::get_keyboard_mapping(&x, e.detail, 1).unwrap();
+                            let map = map.reply().unwrap().keysyms;
+                            let column = usize::from(u16::from(e.state) & 1);
+                            let c = match map[column] {
+                                0xff0d => '\n',
+                                sym @ 0xff00.. if sym < 0x0100_0000 => continue,
+                                sym => char::from_u32(sym & 0x00ff_ffff).unwrap(),
+                            };
+                            notes.lock().unwrap().text.push(c);
+                        }
+                        Event::ButtonPress(e) => {
+                            notes
+                                .lock()
+                                .unwrap()
+                                .clicks
+                                .push((e.detail, e.event_x, e.event_y));
+                            let green = ChangeWindowAttributesAux::new().background_pixel(0xc800);
+                            x.change_window_attributes(window, &green).unwrap();
+                            x.clear_area(false, window, 0, 0, 0, 0).unwrap();
+                            x.sync().unwrap();
+                        }
+                        _ => {}
+                    }
+                }
+            });
+            got
+        }
+
+        /// No key is held by anyone.
+        fn all_up(&self) -> bool {
+            use x11rb::protocol::xproto::ConnectionExt;
+            let (x, _) = x11rb::connect(Some(&self.name)).unwrap();
+            let held = x.query_keymap().unwrap().reply().unwrap().keys;
+            held.iter().all(|byte| *byte == 0)
+        }
+    }
+
+    #[test]
+    fn under_x11_a_window_is_clicked_typed_into_and_seen() {
+        let Some(x) = X::start() else {
+            return;
+        };
+        let got = x.window(1);
+        let mut t = Test::start(&x.env, None);
+        let (chat, key) = t.chat();
+        t.switch_on();
+        t.allow(chat);
+        let before = dots(&t.run(&key, "take_picture", json!({})).unwrap());
+        // 1600 dots are too many, so the picture is smaller than the screen.
+        assert_eq!((before.0, before.1), (1500, 843));
+        assert!(!green(dot(&before, 400, 400)));
+        t.run(&key, "click", json!({"x": 400, "y": 400, "count": 2}))
+            .unwrap();
+        wait("the clicks", || {
+            (got.lock().unwrap().clicks.len() == 2).then_some(())
+        });
+        // 400 of 1500 is 427 of 1600, and the window begins at 100.
+        let (button, left, top) = got.lock().unwrap().clicks[0];
+        assert_eq!((button, left, top), (1, 327, 327));
+        wait("the green ground", || {
+            let after = dots(&t.run(&key, "take_picture", json!({})).unwrap());
+            green(dot(&after, 400, 400)).then_some(())
+        });
+        t.run(&key, "type_text", json!({"text": TEXT})).unwrap();
+        wait("the text", || {
+            (got.lock().unwrap().text.chars().count() >= TEXT.chars().count()).then_some(())
+        });
+        assert_eq!(got.lock().unwrap().text, TEXT);
+        t.refused(&key, "click", json!({"x": 1500, "y": 0}), "outside");
+        // The mark is there, and lets clicks through.
+        assert!(!green(dot(&before, 750, 25)) && dot(&before, 750, 25) != [0; 3]);
+        let list = t.run(&key, "list_windows", json!({})).unwrap();
+        let list = list["content"][0]["text"].as_str().unwrap().to_owned();
+        assert!(list.contains("\"title\":\"Target\""), "{list}");
+
+        // A stop in the middle, with the keys let go.
+        got.lock().unwrap().text.clear();
+        let call = t.send(&key, "type_text", json!({"text": "A".repeat(2000)}));
+        wait("some text", || {
+            (got.lock().unwrap().text.len() > 20).then_some(())
+        });
+        t.w.ok("control.stop", json!({}));
+        assert!(t.w.said(call).unwrap_err().contains("has stopped this"));
+        wait("the keys to be let go", || x.all_up().then_some(()));
+        assert!(got.lock().unwrap().text.len() < 2000);
+        t.refused(&key, "list_windows", json!({}), "has stopped this");
+
+        t.allow(chat);
+        t.until("the stop key", |tools| {
+            tools["control"]["stopKey"] == "Ctrl+Alt+Escape"
+        });
+        let _ = t.run(&key, "press_keys", json!({"keys": "ctrl+alt+escape"}));
+        t.until("the end", |tools| tools["control"].is_null());
+        t.refused(&key, "list_windows", json!({}), "has stopped this");
+        wait("the keys to be let go", || x.all_up().then_some(()));
+    }
+
+    #[test]
+    fn under_x11_the_own_window_of_skanda_is_left_alone() {
+        let Some(x) = X::start() else {
+            return;
+        };
+        // The window that asks the user is this process.
+        let got = x.window(std::process::id());
+        let mut t = Test::start(&x.env, None);
+        let (chat, key) = t.chat();
+        t.switch_on();
+        t.allow(chat);
+        t.run(&key, "take_picture", json!({})).unwrap();
+        let own = "Skanda's own window";
+        t.refused(&key, "click", json!({"x": 400, "y": 400}), own);
+        // Typed text goes where the pointer is, as no window has the keyboard.
+        t.run(&key, "move_pointer", json!({"x": 400, "y": 400}))
+            .unwrap();
+        t.refused(&key, "type_text", json!({"text": "y"}), own);
+        let got = got.lock().unwrap();
+        assert!(got.text.is_empty() && got.clicks.is_empty());
+    }
+}

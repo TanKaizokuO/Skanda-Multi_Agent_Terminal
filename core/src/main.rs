@@ -4,6 +4,7 @@ mod agent;
 mod awake;
 mod client;
 mod copy;
+mod desktop;
 mod files;
 mod hub;
 #[cfg(target_os = "linux")]
@@ -74,6 +75,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     let scripts = shell::install_scripts(&data_dir)?;
     let hub = hub::Hub::new(store, scripts, socket)?;
     hub.reopen();
+    hub.look_at_desktop();
     #[cfg(target_os = "linux")]
     load::watch(hub.clone());
     loop {
@@ -86,6 +88,25 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
         }
+    }
+}
+
+/// `core --stop-control [--socket <path>]`, for a key that the user sets up in
+/// the desktop. It tells the running core to end all control by agents.
+fn stop_control(words: Vec<String>) -> ExitCode {
+    let socket = match &words[..] {
+        [] => os::default_socket(),
+        [name, path] if name == "--socket" => path.into(),
+        _ => {
+            eprintln!("usage: core --stop-control [--socket <path>]");
+            return ExitCode::from(2);
+        }
+    };
+    if client::ask(&socket, "control.stop") {
+        ExitCode::SUCCESS
+    } else {
+        eprintln!("core: nothing runs at {}", socket.display());
+        ExitCode::FAILURE
     }
 }
 
@@ -102,6 +123,9 @@ fn main() -> ExitCode {
             let name = words.next().unwrap_or_default();
             agent::place(&name, &words.collect::<Vec<_>>());
             return ExitCode::SUCCESS;
+        }
+        Some("--stop-control") => {
+            return stop_control(words.collect());
         }
         Some("--tools") => {
             tools::serve();

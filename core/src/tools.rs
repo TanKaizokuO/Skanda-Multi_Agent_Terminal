@@ -77,6 +77,18 @@ static BROWSER: Group = Group {
 };
 const PAGE: By = By::Window(Duration::from_secs(15));
 
+/// Carried out in `desktop.rs`, and only where that knows the system. The user
+/// allows it for one chat at a time; see `hub/control.rs`.
+pub static COMPUTER: Group = Group {
+    id: "computer",
+    name: "See and use your desktop",
+    about: "Take pictures of the screen, click and type in any app. The agent can then do \
+            whatever you can do on this computer, and pictures of your screen go to the service \
+            behind it. For one chat at a time and 15 minutes.",
+    off: true,
+    lasts: Some(Duration::from_secs(15 * 60)),
+};
+
 /// Has every trait that `chats` lacks, for the tests of the core.
 static TEST: Group = Group {
     id: "test",
@@ -86,9 +98,9 @@ static TEST: Group = Group {
     lasts: Some(Duration::from_secs(2)),
 };
 
-static GROUPS: [&Group; 4] = [&CHATS, &ORCHESTRATOR, &BROWSER, &TEST];
+static GROUPS: [&Group; 5] = [&CHATS, &ORCHESTRATOR, &BROWSER, &COMPUTER, &TEST];
 
-static TOOLS: [Tool; 14] = [
+static TOOLS: [Tool; 21] = [
     Tool {
         name: "list_chats",
         group: &CHATS,
@@ -238,6 +250,99 @@ static TOOLS: [Tool; 14] = [
         input: || json!({ "type": "object", "properties": {} }),
     },
     Tool {
+        name: "list_windows",
+        group: &COMPUTER,
+        by: By::Core,
+        reads: true,
+        about: "List the screens of the user's desktop and the windows on them: id, title, app and size.",
+        input: || {
+            json!({ "type": "object", "required": [], "properties": {
+            } })
+        },
+    },
+    Tool {
+        name: "take_picture",
+        group: &COMPUTER,
+        by: By::Core,
+        reads: true,
+        about: "Take a picture of a screen, or of the part of it where one window lies. It is made smaller to \
+                1500 dots at most. Coordinates for the other tools are those of the last picture.",
+        input: || {
+            json!({ "type": "object", "required": [], "properties": {
+                "window": { "type": "integer", "description": "An id from list_windows" },
+                "screen": { "type": "string", "description": "A name from list_windows; without it, the one in use" },
+            } })
+        },
+    },
+    Tool {
+        name: "move_pointer",
+        group: &COMPUTER,
+        by: By::Core,
+        reads: false,
+        about: "Move the pointer to a place in the last picture.",
+        input: || {
+            json!({ "type": "object", "required": ["x", "y"], "properties": {
+                "x": dot(),
+                "y": dot(),
+            } })
+        },
+    },
+    Tool {
+        name: "click",
+        group: &COMPUTER,
+        by: By::Core,
+        reads: false,
+        about: "Click at a place in the last picture. Skanda's own window cannot be clicked.",
+        input: || {
+            json!({ "type": "object", "required": ["x", "y"], "properties": {
+                "x": dot(),
+                "y": dot(),
+                "button": { "type": "string", "enum": ["left", "middle", "right"] },
+                "count": { "type": "integer", "minimum": 1, "maximum": 3 },
+            } })
+        },
+    },
+    Tool {
+        name: "scroll",
+        group: &COMPUTER,
+        by: By::Core,
+        reads: false,
+        about: "Turn the wheel at a place in the last picture, in steps. Negative is up or left.",
+        input: || {
+            json!({ "type": "object", "required": ["x", "y"], "properties": {
+                "x": dot(),
+                "y": dot(),
+                "down": { "type": "integer", "minimum": -50, "maximum": 50 },
+                "right": { "type": "integer", "minimum": -50, "maximum": 50 },
+            } })
+        },
+    },
+    Tool {
+        name: "type_text",
+        group: &COMPUTER,
+        by: By::Core,
+        reads: false,
+        about: "Type text into the window that has the keyboard, at most 2000 characters. A new line presses \
+                Enter.",
+        input: || {
+            json!({ "type": "object", "required": ["text"], "properties": {
+                "text": { "type": "string", "maxLength": 2000 },
+            } })
+        },
+    },
+    Tool {
+        name: "press_keys",
+        group: &COMPUTER,
+        by: By::Core,
+        reads: false,
+        about: "Press keys together once, such as enter, ctrl+s or alt+f4.",
+        input: || {
+            json!({ "type": "object", "required": ["keys"], "properties": {
+                "keys": { "type": "string" },
+            } })
+        },
+    },
+    Tool {
         name: "test_window",
         group: &TEST,
         by: By::Window(Duration::from_secs(1)),
@@ -249,6 +354,10 @@ static TOOLS: [Tool; 14] = [
 
 fn element() -> Value {
     json!({ "type": "integer", "description": "Its number in the last browser_read" })
+}
+
+fn dot() -> Value {
+    json!({ "type": "integer", "minimum": 0 })
 }
 
 fn worker() -> Value {
@@ -306,7 +415,17 @@ pub struct Permit {
 
 impl Permit {
     pub fn new(group: &Group, allow: bool, now: i64) -> Self {
-        let lasts = group.lasts.filter(|_| allow);
+        let short = || {
+            let time = std::env::var("CORE_TEST_CONTROL_MS").ok()?;
+            Some(Duration::from_millis(time.parse().ok()?))
+        };
+        // The tests cannot wait as long as a user may have.
+        let short = if cfg!(debug_assertions) && group.id == COMPUTER.id {
+            short()
+        } else {
+            None
+        };
+        let lasts = short.or(group.lasts).filter(|_| allow);
         Self {
             allow,
             until: lasts.map(|d| now + d.as_millis() as i64),

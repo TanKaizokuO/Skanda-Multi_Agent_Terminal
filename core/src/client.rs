@@ -2,7 +2,8 @@
 
 use crate::hub::Hub;
 use crate::os::Conn;
-use crate::proto::{Decoder, Frame};
+use crate::proto::{Decoder, Frame, json_frame};
+use serde_json::json;
 use std::collections::{BTreeSet, VecDeque};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -50,6 +51,8 @@ enum Next {
 
 pub struct Client {
     pub id: u64,
+    /// The process at the other end.
+    pub peer: Option<u32>,
     pub greeted: AtomicBool,
     /// It wants only answers, no events.
     pub quiet: AtomicBool,
@@ -59,9 +62,10 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn new(id: u64, close: Box<dyn Fn() + Send + Sync>) -> Self {
+    pub fn new(id: u64, peer: Option<u32>, close: Box<dyn Fn() + Send + Sync>) -> Self {
         Self {
             id,
+            peer,
             greeted: AtomicBool::new(false),
             quiet: AtomicBool::new(false),
             queue: Mutex::default(),
@@ -201,7 +205,7 @@ fn read_loop(hub: &Arc<Hub>, client: &Arc<Client>, mut from: Box<dyn Read + Send
 }
 
 pub fn serve(hub: &Arc<Hub>, conn: Conn) {
-    let client = hub.add_client(conn.close);
+    let client = hub.add_client(conn.peer, conn.close);
     let (writing_hub, writing) = (hub.clone(), client.clone());
     let write = conn.write;
     thread::spawn(move || write_loop(&writing_hub, &writing, write));
@@ -214,13 +218,34 @@ pub fn serve(hub: &Arc<Hub>, conn: Conn) {
     });
 }
 
+/// Sends one request without parameters to a running core. `true` once it is done.
+pub fn ask(socket: &std::path::Path, method: &str) -> bool {
+    let Ok(core) = crate::os::connect(socket) else {
+        return false;
+    };
+    let mut core = core;
+    let hello = json!({ "id": 0, "method": "hello", "params": { "protocol": 1, "events": false } });
+    let request = json!({ "id": 1, "method": method, "params": {} });
+    for message in [hello, request] {
+        if core.write_all(&json_frame(&message)).is_err() {
+            return false;
+        }
+    }
+    while let Some(answer) = crate::agent::read_message(&mut core) {
+        if answer["id"] == 1 {
+            return answer.get("result").is_some();
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn overflow_drops_one_stream_and_asks_for_a_replay() {
-        let client = Client::new(1, Box::new(|| {}));
+        let client = Client::new(1, None, Box::new(|| {}));
         client.push_control(vec![1]);
         client.push_output(2, Arc::new(vec![2; 10]));
         for _ in 0..OUTPUT_LIMIT / (1 << 20) + 2 {

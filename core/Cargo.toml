@@ -14,6 +14,14 @@ serde_json = "1"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# Control of the desktop (`src/desktop.rs`). All of it is Rust: no system library is needed.
+[target.'cfg(target_os = "linux")'.dependencies]
+png = "0.18"
+wayland-client = "0.31"
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+x11rb = { version = "0.13", features = ["randr", "shape", "xtest"] }
+
 [target.'cfg(windows)'.dependencies]
 interprocess = "2.4"
 widestring = "1"

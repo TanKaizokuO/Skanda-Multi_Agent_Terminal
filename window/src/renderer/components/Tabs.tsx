@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Chat } from '../../shared/protocol'
-import { accountItems, closeChat, folderItems, moveChat, newTab, paneItems, plusMenu, select, splitItems, terminals } from '../actions'
+import { accountItems, actionItems, closeChat, folderItems, moveChat, newTab, paneItems, plusMenu, select, splitItems, terminals } from '../actions'
 import { mates, numbers, shownIn } from '../groups'
 import { useKey } from '../keys'
 import { chatPane, has } from '../layout'
@@ -78,6 +78,7 @@ function Tab({ chat, at, tabs, selected, shown, number }: { chat: Chat; at: numb
               ...splitItems(chat),
               ...folderItems(chat.cwd),
               ...accountItems(chat),
+              ...actionItems(chat),
               { label: 'Close chat', run: () => void closeChat(chat.id) },
             ],
           },
