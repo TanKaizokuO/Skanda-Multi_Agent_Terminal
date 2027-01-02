@@ -34,6 +34,9 @@ export type HistoryItem = {
 /** A folder that the user has put into another one, to have both as one. */
 export type Join = { path: string; into: string }
 
+/** When the core keeps the computer from sleeping, and why it could not. */
+export type Awake = { mode: 'never' | 'working' | 'always'; problem: string | null }
+
 /** Tools that agents may use: the groups, the chats that wait for the user's word, and the words given. */
 export type Tools = {
   groups: { id: string; name: string; about: string; on: boolean }[]
@@ -46,8 +49,8 @@ export type ToolCall = { call: number; chat: number; group: string; tool: string
 /** What a tool gives back, as in MCP. `data` is base64. */
 export type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
 
-/** `joined` and `tools` are missing from a core older than them, which may still be running. */
-export type State = { mainFolder: string | null; pinned: string[]; joined?: Join[]; chats: Chat[]; home: string; tools?: Tools }
+/** `joined`, `awake` and `tools` are missing from a core older than them, which may still be running. */
+export type State = { mainFolder: string | null; pinned: string[]; joined?: Join[]; chats: Chat[]; home: string; awake?: Awake; tools?: Tools }
 
 export type CoreEvent =
   | { event: 'chat.updated'; data: { chat: Chat } }
@@ -55,6 +58,7 @@ export type CoreEvent =
   | { event: 'pinned.updated'; data: { pinned: string[] } }
   | { event: 'joined.updated'; data: { joined: Join[] } }
   | { event: 'history.changed'; data: Record<string, never> }
+  | { event: 'awake.updated'; data: { awake: Awake } }
   | { event: 'tools.updated'; data: { tools: Tools } }
   | { event: 'tool.call'; data: ToolCall }
 
@@ -62,6 +66,7 @@ export type CoreEvent =
 export type Requests = {
   'state.get': [Record<string, never>, State]
   'settings.setMainFolder': [{ path: string }, State]
+  'settings.setAwake': [{ mode: Awake['mode'] }, { awake: Awake }]
   'chat.create': [{ folder?: string; cols: number; rows: number }, Chat]
   'folder.open': [{ path: string; cols: number; rows: number }, Chat]
   'chat.attach': [{ chat: number; cols: number; rows: number }, { chat: number }]

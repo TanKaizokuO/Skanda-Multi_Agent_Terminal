@@ -22,7 +22,8 @@ type Chat = { id: number; order: number /* place in the list; the id until moved
   load: number | null /* percent of the whole processor, while heavy and steady */; createdAt: number; lastUsedAt: number }
 type HistoryItem = { key: string; title: string; folder: string; agent: string | null; closedAt: number; outside: boolean }
 type Join = { path: string; into: string } /* `path` is shown as part of `into`; never more than one deep */
-type State = { mainFolder: string | null; pinned: string[]; joined: Join[]; chats: Chat[]; home: string; tools: Tools }
+type Awake = { mode: 'never' | 'working' | 'always'; problem: string | null /* why it could not be done */ }
+type State = { mainFolder: string | null; pinned: string[]; joined: Join[]; chats: Chat[]; home: string; awake: Awake; tools: Tools }
 type Tools = { groups: { id: string; name: string; about: string; on: boolean }[]
   asks: { chat: number; group: string }[] /* wait for the user */
   answers: { chat: number; group: string; allow: boolean }[] }
@@ -35,6 +36,7 @@ Paths are absolute. Times are Unix milliseconds.
 | `hello` | `{protocol: 1, events?}` | `{protocol, version}`; must be first. With `events: false` no events are sent to this client |
 | `state.get` | | `State` |
 | `settings.setMainFolder` | `{path}` | `State` |
+| `settings.setAwake` | `{mode}` | `{awake}`; also tries again after a `problem` |
 | `chat.create` | `{folder?, cols, rows}` | `Chat`; default is the main folder, always a new shell |
 | `folder.open` | `{path, cols, rows}` | `Chat`; reuses an untouched shell there |
 | `chat.attach` | `{chat, cols, rows}` | `{chat}`, then one kind 1 frame with the replay, which never holds an OSC 52, then live output |
@@ -74,6 +76,8 @@ The shell integration starts Claude Code with `--settings <data folder>/shell/cl
 
 `load` counts everything started in the chat, also programs that run on after whoever started them has ended. It is set after 30 s above 25%, in steps of 5, looked at every 5 s, and `null` again after two looks below. Linux only; elsewhere it is always `null`.
 
+`awake.mode` is when the core keeps the computer from sleeping, also with no window. `working` holds while the `status` of any chat is `working`; `needs_you` does not count. Linux runs `systemd-inhibit --what=idle:sleep`, macOS `caffeinate -i`, Windows `SetThreadExecutionState`; the lock ends with the core, also one that is killed. When it cannot be taken or is lost, `awake.problem` says why and nothing tries again until `settings.setAwake`. A core older than `awake` sends none.
+
 `history.open` of a chat with an `agent` types the command that brings its conversation back. At its start the core opens every used chat of the last run again, and does the same for agents that were running.
 
 ### Tools
@@ -92,6 +96,6 @@ Some tools the core carries out. Any other goes to one window that offers the gr
 `SKANDA_CHAT` says which chat asks, but any program of the same user can claim it, or connect to the socket and answer in the user's place. The question protects against an agent that does more than the user wants, not against the user's own programs.
 
 ## Events
-`chat.updated {chat: Chat}`, `chat.removed {chat: id}`, `pinned.updated {pinned}`, `joined.updated {joined}`, `history.changed {}`, `tools.updated {tools: Tools}`. `tool.call` goes only to the window that has to carry it out.
+`chat.updated {chat: Chat}`, `chat.removed {chat: id}`, `pinned.updated {pinned}`, `joined.updated {joined}`, `awake.updated {awake}`, `history.changed {}`, `tools.updated {tools: Tools}`. `tool.call` goes only to the window that has to carry it out.
 
 Several windows may connect. Events go to all; output goes only to attached ones. A slow window must never block a shell or another window.

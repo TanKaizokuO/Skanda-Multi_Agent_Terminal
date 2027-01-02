@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { chooseMainFolder, closeOverlays, setFontSize, setNotifications, setProgramsCopy, setTheme } from '../actions'
+import type { Awake } from '../../shared/protocol'
+import { chooseMainFolder, closeOverlays, setAwake, setFontSize, setNotifications, setProgramsCopy, setTheme } from '../actions'
 import { ACTIONS, FIXED, keyLabel, mac, setKey, type Action } from '../keys'
 import { tilde } from '../paths'
 import { useView } from '../store'
@@ -12,6 +13,12 @@ const THEMES = [
   ['system', 'System'],
   ['light', 'Light'],
   ['dark', 'Dark'],
+] as const
+
+const AWAKE = [
+  ['never', 'Never'],
+  ['working', 'While agents work'],
+  ['always', 'Always'],
 ] as const
 
 export function Settings() {
@@ -69,6 +76,19 @@ export function Settings() {
           </span>
           <button type="button" role="switch" className="switch" aria-label="Notifications" aria-checked={notifications} onClick={() => setNotifications(!notifications)} />
         </div>
+        <div className="set stack">
+          <span>
+            Keep the computer awake
+            <small>{awakeNote(core.awake)}</small>
+          </span>
+          <span className="picks" role="group" aria-label="Keep the computer awake">
+            {AWAKE.map(([id, name]) => (
+              <button type="button" className="btn" key={id} disabled={!core.awake} aria-pressed={core.awake?.mode === id} onClick={() => void setAwake(id)}>
+                {name}
+              </button>
+            ))}
+          </span>
+        </div>
         <div className="set">
           <span>
             Copying by programs
@@ -90,6 +110,12 @@ export function Settings() {
       </div>
     </Scrim>
   )
+}
+
+function awakeNote(awake: Awake | undefined): string {
+  if (!awake) return 'An older Skanda still runs in the background. Restart the computer to use this.'
+  if (awake.problem) return `This did not work: ${awake.problem}.`
+  return 'A closed lid still sleeps. With swayidle on Linux, the screen then stays on and unlocked'
 }
 
 /** A key with a letter of the user's choice. The keys held with it stay, so that no shell key is ever taken. */

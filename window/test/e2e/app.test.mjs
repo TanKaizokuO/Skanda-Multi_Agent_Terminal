@@ -450,6 +450,25 @@ test('Settings: the main folder, notifications and the letters of the keys', asy
   await page.keyboard.press('Escape')
 })
 
+test('Settings: keeping the computer awake, and saying once when it cannot', async () => {
+  await page.keyboard.press('Control+,')
+  const pick = (name) => page.getByRole('group', { name: 'Keep the computer awake' }).getByRole('button', { name })
+  await page.getByRole('button', { name: 'Never', pressed: true }).waitFor()
+  await pick('While agents work').click()
+  await waitFor(async () => (await core.request('state.get')).awake.mode === 'working', 'the choice')
+  await page.getByRole('button', { name: 'While agents work', pressed: true }).waitFor()
+  await core.request('test.awake', { problem: 'systemd-inhibit was not found' })
+  await page.locator('.toast', { hasText: 'Skanda cannot keep the computer awake: systemd-inhibit was not found.' }).waitFor()
+  await page.getByText('This did not work: systemd-inhibit was not found.').waitFor()
+  await page.locator('.toast').waitFor({ state: 'detached' })
+  await core.request('test.awake', { problem: 'systemd-inhibit stopped' })
+  await page.getByText('This did not work: systemd-inhibit stopped.').waitFor()
+  assert.equal(await page.locator('.toast').count(), 0)
+  await pick('Never').click()
+  await page.getByRole('button', { name: 'Never', pressed: true }).waitFor()
+  await page.keyboard.press('Escape')
+})
+
 test('a folder is copied or opened from the right click menu', async () => {
   await page.locator('#topline .tab.sel').click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Copy path' }).click()

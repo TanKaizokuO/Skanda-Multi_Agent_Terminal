@@ -3,6 +3,7 @@
 mod calls;
 
 use crate::agent::{self, Agent, Status};
+use crate::awake::{Awake, Mode};
 use crate::client::Client;
 use crate::copy::{self, Copy, Kept};
 use crate::proto::{Error, event, json_frame, output_frame};
@@ -144,6 +145,7 @@ struct State {
     main_folder: Option<String>,
     pinned: Vec<String>,
     joined: Vec<Join>,
+    awake: Awake,
     home: String,
     hostname: String,
     scripts: PathBuf,
@@ -252,7 +254,8 @@ impl State {
         let chats: Vec<Info> = self.chats.iter().map(|(&id, c)| c.info(id)).collect();
         json!({
             "mainFolder": self.main_folder, "pinned": self.pinned, "joined": self.joined,
-            "chats": chats, "home": self.home, "tools": self.tools_view(),
+            "chats": chats, "home": self.home, "awake": self.awake.view(),
+            "tools": self.tools_view(),
         })
     }
 
@@ -320,6 +323,15 @@ impl State {
         for update in &updates {
             self.broadcast(update);
         }
+        // Every change of what an agent does comes by here.
+        let running = self.chats.values().filter(|c| !c.exited);
+        let agents = running.filter_map(|c| c.agent.as_ref().map(|a| a.status));
+        self.awake.follow(&self.hub, agents);
+    }
+
+    fn awake_changed(&mut self) {
+        let data = json!({ "awake": self.awake.view() });
+        self.events.push(event("awake.updated", data));
     }
 
     fn save(&mut self, id: u32) {
@@ -626,6 +638,14 @@ impl State {
                 self.relist();
                 Ok(self.view())
             }
+            "settings.setAwake" => {
+                let mode = Mode::named(text(p, "mode")?)
+                    .ok_or_else(|| Error::invalid("mode must be never, working or always"))?;
+                self.store.set_awake(mode.name())?;
+                self.awake.choose(&self.hub, mode);
+                self.awake_changed();
+                Ok(json!({ "awake": self.awake.view() }))
+            }
             "chat.create" => {
                 let folder = if p["folder"].is_null() {
                     self.main_folder
@@ -846,6 +866,12 @@ impl Hub {
             main_folder: store.main_folder()?,
             pinned: store.pins()?,
             joined: store.joined()?,
+            awake: Awake::new(
+                store
+                    .awake()?
+                    .and_then(|name| Mode::named(&name))
+                    .unwrap_or_default(),
+            ),
             store,
             chats: BTreeMap::new(),
             clients: BTreeMap::new(),
@@ -893,6 +919,16 @@ impl Hub {
                 complain(state.store.close_chat(&key, now()));
             }
         }
+        // "Always" holds from the start, with nothing else going on.
+        state.publish();
+    }
+
+    /// The computer could not be kept awake. See `awake.rs`.
+    pub fn awake_failed(&self, problem: String) {
+        let mut state = self.lock();
+        state.awake.failed(problem);
+        state.awake_changed();
+        state.publish();
     }
 
     /// Where an agent that is about to start has to work: in the copy its chat

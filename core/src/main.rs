@@ -1,6 +1,7 @@
 //! `core`: owns the shells and keeps them alive while no window is open.
 
 mod agent;
+mod awake;
 mod client;
 mod copy;
 mod hub;

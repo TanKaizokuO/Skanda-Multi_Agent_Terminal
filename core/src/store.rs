@@ -143,6 +143,23 @@ impl Store {
         Ok(())
     }
 
+    /// When the computer is kept from sleeping, by name.
+    pub fn awake(&self) -> Result<Option<String>> {
+        self.db
+            .query_row("SELECT value FROM settings WHERE name = 'awake'", [], |r| {
+                r.get(0)
+            })
+            .optional()
+    }
+
+    pub fn set_awake(&self, mode: &str) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO settings VALUES ('awake', ?1)",
+            [mode],
+        )?;
+        Ok(())
+    }
+
     pub fn pins(&self) -> Result<Vec<String>> {
         let mut q = self.db.prepare("SELECT path FROM pins ORDER BY position")?;
         q.query_map([], |r| r.get(0))?.collect()

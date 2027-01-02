@@ -19,6 +19,10 @@ to it over a local socket (a named pipe on Windows), see `../docs/PROTOCOL.md`.
 pass must be yours and 0700. zsh, bash and PowerShell report their folder and
 commands; cmd its folder only. No profile file is changed.
 
+Keeping the computer awake (`src/awake.rs`) runs `systemd-inhibit` or
+`caffeinate`; `CORE_AWAKE=<program>` runs another one in its place, which the
+tests do.
+
 ## Tools for agents
 
 `core --tools` is an MCP server over standard input and output, which passes
