@@ -1,4 +1,4 @@
-import { closeChat, goToWeb, keepChanges, toggleFiles, toggleSidebar } from '../actions'
+import { changeView, closeChat, goToWeb, hasViews, isTalk, keepChanges, toggleFiles, toggleSidebar, viewName } from '../actions'
 import { useKey } from '../keys'
 import { baseName, tilde } from '../paths'
 import { set, useView } from '../store'
@@ -15,6 +15,7 @@ export function TopLine() {
   const sideKey = useKey('sidebar')
   const filesKey = useKey('files')
   const webKey = useKey('web')
+  const viewKey = useKey('view')
   const files = useView((v) => v.filesOpen)
   const copy = chat?.copy
   const state = chat?.status === 'needs_you' ? 'needs' : copy?.ready ? 'ready' : ''
@@ -65,6 +66,12 @@ export function TopLine() {
                 Keep changes
               </button>
             </span>
+          )}
+          {hasViews(chat) && (
+            <button type="button" className="viewtag" title={`${isTalk(chat) ? 'Go back to the terminal of this chat' : 'Show this chat as a conversation'} (${viewKey})`} onClick={() => changeView(chat)}>
+              <Icon name={isTalk(chat) ? 'chat' : 'words'} />
+              {viewName(isTalk(chat) ? 'terminal' : 'talk')}
+            </button>
           )}
           <button type="button" className="iconbtn webbtn" title={`Web page (${webKey})`} aria-label="Web page" onClick={goToWeb}>
             <Icon name="web" />

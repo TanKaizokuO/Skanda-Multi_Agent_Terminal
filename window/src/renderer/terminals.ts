@@ -225,6 +225,7 @@ export class Terminals {
     else {
       for (const { element } of this.pool) element.hidden = true
       this.current = null
+      this.focus()
     }
   }
 

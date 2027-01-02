@@ -209,6 +209,8 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 .copytag { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--edge2); border-radius: 20px; padding: 2px 11px 2px 9px; font-size: 12.5px; font-weight: 500; color: var(--muted); flex: none; }
 .acct { flex: none; max-width: 180px; overflow: hidden; text-overflow: ellipsis; border: 1px solid var(--edge2); border-radius: 20px; padding: 2px 11px; font-size: 12.5px; font-weight: 500; color: var(--muted); }
 .copytag:hover, .copytag[aria-expanded='true'] { background: var(--press); color: var(--text); }
+.viewtag { display: inline-flex; align-items: center; gap: 6px; flex: none; margin-left: auto; padding: 2px 9px; border-radius: 20px; font-size: 12.5px; font-weight: 500; color: var(--muted); }
+.viewtag:hover { background: var(--press); color: var(--text); }
 .copytag .ic svg { width: 12px; height: 12px; }
 .note { color: var(--quiet); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 0; }
 .review { margin-left: auto; display: flex; align-items: center; gap: 8px; flex: none; animation: arrive .2s var(--ease); }
@@ -243,6 +245,63 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 .term.dropping { border-radius: 8px; outline: 1.5px solid var(--amber-fill); outline-offset: 2px; }
 .term .xterm { height: 100%; }
 .term .xterm .xterm-viewport { background: transparent !important; overflow: hidden; }
+/* ---------- a conversation in the place of a terminal ---------- */
+.talk { position: absolute; display: flex; flex-direction: column; min-width: 0; overflow: hidden; background: var(--pane); font-size: var(--size); line-height: 1.55; }
+.talk.paned { padding-top: 30px; }
+.talk.dropping { outline: 1.5px solid var(--amber-fill); outline-offset: -3px; border-radius: 8px; }
+/* Where the user is hangs on a line in Talk.tsx, and the browser must not do the same. */
+.lines { flex: 1; min-height: 0; overflow: hidden auto; overflow-anchor: none; outline: none; user-select: text; }
+.lines:focus-visible { box-shadow: inset 0 0 0 1.5px var(--edge2); }
+.line { padding: 5px 20px; unicode-bidi: isolate; overflow-wrap: anywhere; }
+.line > * { max-width: 820px; }
+.line.found { box-shadow: inset 3px 0 0 var(--c-yellow); background: var(--hover); }
+.line.user { padding-block: 12px 7px; }
+.line .said { width: fit-content; padding: 7px 13px; border-radius: 11px; background: var(--on); border: 1px solid var(--edge); white-space: pre-wrap; }
+.line .rendered { flex: none; overflow: visible; padding: 0; line-height: inherit; unicode-bidi: isolate; }
+.line .rendered > :last-child { margin-bottom: 0; }
+.line .quiet { margin: 0; color: var(--quiet); font-size: .9em; }
+.cut { margin: 5px 0 0; color: var(--sand); font-size: .92em; }
+.fold { display: flex; align-items: center; gap: 7px; width: 100%; padding: 2px 7px 2px 3px; border-radius: 7px; color: var(--faint); font-size: .92em; white-space: nowrap; }
+.fold:hover { background: var(--hover); color: var(--text); }
+.fold .arrow { display: inline-flex; flex: none; color: var(--quiet); transition: transform .12s var(--ease); }
+.fold[aria-expanded='true'] .arrow { transform: rotate(90deg); }
+.fold b { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; font-weight: 600; unicode-bidi: isolate; }
+.fold .about { min-width: 0; overflow: hidden; text-overflow: ellipsis; font: .95em var(--mono); color: var(--quiet); unicode-bidi: isolate; }
+.fold .word { flex: none; margin-left: auto; color: var(--quiet); font-size: .92em; }
+.fold .mark { margin-left: auto; }
+.fold .word.failed { color: var(--clay); }
+.line .opened { max-width: 796px; margin: 3px 0 6px 10px; padding-left: 14px; border-left: 1px solid var(--edge2); font-size: .92em; }
+.opened p { margin: 4px 0; }
+.opened .thought { color: var(--muted); white-space: pre-wrap; }
+.talk pre[tabindex] { margin: 5px 0; padding: 8px 11px; max-height: 340px; overflow: auto; border-radius: 8px; background: var(--well); border: 1px solid var(--edge); font: .92em/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; unicode-bidi: isolate; }
+.request { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 130px; max-height: 65%; margin: 6px 14px 0; padding: 11px 13px; border: 1px solid var(--amber-fill); border-radius: 12px; background: var(--raise); }
+.request h2 { flex: none; display: flex; align-items: center; gap: 8px; margin: 0; font-size: 1em; font-weight: 500; overflow-wrap: anywhere; }
+.request .after { margin-left: auto; flex: none; color: var(--quiet); font-size: .88em; }
+.request .asked { min-height: 0; overflow: auto; }
+.request .asked pre { max-height: none; }
+.request .cut { flex: none; font-weight: 600; }
+.request fieldset { margin: 9px 0 0; padding: 0; border: 0; min-width: 0; overflow-wrap: anywhere; }
+.request legend { padding: 0; margin-bottom: 4px; font-weight: 600; }
+.request label { display: flex; align-items: baseline; gap: 9px; padding: 4px 8px; border-radius: 7px; cursor: pointer; }
+.request label:hover { background: var(--hover); }
+.request label input { flex: none; margin: 0; accent-color: var(--key); position: relative; top: 1px; }
+.request small { display: block; color: var(--quiet); font-size: .9em; }
+.talk .own, .say { border: 1px solid var(--edge2); border-radius: 8px; background: var(--well); color: var(--text); font: inherit; }
+.talk .own { min-width: 0; padding: 4px 10px; }
+.request fieldset .own { width: 100%; margin-top: 4px; }
+.talk .own::placeholder, .say::placeholder { color: var(--quiet); }
+.request .acts { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 9px; }
+.request .acts .own { flex: 1 1 180px; }
+.talk .btn { flex: none; font-size: 13px; }
+.talk .btn:disabled { opacity: .45; pointer-events: none; }
+.talkstate { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 6px 20px 0; color: var(--muted); font-size: .92em; }
+.talkstate span:first-child:not(.mark) { margin-right: auto; }
+/* One that opens at once needs no words. */
+.talkstate.starting { animation: appear .2s .3s both; }
+@keyframes appear { from { opacity: 0; } }
+.field { flex: none; display: flex; align-items: flex-end; gap: 8px; padding: 9px 14px 13px; }
+.say { flex: 1; min-width: 0; field-sizing: content; max-height: 30vh; padding: 6px 12px; resize: none; line-height: 1.5; }
+.field .btn { display: inline-flex; align-items: center; gap: 5px; height: calc(1.5 * var(--size) + 14px); padding-block: 0; }
 /* ---------- several panes: each has its name above it, and the one with the keyboard is the brighter one ---------- */
 .pane { position: absolute; pointer-events: none; }
 .pane.beside { border-left: 1px solid var(--edge2); }
@@ -332,6 +391,8 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 .pop dt { color: var(--faint); }
 .pop dd { margin: 0; overflow-wrap: anywhere; font: 12px/1.65 var(--mono); }
 .toasts { position: absolute; right: 20px; bottom: 20px; z-index: 30; max-width: 380px; }
+/* The buttons of a conversation are at the bottom. */
+body:has(.talk) .toasts { bottom: auto; top: 100px; }
 .toast { padding: 10px 14px; border-radius: 12px; animation: pop-in .18s var(--ease); }
 
 /* ---------- settings ---------- */
@@ -441,7 +502,7 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 #files .none, .filebody > .none { margin: 0; padding: 8px 14px; color: var(--quiet); font-size: 12.5px; line-height: 1.5; }
 .unsaved { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--muted); }
 #topline .webbtn { margin-left: auto; }
-#topline .review ~ .webbtn { margin-left: 0; }
+#topline .review ~ .webbtn, #topline .review ~ .viewtag, #topline .viewtag ~ .webbtn { margin-left: 0; }
 #topline .filesbtn { margin-left: -6px; }
 #topline .filesbtn[aria-pressed='true'] { background: var(--press); color: var(--text); }
 

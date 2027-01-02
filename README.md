@@ -103,6 +103,9 @@ terminal. The Kitty protocol is not supported.
 Give the terminals another look under *Settings*: pick colours for light and for dark, import a Ghostty or Warp theme,
 and set any monospace font of your computer.
 
+Prefer to read rather than watch a terminal? Press *Conversation* above a chat with Claude Code to see its messages as
+formatted text and answer its requests with buttons. *Terminal* takes you back to the same conversation.
+
 Save the commands and prompts you type often under *Settings*, for every folder or for one. Type their name in the quick
 switcher: <kbd>Enter</kbd> puts one into the chat on screen, <kbd>Shift</kbd> <kbd>Enter</kbd> into a new chat. A
 right-click on a + button lists them too. One set to run at once is run at a shell prompt or sent to an agent; anywhere

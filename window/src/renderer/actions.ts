@@ -1,11 +1,12 @@
 /** Everything the user can do, and what the window does with what the core says. */
 import type { AppEvent, Connection, PageAction, Theme } from '../shared/bridge'
-import type { Action, AgentId, Awake, Chat, HistoryItem, Join, Method, Quick, Requests, State } from '../shared/protocol'
+import type { Action, AgentId, Awake, Chat, ChatView, HistoryItem, Join, Method, Quick, Requests, State } from '../shared/protocol'
 import { mates, moved, neighbour, partOf, recent, reordered, shownIn } from './groups'
 import { alone, boxes, boxOf, browserPane, chatPane, close, filePane, has, kept, living, MOST, nudge, panes, put, resize, same, split, toward, type Layout, type Pane, type Side } from './layout'
 import { cleanPaste, pastedLines, quotePath } from './paste'
 import { baseName } from './paths'
 import { get, set, type MenuItem } from './store'
+import { draftOf, goTo, heard, holds, leave, leaveAll, matches, nextMatch, setDraft, talkOf } from './talks'
 import type { Palette } from './theme'
 import { freeName, IMPORTED_MAX, parseTheme, ThemeError, type Choice } from './themes'
 import { Terminals } from './terminals'
@@ -34,8 +35,8 @@ export const terminals = new Terminals(call, (url) => app.openLink(url), (text) 
   const { find } = get()
   if (find && (find.at !== at || find.count !== count)) set({ find: { ...find, at, count } })
 }, dropFiles, copyFromProgram, entered)
-// The keyboard of a file or a web page stays with it, also after a menu or a dialog.
-terminals.elsewhere = () => focusFile() || focusPage()
+// The keyboard of a file, a web page or a conversation stays with it, also after a menu or a dialog.
+terminals.elsewhere = () => focusFile() || focusPage() || focusTalk()
 
 export const chatById = (id: number | null): Chat | undefined => get().core?.chats.find((c) => c.id === id)
 
@@ -81,8 +82,18 @@ function sizeIn(folder: string) {
 const places = (layout: Layout) =>
   boxes(layout.tree).flatMap(({ pane, box }) => {
     const chat = chatIn(pane)
-    return chat ? [{ chat: chat.id, box }] : []
+    return chat && !isTalk(chat) ? [{ chat: chat.id, box }] : []
   })
+
+/** Shown as a conversation, so that no terminal belongs on screen for it. */
+export const isTalk = (chat: Chat | undefined): boolean => chat?.view === 'talk'
+
+/** Puts the terminals of what is on screen in their places. */
+function showTerminals(): void {
+  const { current } = get()
+  const layout = onScreen()
+  terminals.show(layout ? places(layout) : [], isTalk(chatById(current)) ? null : current)
+}
 
 /** Chats the core has removed, so that a late answer cannot bring one back. */
 const removed = new Set<number>()
@@ -93,6 +104,10 @@ function upsert(chat: Chat): void {
   const at = core.chats.findIndex((c) => c.id === chat.id)
   const chats = at < 0 ? [...core.chats, chat] : core.chats.with(at, chat)
   set({ core: { ...core, chats } })
+  if (at < 0 || isTalk(core.chats[at]) === isTalk(chat)) return
+  if (!isTalk(chat)) leave(chat.id)
+  if (chat.id === get().current && get().find) set({ find: null })
+  if (onScreen() && has(onScreen()!, chatPane(chat.key))) showTerminals()
 }
 
 /** Tells the core once the user looks at a chat whose agent has finished. */
@@ -126,13 +141,14 @@ export function select(id: number | null): void {
 
 /** Puts a chat on screen, in the layout it has by now. */
 function go(id: number | null): void {
+  const { current: before, find: searched } = get()
+  if (searched && before !== null) goTo(before, null)
   if (id !== null) shown = [id, ...shown.filter((s) => s !== id)]
-  if (id !== get().current) set({ current: id, details: false })
+  if (id !== before) set({ current: id, details: false })
   set({ menu: null, dialog: null, find: null })
   terminals.endFind()
   settle()
-  const layout = onScreen()
-  terminals.show(layout ? places(layout) : [], id)
+  showTerminals()
   seen()
   void loadHistory()
 }
@@ -205,10 +221,10 @@ export function giveKeyboard(pane: Pane): void {
 }
 
 /**
- * A terminal got the keyboard. With `again` it had it last of all terminals: then no other chat is chosen, as that
+ * A terminal or a conversation got the keyboard. With `again` it had it last of all terminals: then no other chat is chosen, as that
  * also happens while the app moves to another one.
  */
-function entered(id: number, again?: boolean): void {
+export function entered(id: number, again?: boolean): void {
   const chat = chatById(id)
   if (id !== get().current) {
     if (!again) select(id)
@@ -298,6 +314,7 @@ function connection(next: Connection): void {
     leaving = false
     // Chat ids start again with the next core, so nothing of these can be kept.
     terminals.clear()
+    leaveAll()
     removed.clear()
     shown = []
     set({ find: null, current: null, dialog: null, menu: null, details: false, renaming: null })
@@ -329,6 +346,7 @@ function onEvent(event: AppEvent): void {
       // When the core is told to stop, its chats go too, and its next start brings them back to their panes.
       set({ core: left, ...(leaving ? {} : { layouts: living(get().layouts, keys(left)) }) })
       terminals.remove(id)
+      leave(id)
       const { dialog, renaming } = get()
       if (dialog && 'chat' in dialog && dialog.chat === id) set({ dialog: null })
       if (renaming?.chat === id) set({ renaming: null })
@@ -350,6 +368,12 @@ function onEvent(event: AppEvent): void {
       break
     case 'tools.updated':
       if (core) set({ core: { ...core, tools: event.data.tools } })
+      break
+    case 'talk.item':
+    case 'talk.text':
+    case 'talk.state':
+    case 'talk.reset':
+      heard(event)
       break
     case 'control.acted':
       set({ acted: get().acted + 1 })
@@ -594,13 +618,23 @@ export function openFind(): void {
 
 /** `by` is 0 while typing, -1 for the match before and 1 for the one after. */
 export function find(query: string, by: -1 | 0 | 1): void {
-  const state = get().find
+  const { find: state, current } = get()
+  if (current !== null && isTalk(chatById(current))) {
+    const { items, found } = talkOf(current)
+    const all = matches(items, query)
+    const n = nextMatch(all, found?.n ?? null, by)
+    goTo(current, n)
+    if (state) set({ find: { ...state, query, at: n === null ? 0 : all.indexOf(n) + 1, count: all.length } })
+    return
+  }
   if (state) set({ find: { ...state, query, ...(query ? {} : { at: 0, count: 0 }) } })
   terminals.find(query, by)
 }
 
 export function closeFind(): void {
+  const { current } = get()
   set({ find: null })
+  if (current !== null) goTo(current, null)
   terminals.endFind()
   terminals.focus()
 }
@@ -789,7 +823,9 @@ export function answerClose(answer: 'keep' | 'stop'): void {
   app.closeAnswer(answer)
 }
 
-export function paste(text: string, chat = terminals.activeChat): void {
+/** Into the terminal with the keyboard, or the message field of a conversation, unless a chat is named. */
+export function paste(text: string, chat = isTalk(chatById(get().current)) ? get().current : terminals.activeChat): void {
+  if (chat !== null && isTalk(chatById(chat))) return write(chat, text)
   const term = chat === null ? null : terminals.terminal(chat)
   const clean = cleanPaste(text)
   if (!term || chat === null || !clean) return
@@ -814,13 +850,14 @@ export function dropFiles(files: File[]): void {
 
 export function confirmPaste(text: string, chat: number): void {
   closeOverlays()
-  if (terminals.activeChat === chat) terminals.active?.paste(text)
+  if (isTalk(chatById(chat))) write(chat, text)
+  else if (terminals.activeChat === chat) terminals.active?.paste(text)
 }
 
 export const pasteClipboard = (): void => void app.readClipboard().then((text) => paste(text))
 
 export function copySelection(): void {
-  const text = terminals.selection()
+  const text = isTalk(chatById(get().current)) ? selected() : terminals.selection()
   if (text) app.writeClipboard(text)
 }
 
@@ -877,12 +914,14 @@ export function moveQuick(id: number, by: -1 | 1): void {
 
 /** Puts an entry into the chat on screen. The core decides whether Enter follows it. */
 export async function runQuick(entry: Quick): Promise<void> {
-  const chat = terminals.activeChat
+  const chat = get().current
   if (chat === null) return newWithQuick(entry, get().core?.mainFolder ?? null)
   const reply = await app.request('quick.run', { id: entry.id, chat })
+  // One that is not to run at once: the message field is in this window.
+  if (!reply.ok && reply.code === 'talk') return write(chat, entry.text)
   // The program takes no marked pastes: asked about, as a pasted text is.
   if (!reply.ok && reply.code === 'unmarked') return askToPaste(entry.text, chat)
-  if (!reply.ok && reply.code !== 'disconnected') toast(sentence(reply.message))
+  if (!reply.ok && reply.code !== 'disconnected') toast(talkTrouble(chat, reply))
   terminals.focus()
 }
 
@@ -1061,9 +1100,9 @@ function picked(page: string, text: string): void {
 /** Pastes a text into the message of an agent, which the user then sends. */
 function hold(id: number, text: string): void {
   const chat = chatById(id)
-  // A shell would run what the page says, and a question would take it for its answer.
+  // A shell would run what the page says, and a question in a terminal would take it for its answer.
   if (!chat?.agent || chat.status === 'exited') return toast('The agent in that chat has ended. Nothing was put there.')
-  if (chat.status === 'needs_you') return toast(`Answer what the agent in ${chat.title} asks first, then pick the element again.`)
+  if (chat.status === 'needs_you' && !isTalk(chat)) return toast(`Answer what the agent in ${chat.title} asks first, then pick the element again.`)
   select(id)
   // By its name: the terminal becomes the active one only a moment later.
   paste(text, id)
@@ -1105,4 +1144,107 @@ export function backToPage(): void {
   const at = onScreen()?.at
   const nobody = document.activeElement === document.body || !document.activeElement
   if (at?.type === 'browser' && nobody && document.hasFocus() && !dialog && !menu && !details) focusPage()
+}
+
+// Conversations: chats with Claude Code without their terminal. What is said in them is in talks.ts.
+
+const talkPane = (chat: number) => document.querySelector<HTMLElement>(`.talk[data-chat="${chat}"]`)
+const messageField = (chat: number) => talkPane(chat)?.querySelector<HTMLTextAreaElement>('.say')
+
+/** Only chats with Claude Code have the other view, and only a core that says which one a chat has. Windows has none. */
+export const hasViews = (chat: Chat): boolean => chat.view !== undefined && app.platform !== 'win32' && (chat.agent === 'claude' || isTalk(chat))
+
+const NO_VIEW: Record<string, string> = {
+  busy: 'Something is still running in this chat. Change the view when it is done.',
+  asks: 'Claude Code is asking you something. Answer it first, then change the view.',
+  draft: 'You typed a message that is not sent. Send it or delete it, then change the view.',
+  no_conversation: 'There is no conversation yet. Send a first message, then change the view.',
+  no_agent: 'Only a chat in which Claude Code runs has a conversation view.',
+  refused: 'This chat stays in the terminal. The Orchestrator, its workers and some shells have no conversation view.',
+}
+
+export async function setView(id: number, view: ChatView): Promise<void> {
+  const reply = await app.request('chat.setView', { chat: id, view })
+  if (reply.ok) upsert(reply.result)
+  else if (reply.code !== 'disconnected' && reply.code !== 'not_found') toast(NO_VIEW[reply.code] ?? sentence(reply.message))
+  terminals.focus()
+}
+
+const otherView = (chat: Chat): ChatView => (isTalk(chat) ? 'terminal' : 'talk')
+export const viewName = (view: ChatView): string => (view === 'talk' ? 'Conversation' : 'Terminal')
+export const changeView = (chat: Chat): void => void setView(chat.id, otherView(chat))
+export const viewItems = (chat: Chat): MenuItem[] => (hasViews(chat) ? [{ label: `Change to ${viewName(otherView(chat))}`, run: () => changeView(chat) }] : [])
+
+export function changeViewHere(): void {
+  const chat = chatById(get().current)
+  if (chat && hasViews(chat)) changeView(chat)
+  else if (chat) toast(chat.view === undefined || app.platform === 'win32' ? 'There is no conversation view here yet.' : NO_VIEW.no_agent!)
+}
+
+/** What the core says about a conversation, in the words of the window. */
+const TALK_TROUBLE: Record<string, string> = {
+  busy: 'Claude Code takes no message at the moment. Answer what it asks, or try again.',
+  ended: 'This conversation has ended. Press Continue first.',
+  no_talk: 'This chat is shown in its terminal now.',
+  not_found: 'This chat has ended.',
+}
+export const talkTrouble = (chat: number, reply: { code: string; message: string }): string =>
+  (isTalk(chatById(chat)) && TALK_TROUBLE[reply.code]) || sentence(reply.message)
+
+/** The longest message that the core takes. */
+const MESSAGE_BYTES = 256 << 10
+
+/** Sends what is in the message field. It comes back when it could not be sent. */
+export async function sendMessage(chat: Chat): Promise<void> {
+  const text = draftOf(chat.key, '')
+  if (!text.trim()) return
+  if (new TextEncoder().encode(text).length > MESSAGE_BYTES) return toast('This message is too long: 256 KiB are the most. Put it into a file and name the file.')
+  if (talkOf(chat.id).state !== 'open') return toast(talkOf(chat.id).state === 'ended' ? TALK_TROUBLE.ended! : 'Claude Code is about to start. Send it in a moment.')
+  setDraft(chat.key, '')
+  holds.set(chat.id, null)
+  const reply = await app.request('talk.send', { chat: chat.id, text })
+  if (reply.ok) return
+  const since = draftOf(chat.key, '')
+  setDraft(chat.key, since ? `${text}\n${since}` : text)
+  toast(reply.code === 'disconnected' ? 'Your message was not sent. It is back in the field.' : talkTrouble(chat.id, reply))
+}
+
+export async function interrupt(chat: number): Promise<void> {
+  const reply = await app.request('talk.interrupt', { chat })
+  // It was done already.
+  if (!reply.ok && !['idle', 'ended', 'disconnected'].includes(reply.code)) toast(talkTrouble(chat, reply))
+}
+
+/** `false` when it did not reach Claude Code, which has been said. An answer that came first, from another window, is fine. */
+export async function answerRequest(params: Requests['talk.answer'][0]): Promise<boolean> {
+  const reply = await app.request('talk.answer', params)
+  if (reply.ok || reply.code === 'answered' || reply.code === 'not_found') return true
+  if (reply.code !== 'disconnected') toast(talkTrouble(params.chat, reply))
+  return false
+}
+
+/** Puts a text into the message field at its cursor, and sends nothing. */
+function write(id: number, text: string): void {
+  const chat = chatById(id)
+  const field = messageField(id)
+  if (!chat) return
+  if (!field) return setDraft(chat.key, draftOf(chat.key, '') + text)
+  field.setRangeText(text, field.selectionStart, field.selectionEnd, 'end')
+  setDraft(chat.key, field.value)
+  field.focus()
+}
+
+/** What is selected in the message field, or else on the page. */
+function selected(): string {
+  const at = document.activeElement
+  return at instanceof HTMLTextAreaElement ? at.value.slice(at.selectionStart, at.selectionEnd) : (getSelection()?.toString() ?? '')
+}
+
+/** The keyboard goes to the message field of the pane that has it, unless something else there has it already. */
+function focusTalk(): boolean {
+  const at = onScreen()?.at
+  const chat = at && chatIn(at)
+  if (!chat || !isTalk(chat)) return false
+  if (!talkPane(chat.id)?.contains(document.activeElement)) messageField(chat.id)?.focus()
+  return true
 }
