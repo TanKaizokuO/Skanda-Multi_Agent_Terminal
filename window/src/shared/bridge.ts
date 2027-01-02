@@ -30,6 +30,8 @@ export type Bridge = {
   window(action: 'minimize' | 'maximize' | 'close'): void
   closeAnswer(answer: 'keep' | 'stop' | 'cancel'): void
   chooseFolder(): Promise<string | null>
+  /** Where a dropped file is on disk, or '' when there is no file behind it. */
+  filePath(file: File): string
   readClipboard(): Promise<string>
   writeClipboard(text: string): void
   openLink(url: string): void
