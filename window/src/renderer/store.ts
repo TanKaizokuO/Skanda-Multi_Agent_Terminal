@@ -1,7 +1,7 @@
 /** What the window shows. Terminal output never comes here. */
 import { useSyncExternalStore } from 'react'
 import type { Connection, Editor, Theme } from '../shared/bridge'
-import type { HistoryItem, Quick, State } from '../shared/protocol'
+import type { Failures, HistoryItem, Pull, Quick, State } from '../shared/protocol'
 import type { Layout } from './layout'
 import { FONT_SIZE } from './theme'
 
@@ -14,6 +14,8 @@ export type Dialog =
   | { type: 'stop'; chat: number }
   | { type: 'discard'; chat: number } | { type: 'conflict'; chat: number; files: string[] }
   | { type: 'paste'; text: string; lines: number; chat: number }
+  /** `found` is null while the log is read. */
+  | { type: 'failures'; chat: number; found: Failures | null }
 
 export type ActionId = 'newChat' | 'newHere' | 'switcher' | 'find' | 'close' | 'reopen' | 'sidebar' | 'splitRight' | 'splitDown' | 'closePane'
 
@@ -35,7 +37,10 @@ export type View = {
   /** The saved commands and prompts; null when an older core, which has none, still runs. */
   quick: Quick[] | null
   menu: { x: number; y: number; items: MenuItem[] } | null
-  details: boolean
+  /** The box under the top line: `true` for the separate copy, `'pull'` for the pull request. */
+  details: boolean | 'pull'
+  /** The pull request of the chat it was asked for; null without one. */
+  pull: (Pull & { chat: number }) | null
   dialog: Dialog | null
   renaming: { chat: number; where: 'side' | 'top' } | null
   theme: Theme
@@ -72,6 +77,7 @@ let view: View = {
   quick: null,
   menu: null,
   details: false,
+  pull: null,
   dialog: null,
   renaming: null,
   theme: 'system',
@@ -95,7 +101,7 @@ export function set(patch: Partial<View>): void {
   for (const listener of listeners) listener()
 }
 
-const subscribe = (listener: () => void) => {
+export const subscribe = (listener: () => void) => {
   listeners.add(listener)
   return () => void listeners.delete(listener)
 }

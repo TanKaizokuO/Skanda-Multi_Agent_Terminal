@@ -383,7 +383,12 @@ impl Window {
 
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
         let id = self.send(method, params);
-        self.until(method, |w| w.responses.contains_key(&id));
+        self.response(id)
+    }
+
+    /// Waits for the answer to a request that was sent.
+    pub fn response(&mut self, id: u64) -> Result<Value, String> {
+        self.until("an answer", |w| w.responses.contains_key(&id));
         let mut response = self.responses.remove(&id).unwrap();
         match response.get("error") {
             Some(e) => Err(e["code"].as_str().unwrap().to_owned()),

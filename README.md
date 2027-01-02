@@ -137,6 +137,10 @@ Skanda follows your system's dark or light setting. The button at the top right 
 - **Two agents, one repository.** A second agent in the same Git repository gets a separate copy, made from the last
   commit and without files Git ignores (such as `.env` or `node_modules`). Then press *Keep changes* or *Discard*. Kept
   changes arrive as uncommitted edits, and where both sides changed the same lines Skanda asks first.
+- **See the pull request.** With GitHub's `gh` installed and signed in, the line above the terminal shows the pull request
+  of the chat's folder, its checks and its review. The log of a failed check can go to the agent, after you have read it.
+  For this, and for nothing else, Skanda reaches the network, through your `gh`: at most once a minute and once more
+  when an agent stops, and not while the window is hidden.
 - **Agents can work with Skanda.** Claude Code gets Skanda's own tools, beside your other MCP servers. For now they list
   your open chats and read the state of one, never what is on its screen. The first use in a chat asks you, and you can
   take your answer back or switch the tools off in Settings. To give them to another agent that knows MCP, add a server

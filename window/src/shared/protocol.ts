@@ -31,6 +31,23 @@ export type HistoryItem = {
   command?: string | null
 }
 
+export type CheckState = 'passed' | 'failed' | 'running' | 'skipped'
+
+/** The pull request on GitHub of the branch checked out in `folder`, and its checks. */
+export type Pull = {
+  folder: string
+  number: number
+  title: string
+  url: string
+  branch: string
+  state: 'open' | 'draft' | 'merged' | 'closed'
+  review: 'approved' | 'changes_requested' | 'review_required' | null
+  checks: { name: string; state: CheckState }[]
+}
+
+/** What there is to hand to an agent about failed checks. `text` is null when no log could be had; `notes` say why. */
+export type Failures = { number: number; text: string | null; notes: string[] }
+
 /** A folder that the user has put into another one, to have both as one. */
 export type Join = { path: string; into: string }
 
@@ -103,5 +120,10 @@ export type Requests = {
   'quick.reorder': [{ ids: number[] }, unknown]
   /** Into `chat`, or into a new chat of `folder`. Refused with `unmarked` when lines would each run. */
   'quick.run': [{ id: number; chat: number } | { id: number; folder: string; cols: number; rows: number }, Chat]
+  /** Of the chat's folder; null without one. The core asks GitHub at most once a minute, and once more for `stopped`. Unknown to an older core. */
+  'pull.get': [{ chat: number; stopped?: boolean }, { pull: Pull | null }]
+  'pull.failures': [{ chat: number }, Failures]
+  /** Puts the text the user has seen to the agent of the chat, and sends it. */
+  'pull.send': [{ chat: number; text: string }, unknown]
 }
 export type Method = keyof Requests

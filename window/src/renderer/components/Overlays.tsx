@@ -3,6 +3,7 @@ import { answerClose, closeChat, closeOverlays, confirmPaste, discardChanges, ke
 import { baseName, tilde } from '../paths'
 import { set, useView, type MenuItem } from '../store'
 import { Mark } from './Mark'
+import { FailuresDialog, PullDetails } from './Pull'
 import { Settings } from './Settings'
 import { Switcher } from './Switcher'
 
@@ -12,6 +13,7 @@ export function Overlays() {
       <Dialogs />
       <Menu />
       <Details />
+      <PullDetails />
       <Toast />
     </>
   )
@@ -31,7 +33,7 @@ export function Scrim({ label, className = '', children }: { label: string; clas
         onKeyDown={(e) => {
           if (e.key !== 'Tab') return
           // Focus stays inside the box.
-          const all = [...box.current!.querySelectorAll<HTMLElement>('button, input, select, textarea')]
+          const all = [...box.current!.querySelectorAll<HTMLElement>('button:enabled, input, select, textarea')]
           const at = all.indexOf(document.activeElement as HTMLElement)
           e.preventDefault()
           all[(at + (e.shiftKey ? -1 : 1) + all.length) % all.length]?.focus()
@@ -48,6 +50,7 @@ function Dialogs() {
   const core = useView((v) => v.core)
   if (!dialog || !core) return null
   if (dialog.type === 'switcher') return <Switcher />
+  if (dialog.type === 'failures') return <FailuresDialog chat={dialog.chat} found={dialog.found} />
   if (dialog.type === 'settings') return core.mainFolder ? <Settings /> : null
   if (dialog.type === 'stop') {
     const chat = core.chats.find((c) => c.id === dialog.chat)
@@ -215,7 +218,7 @@ function OpenMenu({ x, y, items }: { x: number; y: number; items: MenuItem[] }) 
 
 /** What "separate copy" means for this chat. */
 function Details() {
-  const open = useView((v) => v.details)
+  const open = useView((v) => v.details === true)
   const chat = useView((v) => v.core?.chats.find((c) => c.id === v.current))
   const home = useView((v) => v.core?.home ?? '')
   const [at, setAt] = useState({ left: 0, top: 0 })

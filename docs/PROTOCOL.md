@@ -25,6 +25,9 @@ type Join = { path: string; into: string } /* `path` is shown as part of `into`;
 type Quick = { id: number; name: string; text: string /* line breaks and tabs, no other control characters */;
   folder: string | null /* null: every folder */; run: boolean /* Enter may follow the text */ }
 type Awake = { mode: 'never' | 'working' | 'always'; problem: string | null /* why it could not be done */ }
+type Pull = { folder: string /* where `gh` was run */; number: number; title: string; url: string; branch: string;
+  state: 'open' | 'draft' | 'merged' | 'closed'; review: 'approved' | 'changes_requested' | 'review_required' | null;
+  checks: { name: string /* "workflow / job" */; state: 'passed' | 'failed' | 'running' | 'skipped' }[] }
 type State = { mainFolder: string | null; pinned: string[]; joined: Join[]; chats: Chat[]; home: string; awake: Awake; tools: Tools }
 type Tools = { groups: { id: string; name: string; about: string; on: boolean }[]
   asks: { chat: number; group: string }[] /* wait for the user */
@@ -65,6 +68,9 @@ Paths are absolute. Times are Unix milliseconds.
 | `quick.remove` | `{id}` | |
 | `quick.reorder` | `{ids}` | ; these entries, in this order, share out the places they had |
 | `quick.run` | `{id, chat}` or `{id, folder, cols, rows}` | `Chat`; see below |
+| `pull.get` | `{chat, stopped?}` | `{pull: Pull \| null}`; of the chat's folder, see below |
+| `pull.failures` | `{chat}` | `{number, text: string \| null, notes: string[]}`: what there is to hand to an agent about the failed checks; `not_found` without a pull request or a failed check |
+| `pull.send` | `{chat, text}` | ; puts `text` to the agent of the chat and sends it; `no_agent` without one, `busy` while it asks something |
 | `core.shutdown` | `{force}` | refuses with `busy` when agents work and `force` is false. Used chats stay open for the next start |
 
 ## Saved commands and prompts
@@ -73,6 +79,15 @@ Paths are absolute. Times are Unix milliseconds.
 The text is written as a bracketed paste when the program asked for that. Enter follows, a moment later and on its own, only when `run` is true and either an agent is in front whose status is not `needs_you`, or a shell that reports its prompts is at one. Text of several lines that would not be marked as a paste is refused with `unmarked`, unless it may run at once at a prompt. A new chat cannot refuse any more by then, so it sends `quick.held` and types nothing; a shell that reports no prompts is refused before the chat is made.
 
 A core from before these methods answers `unknown_method`, and the window then offers no entries.
+
+## Pull requests
+The core runs the user's own `gh` (`pr view`, `pr checks`, and for `pull.failures` `run view --log-failed`) without holding up other requests, with no prompt and a time limit. `pull` is null whenever `gh` gives nothing: not installed, signed out, no pull request, no network. The folder is the one the chat is listed under (the main folder's chats: their current one), and the real folder for a chat in a separate copy.
+
+GitHub is asked at most once a minute for a folder, whatever the number of chats and windows; other calls get the last answer. `stopped: true`, which the window sends when the chat's agent stops, is answered with a fresh look even within that minute, once a minute. The window sends `pull.get` for the chat on screen only, and not while it is hidden.
+
+`text` of `pull.failures` is the last 200 lines of the failed logs, without escape codes, control characters or characters that do not show. It is null when no log could be had, and `notes` say why. `pull.send` takes what the window has shown the user and writes it as `quick.run` writes an entry set to run.
+
+A core from before these methods answers `unknown_method`, and the window then shows no pull request.
 
 ## Agents
 The shell integration starts Claude Code with `--settings <data folder>/shell/claude.json` and `--mcp-config=<data folder>/shell/tools.json` (see Tools). Its hooks run `core --hook`, which passes on the event, the session id, the folder, the tool's name and how a session started (`source`), never what was typed or answered:

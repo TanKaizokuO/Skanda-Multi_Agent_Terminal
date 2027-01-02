@@ -668,6 +668,128 @@ test('an agent that has finished stays marked until its chat is looked at', asyn
   await waitFor(async () => (await third()).status === 'idle', 'the chat to count as seen')
 })
 
+test('the pull request of the chat shows its checks, each by its own sign and words', async () => {
+  await newChat()
+  const id = await current()
+  const tag = page.locator('#topline .pulltag')
+  const gets = async () => (await calls()).filter((c) => c.method === 'pull.get' && c.params.chat === id)
+  // Asked for, and nothing there: no mark and no word about it.
+  await waitFor(async () => (await gets()).length > 0, 'a look')
+  assert.equal(await tag.count(), 0)
+  assert.equal(await page.locator('.toast').count(), 0)
+
+  const url = 'https://github.com/o/r/pull/35'
+  const pull = (state, extra = {}) => ({
+    folder: sb.main, number: 35, title: 'Save commands', url, branch: 'quick-commands', state: 'open', review: null,
+    checks: [{ name: 'CI / fmt', state: 'passed' }, { name: 'CI / core', state }], ...extra,
+  })
+  const signs = []
+  for (const [state, words] of [['passed', 'Checks passed'], ['running', 'Checks running'], ['failed', 'Checks failed']]) {
+    await core.request('test.patch', { chat: id, patch: { pull: pull(state) } })
+    await tag.filter({ hasText: words }).waitFor()
+    assert.match(await tag.textContent(), /^PR #35/)
+    signs.push(await tag.locator(`.check.${state} path`).getAttribute('d'))
+  }
+  assert.equal(new Set(signs).size, 3, 'told apart without colour')
+  // One line, and the branch only in the details.
+  const [line, box] = [await page.locator('#topline').boundingBox(), await tag.boundingBox()]
+  assert.equal(line.height, 48)
+  assert.ok(box.height < 28 && box.y >= line.y && box.y + box.height <= line.y + line.height, JSON.stringify(box))
+  assert.ok(!(await page.locator('#topline').textContent()).includes('quick-commands'))
+  await core.request('test.patch', { chat: id, patch: { pull: pull('passed', { state: 'draft', review: 'changes_requested' }) } })
+  await tag.filter({ hasText: 'Draft · Checks passed · Changes asked' }).waitFor()
+  await core.request('test.patch', { chat: id, patch: { pull: pull('failed', { state: 'merged' }) } })
+  await tag.filter({ hasText: /^PR #35Merged$/ }).waitFor()
+
+  await core.request('test.patch', { chat: id, patch: { pull: pull('failed', { review: 'approved' }) } })
+  await tag.filter({ hasText: 'Approved' }).click()
+  const details = page.getByRole('dialog', { name: 'Pull request' })
+  await details.getByText('quick-commands').waitFor()
+  assert.deepEqual(await details.getByRole('listitem').allTextContents(), ['CI / fmtpassed', 'CI / corefailed'])
+  await details.getByRole('button', { name: 'Open in browser' }).click()
+  await waitFor(async () => (await recorded()).links.includes(url), 'the pull request in the browser')
+  await app.evaluate(() => globalThis.recorded.links.splice(0))
+})
+
+test('failed checks go to the agent only after the user has seen the whole text', async () => {
+  const id = await current()
+  const text = `These checks of pull request #35 failed: CI / core.\n\n${Array.from({ length: 200 }, (_, i) => `core line ${i + 1}`).join('\n')}`
+  const note = 'There is no log to read for cover: it is not a run of GitHub Actions.'
+  const sends = async () => (await calls()).filter((c) => c.method === 'pull.send').map((c) => c.params)
+  const box = page.getByRole('dialog', { name: 'Failed checks' })
+  const send = box.getByRole('button', { name: 'Send to the agent' })
+  const ask = async () => {
+    await page.locator('#topline .pulltag').click()
+    await page.getByRole('button', { name: 'Send failed checks…' }).click()
+  }
+
+  // Without an agent the text shows, and cannot go anywhere: a shell would run it.
+  await core.request('test.patch', { chat: id, patch: { failures: { number: 35, text, notes: [note] } } })
+  await ask()
+  await box.getByText(note).waitFor()
+  assert.equal(await box.getByRole('textbox').inputValue(), text, 'the whole text')
+  assert.equal(await send.isDisabled(), true)
+  await box.getByText('No agent runs in this chat').waitFor()
+  await page.keyboard.press('Escape')
+  await box.waitFor({ state: 'detached' })
+
+  await core.request('test.patch', { chat: id, patch: { agent: 'claude', status: 'needs_you' } })
+  await ask()
+  await box.getByText('The agent is asking something').waitFor()
+  assert.equal(await send.isDisabled(), true)
+  await box.getByRole('button', { name: 'Cancel' }).click()
+  assert.deepEqual(await sends(), [], 'nothing reaches an agent unseen')
+
+  await core.request('test.patch', { chat: id, patch: { status: 'idle' } })
+  await ask()
+  await send.click()
+  await box.waitFor({ state: 'detached' })
+  await waitFor(async () => (await sends()).length > 0, 'the message')
+  assert.deepEqual(await sends(), [{ chat: id, text }], 'one message, as shown')
+  await onScreen(page, 'core line 200')
+
+  // A run that still goes on gives no log: said in words, with nothing to send.
+  const still = 'GitHub gave no log of CI / core. It gives none while other jobs of the same run still go on.'
+  await core.request('test.patch', { chat: id, patch: { failures: { number: 35, text: null, notes: [still] } } })
+  await ask()
+  await box.getByText(still).waitFor()
+  assert.equal(await box.getByRole('textbox').count(), 0)
+  assert.equal(await send.count(), 0)
+  await box.getByRole('button', { name: 'Close' }).click()
+})
+
+test('GitHub is looked at when an agent stops, and never while the window is hidden', async () => {
+  const id = await current()
+  const gets = async () => (await calls()).filter((c) => c.method === 'pull.get')
+  const stops = async () => (await gets()).filter((c) => c.params.stopped)
+  const stop = async () => {
+    await core.request('test.patch', { chat: id, patch: { status: 'working' } })
+    await page.locator('#topline .tab.sel .mark.working').waitFor()
+    await core.request('test.patch', { chat: id, patch: { status: 'finished' } })
+  }
+  const before = (await stops()).length
+  await stop()
+  await waitFor(async () => (await stops()).length === before + 1, 'one look for the stop')
+  await page.waitForTimeout(600)
+  assert.equal((await stops()).length, before + 1, 'only one')
+  assert.ok((await gets()).every((c) => c.params.stopped || Object.keys(c.params).join() === 'chat'))
+
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].hide())
+  await page.waitForTimeout(300)
+  const hidden = (await gets()).length
+  await stop()
+  await page.waitForTimeout(1000)
+  assert.equal((await gets()).length, hidden, 'nothing while hidden')
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].show())
+  await resize(app, 1440, 900)
+  // The stop that came meanwhile is looked at now.
+  await waitFor(async () => (await stops()).length === before + 2, 'the look that was owed')
+
+  await core.request('test.patch', { chat: id, patch: { pull: null, failures: null, agent: null, status: 'shell' } })
+  await page.locator('#topline .pulltag').waitFor({ state: 'detached' })
+  await core.request('chat.close', { chat: id, force: true })
+})
+
 test('several pasted lines ask first unless the program wants pastes marked', async () => {
   await row('hello there').locator('.open').click()
   await app.evaluate(({ clipboard }) => clipboard.writeText('one\ntwo\x1b\n'))

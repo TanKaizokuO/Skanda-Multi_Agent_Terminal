@@ -1,12 +1,14 @@
 //! The one place that holds state: chats, folders, connected windows.
 
 mod calls;
+mod pulls;
 
 use crate::agent::{self, Agent, Status};
 use crate::awake::{Awake, Mode};
 use crate::client::Client;
 use crate::copy::{self, Copy, Kept};
 use crate::proto::{Error, event, json_frame, output_frame};
+use crate::pull;
 use crate::rules::{Join, PATHS};
 use crate::shell::{self, Pty};
 use crate::store::{More, Quick, Record, Store};
@@ -163,6 +165,7 @@ struct State {
 
 pub struct Hub {
     state: Mutex<State>,
+    pulls: pull::Looks,
 }
 
 fn now() -> i64 {
@@ -749,6 +752,7 @@ impl State {
             | "tools.switch" => self.tools_call(client, method, p),
             "quick.list" | "quick.save" | "quick.remove" | "quick.reorder" => self.quick(method, p),
             "quick.run" => self.run_quick(hub, p),
+            "pull.send" => self.send_to_agent(hub, p),
             "history.list" => self.history(p),
             "history.open" => {
                 let (key, size) = (text(p, "key")?, size(p)?);
@@ -1082,6 +1086,7 @@ impl Hub {
             state.hub = hub.clone();
             Self {
                 state: Mutex::new(state),
+                pulls: pull::Looks::default(),
             }
         }))
     }
@@ -1354,8 +1359,11 @@ impl Hub {
                 }
                 Err(e) => reply(Err(e)),
             }
-        } else if matches!(method, "agent.place" | "copy.keep" | "copy.discard") {
-            // These wait for Git, and nobody else may wait for them.
+        } else if matches!(
+            method,
+            "agent.place" | "copy.keep" | "copy.discard" | "pull.get" | "pull.failures"
+        ) {
+            // These wait for Git or `gh`, and nobody else may wait for them.
             if let Some(client) = state.clients.get(&client.id).cloned() {
                 let (hub, params) = (self.clone(), params.clone());
                 let (id, method) = (id.clone(), method.to_owned());
@@ -1363,6 +1371,8 @@ impl Hub {
                     let result = match method.as_str() {
                         "agent.place" => hub.place(&params),
                         "copy.keep" => hub.keep_copy(&params),
+                        "pull.get" => hub.get_pull(&params),
+                        "pull.failures" => hub.pull_failures(&params),
                         _ => hub.discard_copy(&params),
                     };
                     client.push_control(answer(&id, result));

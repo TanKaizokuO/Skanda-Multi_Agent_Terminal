@@ -3,6 +3,7 @@ import { useKey } from '../keys'
 import { baseName, tilde } from '../paths'
 import { set, useView } from '../store'
 import { Icon } from './Icon'
+import { PullTag } from './Pull'
 import { Tabs } from './Tabs'
 
 export function TopLine() {
@@ -26,8 +27,9 @@ export function TopLine() {
           <span className="path" title={chat.cwd}>
             {tilde(chat.cwd, home)}
           </span>
+          <PullTag chat={chat.id} />
           {copy && (
-            <button type="button" className="copytag" aria-expanded={details} title="Details" onClick={() => set({ details: !details, menu: null })}>
+            <button type="button" className="copytag" aria-expanded={details === true} title="Details" onClick={() => set({ details: details !== true, menu: null })}>
               <Icon name="copy" />
               separate copy
             </button>

@@ -23,6 +23,10 @@ Keeping the computer awake (`src/awake.rs`) runs `systemd-inhibit` or
 `caffeinate`; `CORE_AWAKE=<program>` runs another one in its place, which the
 tests do.
 
+The pull request of a chat (`src/pull.rs`) is read with the user's own `gh`;
+`CORE_GH=<program>` runs another one in its place. The tests use a stand-in, and
+never reach GitHub.
+
 ## Tools for agents
 
 `core --tools` is an MCP server over standard input and output, which passes

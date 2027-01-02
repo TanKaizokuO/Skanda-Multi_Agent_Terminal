@@ -185,6 +185,8 @@ function registerIpc(): void {
   invoke('request', async (method, params) => {
     const clean = checkRequest(method, params)
     if (!clean) return { ok: false, code: 'invalid_params', message: 'That request is not allowed.' }
+    // GitHub is not asked while nobody can see the answer. The page cannot tell: it goes on drawing when hidden.
+    if (method === 'pull.get' && (!window?.isVisible() || window.isMinimized())) return { ok: false, code: 'hidden', message: '' }
     flow.asked(method, clean)
     try {
       return { ok: true, result: await link.request(method as string, clean) }

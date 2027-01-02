@@ -26,7 +26,7 @@ async function call<M extends Method>(method: M, params: Requests[M][0]): Promis
   return null
 }
 
-const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? '' : '.')
+export const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? '' : '.')
 
 export const terminals = new Terminals(call, (url) => app.openLink(url), paste, (at, count) => {
   const { find } = get()
