@@ -9,7 +9,7 @@ const side: Check = (v) => Number.isInteger(v) && (v as number) >= 1 && (v as nu
 const path: Check = (v) => typeof v === 'string' && v.length <= 4096 && !v.includes('\0') && isAbsolute(v)
 const title: Check = (v) => typeof v === 'string' && v.trim().length > 0 && v.length <= 400 && !/[\0-\x1f\x7f]/.test(v)
 const text: Check = (v) => typeof v === 'string' && v.length <= 1000
-/** The text of a saved entry: other control characters could end a paste early, or act as keys. */
+/** The text of a saved entry, or of a log for an agent: other control characters could end a paste early, or act as keys. */
 const entry: Check = (v) => typeof v === 'string' && v.trim().length > 0 && v.length <= 65536 && !/[\0-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(v)
 const flag: Check = (v) => typeof v === 'boolean'
 const ids: Check = (v) => Array.isArray(v) && v.length <= 1000 && v.every(id)
@@ -52,6 +52,9 @@ const SHAPES: Record<Method, Record<string, Check>> = {
   'quick.remove': { id },
   'quick.reorder': { ids },
   'quick.run': { id, chat: optional(id), folder: optional(path), cols: optional(side), rows: optional(side) },
+  'pull.get': { ...chat, stopped: optional(flag) },
+  'pull.failures': chat,
+  'pull.send': { ...chat, text: entry },
 }
 
 export function checkRequest(method: unknown, params: unknown): Record<string, unknown> | null {

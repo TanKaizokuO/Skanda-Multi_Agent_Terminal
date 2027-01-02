@@ -8,6 +8,7 @@ import { PORT_MESSAGE } from '../shared/bridge'
 import { start, terminals } from './actions'
 import { App } from './App'
 import { installKeys } from './keys'
+import { watchPulls } from './pulls'
 import { get } from './store'
 
 window.addEventListener('message', (event) => {
@@ -21,6 +22,7 @@ installKeys()
 void terminals.loadFonts()
 const root = createRoot(document.getElementById('root')!)
 flushSync(() => root.render(<App />))
+watchPulls()
 void start()
 
 if (window.app.testing) {

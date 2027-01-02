@@ -328,6 +328,20 @@ const methods = {
     return view(c)
   },
 
+  // A test gives a chat its `pull` and `failures` with `test.patch`.
+  'pull.get': (p) => ({ pull: need(p.chat).pull ?? null }),
+  'pull.failures': (p) => {
+    const { failures } = need(p.chat)
+    if (!failures) throw new Refused('not_found', 'there is no pull request here')
+    return failures
+  },
+  'pull.send': (p) => {
+    const c = need(p.chat)
+    if (!c.agent) throw new Refused('no_agent', 'no agent runs in this chat')
+    print(c, p.text.replaceAll('\n', '\r\n'))
+    return {}
+  },
+
   // Only tests use these.
   'test.patch': (p) => {
     const c = need(p.chat)

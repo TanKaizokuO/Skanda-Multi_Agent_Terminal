@@ -66,6 +66,8 @@ export function appEnv(sandbox, display, { core = fakeCore, shell } = {}) {
     CORE_BIN: core,
     CORE_SOCKET: sandbox.socket,
     CORE_DATA_DIR: sandbox.data,
+    // The real core must never reach GitHub from a test.
+    CORE_GH: join(sandbox.dir, 'no-gh'),
     WINDOW_TEST: '1',
   }
   for (const name of ['DISPLAY', 'SWAYSOCK', 'I3SOCK', 'ZDOTDIR', 'ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'NODE_OPTIONS']) delete env[name]

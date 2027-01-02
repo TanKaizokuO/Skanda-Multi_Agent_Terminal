@@ -9,6 +9,7 @@ mod hub;
 mod load;
 mod os;
 mod proto;
+mod pull;
 mod rules;
 mod shell;
 mod store;
