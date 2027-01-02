@@ -2680,11 +2680,17 @@ exit $code
     let mut w = Window::new(&dir);
     let mut lead = Lead::start(&dir, &mut w, &folder);
 
-    // The copy is counted when the chat opens, before its agent has begun.
-    let (id, key) = lead.worker(&mut w, "write b.txt\nhold");
+    // The copy is counted when the chat opens. Its agent writes only after that.
+    let (id, key) = lead.worker(&mut w, "ask Write\nwrite b.txt\nhold");
     w.attach(id);
+    w.field(id, "status", json!("needs_you"));
+    let until = std::time::Instant::now() + LIMIT;
+    while std::path::Path::new(&hold).exists() {
+        assert!(std::time::Instant::now() < until, "nothing was counted");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    w.input(id, "1\r");
     w.saw(id, "answered: ");
-    assert!(!std::path::Path::new(&hold).exists());
     if closed {
         w.ok("chat.close", json!({"chat": id, "force": true}));
     } else {
