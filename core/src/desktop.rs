@@ -1,10 +1,10 @@
 //! Seeing and using other programs on the desktop, for the tool group
-//! `computer`. What is the same everywhere is here; `desktop/sway.rs` and
-//! `desktop/x11.rs` speak to the system. Who may use it is not decided here,
+//! `computer`. What is the same everywhere is here; `desktop/sway.rs`,
+//! `desktop/x11.rs` and `desktop/mac.rs` speak to the system. Who may use it is not decided here,
 //! see `hub/control.rs`.
 
 // Elsewhere nothing opens, and what follows from that is never used.
-#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#![cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -13,6 +13,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(any(target_os = "macos", test))]
+mod mac_plain;
 #[cfg(target_os = "linux")]
 mod sway;
 #[cfg(target_os = "linux")]
@@ -27,7 +31,11 @@ const PICTURE_BYTES: usize = 5 << 20;
 pub const TEXT_LIMIT: usize = 2000;
 
 /// Ends control while any app is in front.
-pub const STOP_KEY: &str = "Ctrl+Alt+Escape";
+pub const STOP_KEY: &str = if cfg!(target_os = "macos") {
+    "Ctrl+Option+Escape"
+} else {
+    "Ctrl+Alt+Escape"
+};
 
 /// Why something was not done. The agent reads it, so that it may name what
 /// was typed; nothing else may be given it.
@@ -162,16 +170,28 @@ fn guard() -> Result<Box<dyn Guard>, Fail> {
     })
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 fn open() -> Result<Box<dyn Desktop>, Fail> {
-    Err(if cfg!(target_os = "macos") {
-        "Skanda cannot do this on macOS yet. It can on Linux, with Sway or X11.".into()
-    } else {
-        "Skanda cannot do this on Windows. It can on Linux, with Sway or X11.".into()
-    })
+    Ok(Box::new(mac::Mac::open()?))
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+fn guard() -> Result<Box<dyn Guard>, Fail> {
+    Ok(Box::new(mac::Guard::open()?))
+}
+
+/// `core --mark`, the process that shows the mark on macOS.
+#[cfg(target_os = "macos")]
+pub fn show_mark() -> std::process::ExitCode {
+    mac::helper::run()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn open() -> Result<Box<dyn Desktop>, Fail> {
+    Err("Skanda cannot do this on Windows. It can on Linux, with Sway or X11.".into())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn guard() -> Result<Box<dyn Guard>, Fail> {
     open().map(|_| unreachable!("no desktop opens here"))
 }
@@ -617,7 +637,7 @@ impl Image {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn png(&self) -> Result<Vec<u8>, Fail> {
         let mut out = Vec::new();
         let mut encoder = png::Encoder::new(&mut out, self.w as u32, self.h as u32);
@@ -631,22 +651,27 @@ impl Image {
         Ok(out)
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     fn png(&self) -> Result<Vec<u8>, Fail> {
         Err("There are no pictures on this system.".into())
     }
 }
 
-/// The mark that lies over all windows: its size, and red, green, blue and
-/// alpha of each dot. It is drawn at twice the size it is shown in.
-#[cfg(target_os = "linux")]
-fn mark(stop_key: bool) -> (usize, usize, Vec<u8>) {
-    let file: &[u8] = if stop_key {
+/// The mark that lies over all windows, as a PNG. It is drawn at twice the
+/// size it is shown in.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn mark_file(stop_key: bool) -> &'static [u8] {
+    if stop_key {
         include_bytes!("desktop/mark-key.png")
     } else {
         include_bytes!("desktop/mark.png")
-    };
-    let mut reader = png::Decoder::new(std::io::Cursor::new(file))
+    }
+}
+
+/// Its size, and red, green, blue and alpha of each dot.
+#[cfg(target_os = "linux")]
+fn mark(stop_key: bool) -> (usize, usize, Vec<u8>) {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(mark_file(stop_key)))
         .read_info()
         .expect("the mark is a PNG");
     let mut dots = vec![0; reader.output_buffer_size().expect("the mark is small")];
@@ -686,6 +711,8 @@ impl Mod {
             "ctrl" | "control" => Self::Control,
             "alt" => Self::Alt,
             "super" | "win" | "meta" => Self::Super,
+            "option" | "opt" if cfg!(target_os = "macos") => Self::Alt,
+            "cmd" | "command" if cfg!(target_os = "macos") => Self::Super,
             _ => return None,
         })
     }
@@ -760,7 +787,11 @@ impl Combination {
         };
         let mut mods = Vec::new();
         for name in held.split('+').filter(|name| !name.is_empty()) {
-            let m = Mod::named(name).ok_or("Keys to hold are ctrl, shift, alt and super.")?;
+            let m = Mod::named(name).ok_or(if cfg!(target_os = "macos") {
+                "Keys to hold are ctrl, shift, option and cmd."
+            } else {
+                "Keys to hold are ctrl, shift, alt and super."
+            })?;
             if !mods.contains(&m) {
                 mods.push(m);
             }
@@ -794,7 +825,11 @@ impl Combination {
             None if plain => return None,
             None => char::from_u32(self.sym & 0x00ff_ffff)?.to_string(),
         };
-        let mods = self.mods.iter().map(|m| format!("{m:?}+"));
+        let mods = self.mods.iter().map(|m| match m {
+            Mod::Alt if cfg!(target_os = "macos") => "Option+".into(),
+            Mod::Super if cfg!(target_os = "macos") => "Command+".into(),
+            m => format!("{m:?}+"),
+        });
         Some(mods.chain([key]).collect())
     }
 }

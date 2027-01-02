@@ -2384,6 +2384,13 @@ By: The Rust Project Developers
 (same text as bitflags 1.3.2)
 
 ==============================================================================
+block2 0.6.2
+License: MIT
+By: Mads Marquart <mads@marquart.dk>
+
+
+
+==============================================================================
 Catppuccin terminal colours
 License: MIT
 
@@ -2545,6 +2552,13 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+==============================================================================
+dispatch2 0.3.1
+License: Zlib OR Apache-2.0 OR MIT
+By: Mads Marquart <mads@marquart.dk>, Mary <mary@mary.zone>
+
+
 
 ==============================================================================
 doctest-file 1.1.1
@@ -4304,6 +4318,56 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+==============================================================================
+objc2 0.6.5
+License: MIT
+By: Mads Marquart <mads@marquart.dk>
+
+
+
+==============================================================================
+objc2-app-kit 0.3.2
+License: Zlib OR Apache-2.0 OR MIT
+
+
+
+==============================================================================
+objc2-core-foundation 0.3.2
+License: Zlib OR Apache-2.0 OR MIT
+
+
+
+==============================================================================
+objc2-core-graphics 0.3.2
+License: Zlib OR Apache-2.0 OR MIT
+
+
+
+==============================================================================
+objc2-encode 4.1.0
+License: MIT
+By: Mads Marquart <mads@marquart.dk>
+
+
+
+==============================================================================
+objc2-foundation 0.3.2
+License: MIT
+
+
+
+==============================================================================
+objc2-io-surface 0.3.2
+License: Zlib OR Apache-2.0 OR MIT
+
+
+
+==============================================================================
+objc2-screen-capture-kit 0.3.2
+License: Zlib OR Apache-2.0 OR MIT
+
+
 
 ==============================================================================
 One Half terminal colours

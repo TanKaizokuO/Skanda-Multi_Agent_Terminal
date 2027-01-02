@@ -170,8 +170,29 @@ pub fn peer(stream: &UnixStream) -> Option<u32> {
     (result == 0 && found.pid > 0).then_some(found.pid as u32)
 }
 
+/// The process at the other end.
+#[cfg(target_os = "macos")]
+fn peer(stream: &UnixStream) -> Option<u32> {
+    use std::os::fd::AsRawFd;
+    let mut pid: libc::pid_t = 0;
+    let mut size = size_of::<libc::pid_t>() as libc::socklen_t;
+    // SAFETY: both pointers are to live values of the size that is given.
+    let result = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_LOCAL,
+            libc::LOCAL_PEERPID,
+            (&raw mut pid).cast(),
+            &raw mut size,
+        )
+    };
+    u32::try_from(pid)
+        .ok()
+        .filter(|pid| result == 0 && *pid > 0)
+}
+
 /// Only needed where apps can be controlled.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn peer(_: &UnixStream) -> Option<u32> {
     None
 }
@@ -268,6 +289,47 @@ pub fn process_cwd(pid: u32) -> Option<String> {
     String::from_utf8(bytes).ok().filter(|p| !p.is_empty())
 }
 
+/// The process that started another one.
+#[cfg(target_os = "macos")]
+pub fn parent(pid: u32) -> Option<u32> {
+    // SAFETY: all zeroes is a valid value of this plain C struct.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = libc::c_int::try_from(size_of_val(&info)).ok()?;
+    let pid = libc::c_int::try_from(pid).ok()?;
+    let into = (&raw mut info).cast();
+    // SAFETY: `into` is writable for the `size` bytes passed.
+    let got = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, into, size) };
+    (got == size).then_some(info.pbi_ppid)
+}
+
+/// The arguments and the environment of a process of the same user, each ended
+/// by a zero byte.
+#[cfg(target_os = "macos")]
+pub fn process_words(pid: u32) -> Option<Vec<u8>> {
+    let mut name = [
+        libc::CTL_KERN,
+        libc::KERN_PROCARGS2,
+        libc::c_int::try_from(pid).ok()?,
+    ];
+    // All that a process can be given (`ARG_MAX`), and the count before it.
+    let mut words = vec![0u8; (1 << 20) + size_of::<libc::c_int>()];
+    let mut size = words.len();
+    // SAFETY: `name` has the three numbers that are announced, `words` is
+    // writable for `size` bytes, and nothing is set.
+    let result = unsafe {
+        libc::sysctl(
+            name.as_mut_ptr(),
+            3,
+            words.as_mut_ptr().cast(),
+            &raw mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    words.truncate(size);
+    (result == 0).then_some(words)
+}
+
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn process_cwd(_pid: u32) -> Option<String> {
     None
@@ -276,6 +338,19 @@ pub fn process_cwd(_pid: u32) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_process_is_known_by_its_socket_its_parent_and_its_environment() {
+        let (one, _other) = UnixStream::pair().unwrap();
+        let own = std::process::id();
+        assert_eq!(peer(&one), Some(own));
+        assert_eq!(parent(own), Some(std::os::unix::process::parent_id()));
+        let home = format!("HOME={}", std::env::var("HOME").unwrap());
+        let words = process_words(own).unwrap();
+        let mut words = words.split(|b| *b == 0);
+        assert!(words.any(|one| one == home.as_bytes()));
+    }
 
     #[test]
     fn socket_paths_stay_short_enough() {

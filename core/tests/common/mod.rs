@@ -151,6 +151,7 @@ pub fn command(dir: &Dir, shell: &str) -> Command {
     for name in DISPLAY {
         cmd.env_remove(name);
     }
+    cmd.env_remove("SKANDA_TRY_MAC_DESKTOP");
     // Where `SHELL` does not decide which shell runs.
     if cfg!(any(windows, target_os = "macos")) {
         cmd.env("CORE_SHELL", shell);

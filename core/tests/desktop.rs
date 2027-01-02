@@ -2,7 +2,7 @@
 //! starts for itself. The core is told that one and never learns of the desktop
 //! of the person who runs the tests: `common::command` takes it away.
 
-// Only Linux has a desktop part so far.
+// Little of this can run elsewhere.
 #![cfg_attr(not(target_os = "linux"), allow(dead_code, unused_imports))]
 
 mod common;
@@ -134,7 +134,8 @@ impl Test {
     }
 }
 
-/// Where nothing can be controlled: no desktop at all, and every system but Linux.
+/// Where nothing can be controlled: no desktop at all, and every system but
+/// Linux. On macOS this is the gate, as nobody has asked to try it.
 #[test]
 fn without_a_known_desktop_the_tools_are_not_there_and_settings_says_why() {
     let mut t = Test::start(&[], None);
@@ -155,6 +156,93 @@ fn without_a_known_desktop_the_tools_are_not_there_and_settings_says_why() {
     assert!(!list.to_string().contains("take_picture"), "{list}");
     t.refused(&key, "take_picture", json!({}), words);
     t.refused(&key, "type_text", json!({"text": "a"}), words);
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+
+    const TRY: &str = "SKANDA_TRY_MAC_DESKTOP";
+
+    /// What Settings says once the core has looked.
+    fn says(value: &str) -> Option<String> {
+        let mut t = Test::start(&[(TRY.into(), value.into())], None);
+        let looks = "Skanda is looking at this desktop.";
+        t.until("the look at the desktop", |tools| {
+            let mut groups = tools["groups"].as_array().unwrap().iter();
+            groups.any(|g| g["id"] == "computer" && g["problem"] != looks)
+        });
+        t.group()["problem"].as_str().map(str::to_owned)
+    }
+
+    /// Needs no permission, and asks for none.
+    #[test]
+    fn only_the_variable_opens_the_gate() {
+        for closed in ["", "0", "yes"] {
+            let said = says(closed).unwrap();
+            assert!(said.contains("cannot do this on macOS yet"), "{said}");
+        }
+        // What is said now depends on this Mac: a permission that is missing,
+        // most of all. It is never the gate.
+        let said = says("1").unwrap_or_default();
+        eprintln!("with the variable: {said:?}");
+        assert!(!said.contains("yet"), "{said}");
+    }
+
+    #[test]
+    fn the_mark_is_not_shown_while_the_gate_is_closed() {
+        let mut core = Command::new(env!("CARGO_BIN_EXE_core"));
+        let out = core.arg("--mark").env_remove(TRY).stdin(Stdio::null());
+        let out = out.output().unwrap();
+        assert!(!out.status.success() && out.stdout.is_empty());
+    }
+
+    /// Shows the mark on the desktop of whoever runs this, so it runs only on
+    /// request, as in CI. It needs no permission and presses nothing.
+    #[test]
+    #[ignore = "shows the mark on this desktop for a moment"]
+    fn the_mark_is_shown_and_answers() {
+        let mut core = Command::new(env!("CARGO_BIN_EXE_core"));
+        core.arg("--mark").env(TRY, "1");
+        let mut child = core
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (send, lines) = std::sync::mpsc::channel();
+        let out = BufReader::new(child.stdout.take().unwrap());
+        std::thread::spawn(move || {
+            for line in out.lines().map_while(Result::ok) {
+                let _ = send.send(serde_json::from_str::<Value>(&line).unwrap());
+            }
+        });
+        let next = |name: &str| loop {
+            let said = lines.recv_timeout(Duration::from_secs(15));
+            let said = said.unwrap_or_else(|e| panic!("waiting for {name}: {e}"));
+            assert!(said["Broken"].is_null(), "{said}");
+            if said == name || !said[name].is_null() {
+                eprintln!("{said}");
+                return said;
+            }
+        };
+        assert_eq!(next("Ready")["Ready"], true, "the stop key is not there");
+        next("Seen");
+        let mut to = child.stdin.take().unwrap();
+        writeln!(to, "{}", json!({"Under": [300, 300]})).unwrap();
+        assert!(next("Under")["Under"].as_u64().unwrap() > 0);
+        writeln!(to, "{}", json!("Layout")).unwrap();
+        let layout = next("Layout")["Layout"].take();
+        assert!(layout.as_array().unwrap().contains(&json!([0, true, "A"])));
+        // It goes with the core.
+        drop(to);
+        let until = Instant::now() + LIMIT;
+        while child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < until, "the mark stays without the core");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]

@@ -128,6 +128,8 @@ fn main() -> ExitCode {
         Some("--stop-control") => {
             return stop_control(words.collect());
         }
+        #[cfg(target_os = "macos")]
+        Some("--mark") => return desktop::show_mark(),
         Some("--tools") => {
             tools::serve();
             return ExitCode::SUCCESS;
