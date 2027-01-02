@@ -6,6 +6,7 @@ Chosen by the owner on 2026-12-27. Reference: `mock/looks/glass.html`, dark them
 - **The terminal is a solid pane.** Never blurred, never transparent.
 - **Panes** lie in the same solid pane, parted by one thin line, without gaps or corners of their own. Each has its chat's mark and name above it in small grey text. The one with the keyboard has a light bar with a bright line on top and bold text, and the only solid cursor. Never amber, which means "needs you". Its tab is the filled one; the tabs of the other panes have only an outline. With one pane nothing of this is there.
 - **A file** lies in a pane like a terminal: solid, with its path in the small text above it, a dot while it has changes that are not saved, and a cross that closes it. Its colours are those of the terminal. A trouble with it is a line above the text with a sand bar, never amber, with the ways out as buttons. The list of files is a narrow column at the right, with ignored files dimmed.
+- **A web page** lies in a pane too, under its title and one line with back, forward, reload, the address, its size and the developer tools. A page that failed, or an address that does not open here, gives a sentence and not the browser's own error page. While an agent can use the page, a line above it says whose agent, with a blue bar and a dot that fills while it works, and a dark Stop button; after Stop the bar is grey and the button says "Allow again". Never amber or green, which are the marks of chats. While a menu, a dialog, a message or a drag lies over the page, a still picture of it takes its place, so that nothing seems to move.
 - **At most one live blur at a time**, only for a menu, the switcher or a dialog.
 - **Status:** amber dot = needs you. Green tick = finished, ready to keep or discard. Slow arc = working. Pin mark = pinned folder. Three small bars with a percentage = keeps the processor busy; grey, because it asks nothing of the user. On a pull request: tick = checks passed, cross = failed, three dots = running, each also in words.
 - **Motion:** 120 to 220 ms, transform and opacity only, never delays input, and clicks always land while something moves. Respects reduced motion.
@@ -17,7 +18,7 @@ Chosen by the owner on 2026-12-27. Reference: `mock/looks/glass.html`, dark them
 ## Keys
 Ctrl with an arrow or Delete goes by the word in zsh and bash: the app binds these where neither the system nor the user has. Ctrl+Backspace is sent as Ctrl+W, which deletes the word before. Shift+Enter is sent as Ctrl+J: a new line in agents, and the same as Enter in shells.
 
-The mock used browser-safe keys. The real app must not take keys that shells use (Ctrl+K, Alt+B, Alt+N). Ctrl with a number is taken only while there is a tab with that number, and Ctrl with Page Up or Page Down only while there is more than one tab. The arrows that go between panes and move their edges are taken only while there is more than one pane; zsh and bash give them no meaning. In a file they stay with the editor, which selects by the word with them; Ctrl+Shift+J leaves it.
+The mock used browser-safe keys. The real app must not take keys that shells use (Ctrl+K, Alt+B, Alt+N). Ctrl with a number is taken only while there is a tab with that number, and Ctrl with Page Up or Page Down only while there is more than one tab. The arrows that go between panes and move their edges are taken only while there is more than one pane; zsh and bash give them no meaning. In a file they stay with the editor, which selects by the word with them, and in a web page with the page; Ctrl+Shift+J leaves both.
 
 | Action | Linux, Windows | macOS |
 |---|---|---|
@@ -35,9 +36,10 @@ The mock used browser-safe keys. The real app must not take keys that shells use
 | Close the pane, not the chat | Ctrl+Shift+P | Cmd+P |
 | Find in this chat, or in the file with the keyboard | Ctrl+Shift+F | Cmd+F |
 | Show or hide the list of files | Ctrl+Shift+L | Cmd+L |
-| Go to the next pane, also out of a file | Ctrl+Shift+J | Cmd+J |
+| Open a web page, or go to its address | Ctrl+Shift+G | Cmd+G |
+| Go to the next pane, also out of a file or a web page | Ctrl+Shift+J | Cmd+J |
 | Save the file (in a file pane; Ctrl+F finds there too) | Ctrl+S | Cmd+S |
-| Bigger / smaller / usual text | Ctrl++ / Ctrl+- / Ctrl+0 | Cmd++ / Cmd+- / Cmd+0 |
+| Bigger / smaller / usual text, or web page while it has the keyboard | Ctrl++ / Ctrl+- / Ctrl+0 | Cmd++ / Cmd+- / Cmd+0 |
 | Settings | Ctrl+, | Cmd+, |
 | Copy / paste | Ctrl+Shift+C / V | Cmd+C / V |
 

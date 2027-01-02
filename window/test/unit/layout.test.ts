@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { alone, boxes, boxOf, chatPane, close, edges, filePane, idOf, kept, living, nudge, panes, put, resize, split, toward, type Layout, type Pane, type Side } from '../../src/renderer/layout'
+import { alone, boxes, boxOf, browserPane, chatPane, close, edges, filePane, idOf, kept, living, nudge, panes, put, resize, split, toward, withoutPages, type Layout, type Pane, type Side } from '../../src/renderer/layout'
 
 const pane = chatPane
-const chat = (p: Pane) => (p.type === 'chat' ? p.chat : p.path)
+const chat = (p: Pane) => (p.type === 'chat' ? p.chat : p.type === 'file' ? p.path : p.page)
 const [a, b, c, d, e] = [pane('a'), pane('b'), pane('c'), pane('d'), pane('e')]
 const names = (l: Layout | null) => l && panes(l.tree).map(chat).join('')
 const at = (l: Layout | null) => l && chat(l.at)
@@ -119,5 +119,13 @@ describe('a pane of a file', () => {
     expect(kept([beside], beside, close(beside, a))).toEqual([])
     // The chat that moves to other panes takes its layout with it.
     expect(kept([beside], null, split1(alone(b), b, 'right', a)).map(names)).toEqual(['ba'])
+  })
+})
+
+describe('web pages', () => {
+  it('are not remembered, but what was beside them is', () => {
+    const w = browserPane('w')
+    expect(withoutPages([split1(alone(a), a, 'right', w)])).toEqual([])
+    expect(names(withoutPages([split1(split1(alone(a), a, 'right', w), w, 'down', b)])[0]!)).toBe('ab')
   })
 })

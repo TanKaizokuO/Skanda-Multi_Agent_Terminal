@@ -1,6 +1,7 @@
 # window
 
-The Electron window of the app. It shows the shells that `core` runs, and holds no app rules.
+The Electron window of the app. It shows the shells that `core` runs, and holds no app rules,
+except those for web pages, which live here.
 
 ## Run
 
@@ -30,6 +31,8 @@ pnpm scene         # repaints the blurred ridge behind the glass
 ## Layout
 
 - `src/main`: finds, starts and talks to the core; terminal bytes go to the page on a private port.
+  `browser.ts` owns the web pages and the agent's tools for them: each is a `WebContentsView` laid over its pane, without
+  a preload and with its own storage. `reading.ts` turns one into text, `keys.ts` says which keys it does not get.
 - `src/preload`: the only bridge the sandboxed page has.
 - `src/renderer`: React for everything around the terminals; `terminals.ts` owns xterm, outside React.
   Output of each chat waits for itself (`main/flow.ts`), so one that floods does not hold up the others.
@@ -42,6 +45,7 @@ pnpm scene         # repaints the blurred ridge behind the glass
 
 ## Missing
 
+- Web pages: `window.print()` opens the system's dialog, and frames of other sites are not read for agents.
 - A Windows package; the Windows look is written but never run.
 - Outside history: shown when the core reports it, not before.
 - Seeing the real desktop through the glass.

@@ -4,6 +4,7 @@ import { chatIn, closeChat, closePane, giveKeyboard, keyboardTo, onScreen, paneI
 import { numbers } from '../groups'
 import { mac, useKey } from '../keys'
 import { baseName } from '../paths'
+import { PageFrame } from './Page'
 import { boxes, chatPane, edges, idOf, same, type Box, type Edge, type Layout, type Pane, type Side } from '../layout'
 import { set, useView } from '../store'
 import { Icon } from './Icon'
@@ -81,7 +82,7 @@ export function Panes({ host, hidden }: { host: React.Ref<HTMLDivElement>; hidde
       {layout &&
         list.length > 1 &&
         list.map(({ pane, box }) => {
-          const Kind = pane.type === 'file' ? FileFrame : Frame
+          const Kind = { chat: Frame, file: FileFrame, browser: PageFrame }[pane.type]
           return <Kind key={idOf(pane)} pane={pane} box={box} at={same(pane, layout.at)} lone={lone} />
         })}
       {layout && edges(layout.tree).map((edge) => <Line key={edge.path} edge={edge} />)}
@@ -90,7 +91,7 @@ export function Panes({ host, hidden }: { host: React.Ref<HTMLDivElement>; hidde
   )
 }
 
-const frame = (box: Box, at: boolean) => ({ className: `pane${at ? ' at' : ''}${box.x > 0 ? ' beside' : ''}${box.y > 0 ? ' below' : ''}`, style: room(box) })
+export const frame = (box: Box, at: boolean) => ({ className: `pane${at ? ' at' : ''}${box.x > 0 ? ' beside' : ''}${box.y > 0 ? ' below' : ''}`, style: room(box) })
 
 /** The name of a pane above what it shows. Terminals lie under it, outside React. */
 function Frame({ pane, box, at, lone }: { pane: Pane; box: Box; at: boolean; lone: boolean }) {
@@ -109,9 +110,11 @@ function Frame({ pane, box, at, lone }: { pane: Pane; box: Box; at: boolean; lon
           drag.chat = chat.id
           e.dataTransfer.effectAllowed = 'move'
           e.dataTransfer.setData('text/plain', chat.title)
+          set({ dragged: true })
         }}
         onDragEnd={() => {
           drag.chat = null
+          set({ dragged: false })
           terminals.focus()
         }}
         onClick={() => select(chat.id)}
@@ -218,6 +221,7 @@ function Line({ edge: { path, dir, share, box } }: { edge: Edge }) {
         e.preventDefault()
         e.currentTarget.setPointerCapture(e.pointerId)
         setOn(true)
+        set({ dragged: true })
       }}
       onPointerMove={(e) => {
         if (!on) return
@@ -226,6 +230,7 @@ function Line({ edge: { path, dir, share, box } }: { edge: Edge }) {
       }}
       onLostPointerCapture={() => {
         setOn(false)
+        set({ dragged: false })
         terminals.focus()
       }}
       onKeyDown={(e) => {

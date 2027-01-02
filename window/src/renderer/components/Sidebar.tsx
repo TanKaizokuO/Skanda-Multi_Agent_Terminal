@@ -272,10 +272,12 @@ function Grip() {
         e.preventDefault()
         e.currentTarget.setPointerCapture(e.pointerId)
         setOn(true)
+        set({ dragged: true })
       }}
       onPointerMove={(e) => on && resize(e.clientX - (document.getElementById('side')?.getBoundingClientRect().left ?? 0))}
       onLostPointerCapture={() => {
         setOn(false)
+        set({ dragged: false })
         terminals.focus()
       }}
       onKeyDown={(e) => {

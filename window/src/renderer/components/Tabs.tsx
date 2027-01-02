@@ -87,9 +87,11 @@ function Tab({ chat, at, tabs, selected, shown, number }: { chat: Chat; at: numb
         drag.chat = chat.id
         e.dataTransfer.effectAllowed = 'move'
         e.dataTransfer.setData('text/plain', chat.title)
+        set({ dragged: true })
       }}
       onDragEnd={() => {
         drag.chat = null
+        set({ dragged: false })
       }}
       onDragOver={(e) => {
         const from = tabs.findIndex((c) => c.id === drag.chat)

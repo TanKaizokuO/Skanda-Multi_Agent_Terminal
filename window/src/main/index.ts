@@ -24,13 +24,14 @@ import { webLink } from '../shared/links'
 import type { Chat, CoreEvent, State } from '../shared/protocol'
 import { inAppImage, keepCore } from './appimage'
 import { agentAtWork, notice } from './attention'
+import { Browser } from './browser'
 import { CoreError, CoreLink } from './core'
 import { editors, openFolder } from './editors'
 import { Flow } from './flow'
 import { getPrefs, isTheme, lastBounds, loadPrefs, savePrefs } from './prefs'
 import { carriers, carryOut } from './tools'
 import { readThemeFile } from './theme-file'
-import { checkRequest } from './validate'
+import { checkPageAction, checkRequest, isPageId } from './validate'
 
 const root = app.getAppPath()
 const testing = !app.isPackaged && process.env.WINDOW_TEST === '1'
@@ -58,6 +59,16 @@ let closeAllowed = false
 let unsaved = false
 let dropping = false
 const chats = new Map<number, Chat>()
+const browser = new Browser({
+  window: () => window,
+  send: (event) => send(event),
+  key: (chat) => chats.get(chat)?.key,
+  askAgain(key) {
+    const chat = [...chats.values()].find((c) => c.key === key)
+    if (chat) link.request('tools.permit', { chat: chat.id, group: 'browser', answer: 'ask' }).catch(() => {})
+  },
+})
+carriers.browser = (tool, args, chat) => browser.carry(tool, args, chat)
 
 function coreBinary(): string | null {
   const name = process.platform === 'win32' ? 'core.exe' : 'core'
@@ -183,6 +194,8 @@ function registerIpc(): void {
   invoke('ready', () => {
     // A new page holds no edits.
     unsaved = dropping = false
+    // Nor does it know the web pages of the one before.
+    browser.closeAll()
     openPort(window!)
     offerTools(true)
     const { theme, notifications } = getPrefs()
@@ -252,6 +265,14 @@ function registerIpc(): void {
     return true
   })
   on('retry', () => link.retry())
+  on('page', (id, action) => {
+    const clean = checkPageAction(action)
+    if (isPageId(id) && clean) browser.act(id, clean)
+  })
+  invoke('page-picture', (id) => (isPageId(id) ? browser.picture(id) : null))
+  on('page-keys', (letters, tabs) => {
+    if (typeof letters === 'string' && /^[a-z]{0,26}$/.test(letters) && Number.isInteger(tabs)) browser.setKeys({ letters, tabs: tabs as number })
+  })
 }
 
 async function closeAnswer(answer: unknown): Promise<void> {
@@ -316,9 +337,15 @@ function createWindow(): void {
     event.preventDefault()
     send({ event: 'app.confirmClose', data: { unsaved: edits } })
   })
-  win.webContents.on('render-process-gone', () => offerTools(false))
+  win.webContents.on('focus', () => browser.tookKeyboard())
+  win.webContents.on('render-process-gone', () => {
+    offerTools(false)
+    // Without the app's page nothing would show that an agent uses one, or stop it.
+    browser.closeAll()
+  })
   win.on('closed', () => {
     offerTools(false)
+    browser.closeAll()
     window = null
     port?.close()
     port = null
@@ -329,13 +356,21 @@ function createWindow(): void {
 
 function lockDown(): void {
   app.on('web-contents-created', (_, contents) => {
-    contents.on('will-navigate', (event) => event.preventDefault())
+    // Only a web page in a pane may go somewhere else. Where to, `browser.ts` decides; the same for its new windows.
+    contents.on('will-navigate', (event) => {
+      if (!browser.has(contents)) event.preventDefault()
+    })
     contents.on('will-attach-webview', (event) => event.preventDefault())
     contents.setWindowOpenHandler(() => ({ action: 'deny' }))
     // Everything is refused but the list of installed fonts, and that only to the app's own page.
     const fonts = (permission: string, from: string | undefined) => permission === 'local-fonts' && !!from?.startsWith(pageUrl)
     contents.session.setPermissionRequestHandler((wc, permission, done) => done(fonts(permission, wc?.getURL())))
     contents.session.setPermissionCheckHandler((wc, permission) => fonts(permission, wc?.getURL()))
+  })
+  // Without an answer the first certificate of the user would be sent.
+  app.on('select-client-certificate', (event, _contents, _url, _list, done) => {
+    event.preventDefault()
+    done()
   })
 }
 

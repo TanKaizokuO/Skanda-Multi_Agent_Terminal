@@ -8,6 +8,8 @@ export type Pane =
   | { type: 'chat'; /** The chat's key, which outlives its id. */ chat: string }
   /** A file that is open; the core reads and saves it inside `root`. */
   | { type: 'file'; root: string; path: string }
+  /** A web page, by the name it has in the main process. */
+  | { type: 'browser'; page: string }
 /** `first` is at the left or on top, and `share` is its part of the room. */
 export type Split = { dir: 'row' | 'column'; share: number; first: Tree; second: Tree }
 export type Tree = Pane | Split
@@ -27,11 +29,12 @@ const LEAST = 0.15
 
 const isSplit = (tree: Tree): tree is Split => 'dir' in tree
 /** The same thing is never in two panes, so what a pane shows also names it. */
-export const idOf = (pane: Pane): string => `${pane.type}:${pane.type === 'chat' ? pane.chat : pane.path}`
+export const idOf = (pane: Pane): string => `${pane.type}:${pane.type === 'chat' ? pane.chat : pane.type === 'file' ? pane.path : pane.page}`
 export const same = (a: Pane, b: Pane): boolean => idOf(a) === idOf(b)
 
 export const chatPane = (chat: string): Pane => ({ type: 'chat', chat })
 export const filePane = (root: string, path: string): Pane => ({ type: 'file', root, path })
+export const browserPane = (page: string): Pane => ({ type: 'browser', page })
 export const alone = (pane: Pane): Layout => ({ tree: pane, at: pane })
 
 export const panes = (tree: Tree): Pane[] => (isSplit(tree) ? [...panes(tree.first), ...panes(tree.second)] : [tree])
@@ -156,3 +159,7 @@ export function living(layouts: Layout[], chats: Set<string>): Layout[] {
   const gone = (l: Layout) => panes(l.tree).filter((p) => p.type === 'chat' && !chats.has(p.chat))
   return layouts.map((l) => gone(l).reduce<Layout | null>((rest, pane) => rest && close(rest, pane), l)).filter((l) => l !== null).filter(lasting)
 }
+
+/** The layouts without web pages, which end with the window: none loads before the user asks for it. */
+export const withoutPages = (layouts: Layout[]): Layout[] =>
+  layouts.map((l) => panes(l.tree).filter((p) => p.type === 'browser').reduce<Layout | null>((rest, pane) => rest && close(rest, pane), l)).filter((l) => l !== null).filter(lasting)

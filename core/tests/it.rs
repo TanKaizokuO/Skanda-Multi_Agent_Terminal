@@ -1451,7 +1451,17 @@ fn an_agent_uses_tools_once_the_user_allows_them() {
         .iter()
         .map(|t| &t["name"])
         .collect();
-    assert_eq!(names, ["list_chats", "read_chat"]);
+    let listed = [
+        "list_chats",
+        "read_chat",
+        "browser_open",
+        "browser_read",
+        "browser_click",
+        "browser_type",
+        "browser_picture",
+        "browser_console",
+    ];
+    assert_eq!(names, listed);
     assert_eq!(tools[1]["inputSchema"]["type"], "object");
 
     // This window is too old to ask the user.
@@ -1526,7 +1536,14 @@ fn an_agent_uses_tools_once_the_user_allows_them() {
     let (why, failed) = agent.result(9);
     assert!(failed && why.contains("switched these tools off"), "{why}");
     agent.ask(10, "tools/list", json!({}));
-    assert_eq!(agent.answer(10)["result"]["tools"], json!([]));
+    let left = agent.answer(10)["result"]["tools"].clone();
+    let left = left.as_array().unwrap();
+    assert!(
+        !left.is_empty()
+            && left
+                .iter()
+                .all(|t| t["name"].as_str().unwrap().starts_with("browser_"))
+    );
     w.ok("tools.switch", json!({"group": "chats", "on": true}));
     w.input(chat, &format!("{}\r", SH.nothing()));
     w.field(chat, "untouched", json!(false));

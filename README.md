@@ -6,7 +6,7 @@
 
 **A simple terminal for running and managing many coding agents.**
 
-Linux and macOS · 140 automated tests · no account · no tracking
+Linux and macOS · over 300 automated tests · no account · no tracking
 
 [Install](#install) · [Features](#features) · [Look around](#look-around) · [Keys](#keys) · [Status](#status) · [Run from source](#run-from-source) · [License](#license)
 
@@ -109,6 +109,8 @@ right-click on a + button lists them too. One set to run at once is run at a she
 else it is only typed.
 Open and edit a file beside the terminal: <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>L</kbd> lists the files of the folder,
 <kbd>Enter</kbd> opens one and <kbd>Ctrl</kbd> <kbd>S</kbd> saves it. Markdown can also be shown formatted.
+See the page you are building beside the terminal: <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>G</kbd>, then an address such as
+`localhost:3000`. It is for testing pages, not an everyday browser: no downloads, saved passwords or extensions.
 
 <table>
 <tr>
@@ -147,8 +149,12 @@ Skanda follows your system's dark or light setting. The button at the top right 
   changes arrive as uncommitted edits, and where both sides changed the same lines Skanda asks first.
 - **See the pull request.** With GitHub's `gh` installed and signed in, the line above the terminal shows the pull request
   of the chat's folder, its checks and its review. The log of a failed check can go to the agent, after you have read it.
-  For this, and for nothing else, Skanda reaches the network, through your `gh`: at most once a minute and once more
+  Besides the web pages you or an agent open, this is all Skanda uses the network for, through your `gh`: at most once a minute and once more
   when an agent stops, and not while the window is hidden.
+- **Let an agent test your page.** With your permission Claude Code opens a page in a pane beside its chat, reads it,
+  clicks, types, takes pictures and reads the console. It can then open everything your computer reaches, also
+  `localhost` and your own network. You see what it does, and **Stop** ends it at once. A page you opened yourself is
+  yours until you hand it over. Frames of other sites are not read, and a page can still try to mislead an agent.
 - **One task, several agents.** The Orchestrator in the sidebar is an agent that splits a big task and gives the parts to
   up to four workers. You see each worker as a chat under it, answer the ones that ask, and decide what to keep: every
   worker has a separate copy, and nothing reaches your folder without **Keep changes**. Outside Git there is one worker at
@@ -159,7 +165,7 @@ Skanda follows your system's dark or light setting. The button at the top right 
   to go on with another account and the same conversation, or does it by itself if you switch that on. Codex does not report
   its limits. Check the terms of your provider: some limit the use of several accounts.
 - **Agents can work with Skanda.** Claude Code gets Skanda's own tools, beside your other MCP servers. For now they list
-  your open chats and read the state of one, never what is on its screen. The first use in a chat asks you, and you can
+  your open chats and read the state of one, never what is on its screen, and use a web page. The first use in a chat asks you, and you can
   take your answer back or switch the tools off in Settings. To give them to another agent that knows MCP, add a server
   with the command that `echo "$SKANDA_CORE"` prints in a chat and the argument `--tools`, and let it pass on the
   variables `SKANDA_CHAT` and `SKANDA_SOCKET`. Your own programs can claim to be any chat, so the question does not
@@ -186,7 +192,8 @@ Skanda follows your system's dark or light setting. The button at the top right 
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>P</kbd> | Close the pane; its chat stays open as a tab |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd> | Find text in the chat or file with the keyboard |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>L</kbd> | Show or hide the files of the folder |
-| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>J</kbd> | Go to the next pane; in a file, the way out of the editor |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>J</kbd> | Go to the next pane; the way out of a file or a web page |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>G</kbd> | Open a web page beside the terminal, or go to its address |
 | <kbd>Ctrl</kbd> <kbd>S</kbd> | Save the file, in a file pane |
 | <kbd>Ctrl</kbd> <kbd>+</kbd> / <kbd>−</kbd> / <kbd>0</kbd> | Bigger, smaller or usual text |
 | <kbd>Ctrl</kbd> <kbd>,</kbd> | Settings, where the letters of these keys can be changed |

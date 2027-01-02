@@ -1,8 +1,8 @@
 /** The keys of docs/LOOK.md. Every other key reaches the shell. */
-import { closeChat, closeFind, closeOverlays, closePane, copySelection, goToward, isSplit, newChat, newHere, nextPane, nudgePane, openFind, openSwitcher, pasteClipboard, reopen, select, setFontSize, splitPane, step, toggleFiles, toggleSidebar } from './actions'
+import { closeChat, closeFind, closeOverlays, closePane, copySelection, goToward, isSplit, goToWeb, newChat, newHere, nextPane, nudgePane, openFind, openSwitcher, pasteClipboard, reopen, select, setFontSize, splitPane, step, toggleFiles, toggleSidebar } from './actions'
 import { mates } from './groups'
 import type { Side } from './layout'
-import { get, set, useView, type ActionId } from './store'
+import { get, set, subscribe, useView, type ActionId } from './store'
 import { FONT_SIZE } from './theme'
 
 export const mac = window.app.platform === 'darwin'
@@ -20,7 +20,8 @@ export const ACTIONS = [
   { id: 'splitDown', name: 'Split the pane, new chat below', letter: 'o', run: () => void splitPane('down') },
   { id: 'closePane', name: 'Close the pane, its chat stays open', letter: 'p', run: () => closePane() },
   { id: 'files', name: 'Show the files of this folder', letter: 'l', run: toggleFiles },
-  // Also the way out of a file, whose editor has the arrows for itself.
+  { id: 'web', name: 'Open a web page, or go to its address', letter: 'g', run: goToWeb },
+  // Also the way out of a web page, and of a file, whose editor has the arrows for itself.
   { id: 'nextPane', name: 'Go to the next pane', letter: 'j', run: nextPane },
 ] as const satisfies { id: ActionId; name: string; letter: string; run(): void }[]
 export type Action = (typeof ACTIONS)[number]
@@ -40,7 +41,7 @@ export const FIXED: [string, string][] = [
 const ARROWS: Partial<Record<string, Side>> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' }
 
 type Letters = Partial<Record<ActionId, string>>
-const letterOf = (id: ActionId, keys: Letters): string => keys[id] ?? ACTIONS.find((a) => a.id === id)!.letter
+export const letterOf = (id: ActionId, keys: Letters): string => keys[id] ?? ACTIONS.find((a) => a.id === id)!.letter
 export const keyLabel = (id: ActionId, keys: Letters): string => (mac ? '⌘' : 'Ctrl+Shift+') + letterOf(id, keys).toUpperCase()
 export const useKey = (id: ActionId): string => useView((v) => keyLabel(id, v.keys))
 
@@ -65,6 +66,21 @@ export function installKeys(): void {
     },
     true,
   )
+}
+
+/** Tells the main process which keys it has to take from a web page that has the keyboard. */
+export function watchKeys(): void {
+  let told = ''
+  const tell = () => {
+    const { keys, core, current } = get()
+    const letters = ACTIONS.map((a) => letterOf(a.id, keys)).join('')
+    const tabs = core ? mates(core, current).length : 0
+    if (told === `${letters}${tabs}`) return
+    told = `${letters}${tabs}`
+    window.app.pageKeys(letters, tabs)
+  }
+  tell()
+  subscribe(tell)
 }
 
 function shortcut(event: KeyboardEvent): (() => void) | null {
