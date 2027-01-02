@@ -209,6 +209,7 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 /* ---------- terminal: solid, never blurred ---------- */
 #terms { flex: 1; min-height: 0; position: relative; }
 .term { position: absolute; inset: 14px 4px 10px 20px; }
+.term.dropping { border-radius: 8px; outline: 1.5px solid var(--amber-fill); outline-offset: 2px; }
 .term .xterm { height: 100%; }
 .term .xterm .xterm-viewport { background: transparent !important; overflow: hidden; }
 ::-webkit-scrollbar { width: 8px; height: 8px; }

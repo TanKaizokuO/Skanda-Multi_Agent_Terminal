@@ -24,6 +24,7 @@ Use "folder", "chat", "separate copy". Never show "project", "worktree" or a bra
 10. Separate copies: the first agent in a folder works directly in it. If another agent is already active in the same Git repository, a new agent gets its own Git worktree, made from the last commit. The user is told, not asked. Changes reach the real folder only through "Keep changes", as edits that are not committed; where both sides changed the same lines the user is asked first. "Discard" confirms first. A copy with changes is never deleted by itself, also when its chat is closed.
 11. Closing the window while agents work asks: keep running, stop, or cancel.
 12. Settings: main folder, text size, theme, notifications, and the letters of the app's keys. The window comes back with the size and place it had. A folder can be opened in the file manager or in an installed editor; the app itself shows no files.
+13. Files and folders dropped on the terminal are typed at the cursor as quoted paths, and nothing runs. A drop with a line break or another control character in a name is refused.
 
 ## Architecture
 - `core/` Rust background program. Owns shells, folders, history, search, separate copies and every rule above.

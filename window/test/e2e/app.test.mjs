@@ -1,9 +1,9 @@
 /** The built app against the fake core, in a headless compositor. Steps run in order on one window. */
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
-import { appEnv, cleanUp, coreClient, launch, makeSandbox, onScreen, resize, screen, startDisplay, waitFor } from './harness.mjs'
+import { appEnv, cleanUp, coreClient, dragFiles, launch, makeSandbox, onScreen, resize, screen, startDisplay, waitFor } from './harness.mjs'
 
 let sb, display, env, app, page, errors, core
 
@@ -613,6 +613,38 @@ test('several pasted lines ask first unless the program wants pastes marked', as
   await page.keyboard.press('Control+Shift+V')
   await waitFor(async () => (await sent()).slice(then).includes('\x1b[201~'), 'the bracketed paste')
   assert.equal((await sent()).slice(then), '\x1b[200~one\rtwo\r\x1b[201~')
+  await page.keyboard.press('Control+C')
+})
+
+test('dropped files are typed as quoted paths, and nothing runs', async () => {
+  const names = ["a b's.txt", 'second $HOME.txt', 'evil\nrm x.txt']
+  const [quoted, second, evil] = names.map((name) => {
+    writeFileSync(join(sb.main, name), '')
+    return join(sb.main, name)
+  })
+  const sent = async () => (await calls()).filter((c) => c.method === 'input').map((c) => c.data).join('')
+  const term = page.locator('.term:not([hidden])')
+  let before = (await sent()).length
+
+  const drag = await dragFiles(page, term, [quoted, second])
+  await page.locator('.term.dropping').waitFor()
+  await drag.drop()
+  // This chat asked for pastes to be marked, two tests up.
+  const typed = `\x1b[200~'${sb.main}/a b'\\''s.txt' '${sb.main}/second $HOME.txt' \x1b[201~`
+  await waitFor(async () => (await sent()).slice(before) === typed, 'the two paths, in order')
+  assert.equal(await page.locator('.term.dropping').count(), 0)
+  await page.keyboard.press('Control+C')
+
+  before = (await sent()).length
+  await (await dragFiles(page, term, [quoted, evil])).drop()
+  await page.locator('.toast', { hasText: 'Nothing was typed' }).waitFor()
+  // A tab carries no file. The key after it is the only thing that reaches the shell.
+  await page.locator('#topline .tab.sel').dragTo(term)
+  // Dragging the tab took the keys from the terminal.
+  await page.evaluate(() => window.__test.terminal().focus())
+  await page.keyboard.type('z')
+  await waitFor(async () => (await sent()).length > before, 'the key')
+  assert.equal((await sent()).slice(before), 'z')
   await page.keyboard.press('Control+C')
 })
 

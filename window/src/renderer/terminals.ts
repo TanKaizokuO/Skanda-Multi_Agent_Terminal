@@ -63,6 +63,7 @@ export class Terminals {
     private readonly openLink: (url: string) => void,
     private readonly paste: (text: string) => void,
     private readonly found: (at: number, count: number) => void,
+    private readonly dropped: (files: File[]) => void,
   ) {
     this.dark.addEventListener('change', () => {
       for (const { term } of this.pool) term.options.theme = this.theme()
@@ -260,6 +261,23 @@ export class Terminals {
       },
       true,
     )
+    // Files from the file manager. Tabs and folders dragged inside the window carry no files, and pass by.
+    element.addEventListener('dragover', (event) => {
+      if (!event.dataTransfer?.types.includes('Files')) return
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'copy'
+      element.classList.add('dropping')
+    })
+    element.addEventListener('dragleave', (event) => {
+      if (!element.contains(event.relatedTarget as Node | null)) element.classList.remove('dropping')
+    })
+    element.addEventListener('drop', (event) => {
+      element.classList.remove('dropping')
+      const files = [...(event.dataTransfer?.files ?? [])]
+      if (!files.length) return
+      event.preventDefault()
+      this.dropped(files)
+    })
     return entry
   }
 

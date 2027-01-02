@@ -163,6 +163,25 @@ export async function cleanUp(sandbox) {
   if (!process.env.WINDOW_TEST_KEEP) rmSync(sandbox.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 }
 
+/**
+ * Holds files over an element, as the file manager does, until `drop`. It goes through the browser's own drag,
+ * because a File made up by the page has no path.
+ */
+export async function dragFiles(page, target, files) {
+  const cdp = await page.context().newCDPSession(page)
+  const box = await target.boundingBox()
+  const send = (type) =>
+    cdp.send('Input.dispatchDragEvent', { type, x: box.x + box.width / 2, y: box.y + box.height / 2, data: { items: [], files, dragOperationsMask: 1 } })
+  await send('dragEnter')
+  await send('dragOver')
+  return {
+    async drop() {
+      await send('drop')
+      await cdp.detach()
+    },
+  }
+}
+
 export const screen = (page) => page.evaluate(() => window.__test.screen())
 export const onScreen = (page, text, timeout = 8000) =>
   page.waitForFunction((t) => window.__test.screen().includes(t), text, { timeout })

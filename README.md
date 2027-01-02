@@ -96,6 +96,7 @@ the sidebar. Your other chats stay where they are. Only a folder you pin also ga
 To have two folders as one, drag the name of one onto the other; right-click the name, or one of its chats, to take it
 out again.
 The tabs at the top are the open chats of the folder on screen. The history at the bottom follows that chat.
+Drop files or folders from your file manager onto the terminal to type their paths; nothing runs until you press Enter.
 
 <table>
 <tr>

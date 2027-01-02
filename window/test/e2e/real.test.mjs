@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, afterEach, before, test } from 'node:test'
-import { appEnv, cleanUp, coreClient, launch, makeSandbox, onScreen, realCore, resize, screen, startDisplay, waitFor } from './harness.mjs'
+import { appEnv, cleanUp, coreClient, dragFiles, launch, makeSandbox, onScreen, realCore, resize, screen, startDisplay, waitFor } from './harness.mjs'
 
 const skip = !existsSync(realCore) && 'core/target/release/core is not built'
 const shell = ['/usr/bin/zsh', '/bin/zsh', '/bin/bash'].find((s) => existsSync(s))
@@ -100,6 +100,21 @@ test('colour, wide characters and emoji arrive intact', { skip }, async () => {
     }
   })
   assert.deepEqual(colour, { rgb: true, wide: 2 })
+})
+
+test('a dropped file is one argument of the shell, and nothing runs until Enter', { skip }, async () => {
+  const files = ["a b's.txt", 'x $HOME `y`\\z.txt'].map((name) => join(sb.main, 'Nakama', name))
+  for (const file of files) writeFileSync(file, '')
+  // Long paths wrap, so the lines are read as one.
+  const joined = () => page.evaluate(() => window.__test.screen().replaceAll('\n', ''))
+  await run('clear')
+  await page.keyboard.type("printf '<%s>' ")
+  await (await dragFiles(page, page.locator('.term:not([hidden])'), files)).drop()
+  await page.waitForFunction(() => window.__test.screen().replaceAll('\n', '').includes('z.txt'))
+  assert.ok(!(await joined()).includes('<'.concat(sb.main)), 'nothing ran yet')
+  await page.keyboard.press('Enter')
+  const args = files.map((file) => `<${file}>`).join('')
+  await page.waitForFunction((a) => window.__test.screen().replaceAll('\n', '').includes(a), args)
 })
 
 test('the window and the shell agree on the size, before and after resizing', { skip }, async () => {

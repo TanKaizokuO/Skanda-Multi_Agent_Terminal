@@ -3,7 +3,7 @@ import { notice } from '../../src/main/attention'
 import { checkRequest } from '../../src/main/validate'
 import { groups, mates, moved, neighbour, numbers, partOf, pins, recent, reordered, shownIn, whereIn } from '../../src/renderer/groups'
 import { loadOf } from '../../src/renderer/components/Mark'
-import { cleanPaste, pastedLines } from '../../src/renderer/paste'
+import { cleanPaste, pastedLines, quotePath } from '../../src/renderer/paste'
 import { age, baseName, tilde, within } from '../../src/renderer/paths'
 import { DARK, LIGHT } from '../../src/renderer/theme'
 import { webLink } from '../../src/shared/links'
@@ -186,4 +186,24 @@ describe('terminal colours', () => {
       }
     })
   }
+})
+
+describe('the path of a dropped file', () => {
+  it('is one argument in a POSIX shell, whatever the name holds', () => {
+    expect(quotePath("/h/a b's.txt", 'linux')).toBe("'/h/a b'\\''s.txt'")
+    expect(quotePath('/h/$HOME `id` "x";&|', 'darwin')).toBe('\'/h/$HOME `id` "x";&|\'')
+    expect(quotePath('/h/a\\b', 'linux')).toBe("'/h/a'\\\\'b'")
+  })
+  it('is quoted for PowerShell and cmd on Windows', () => {
+    expect(quotePath("C:\\a b's & (c).txt", 'win32')).toBe('"C:\\a b\'s & (c).txt"')
+    expect(quotePath("C:\\$env's `x`.txt", 'win32')).toBe("'C:\\$env''s `x`.txt'")
+    expect(quotePath('C:\\\u201d;calc;.txt', 'win32')).toBe("'C:\\\u201d;calc;.txt'")
+    expect(quotePath('C:\\$x & calc.txt', 'win32'), 'no quoting is safe in both').toBeNull()
+  })
+  it('is refused with a line break or another control character', () => {
+    for (const bad of ['\n', '\r', '\t', '\x1b', '\x03', '\x7f', '\x9b']) {
+      expect(quotePath(`/h/a${bad}rm -rf x`, 'linux')).toBeNull()
+      expect(quotePath(`C:\\a${bad}b`, 'win32')).toBeNull()
+    }
+  })
 })

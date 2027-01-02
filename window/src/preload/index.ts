@@ -1,5 +1,5 @@
 /** The only door between the page and the system. */
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { AppEvent, Bridge } from '../shared/bridge'
 
 const PORT = 'data-port'
@@ -19,6 +19,7 @@ const bridge: Bridge = {
   window: (action) => ipcRenderer.send('window', action),
   closeAnswer: (answer) => ipcRenderer.send('close-answer', answer),
   chooseFolder: () => ipcRenderer.invoke('choose-folder'),
+  filePath: (file) => webUtils.getPathForFile(file),
   readClipboard: () => ipcRenderer.invoke('read-clipboard'),
   writeClipboard: (text) => ipcRenderer.send('write-clipboard', text),
   openLink: (url) => ipcRenderer.send('open-link', url),

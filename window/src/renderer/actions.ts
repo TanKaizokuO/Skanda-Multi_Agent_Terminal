@@ -2,7 +2,7 @@
 import type { AppEvent, Connection, Theme } from '../shared/bridge'
 import type { Chat, Join, Method, Requests, State } from '../shared/protocol'
 import { mates, moved, neighbour, partOf, recent, reordered, shownIn } from './groups'
-import { cleanPaste, pastedLines } from './paste'
+import { cleanPaste, pastedLines, quotePath } from './paste'
 import { baseName } from './paths'
 import { get, set, type MenuItem } from './store'
 import { Terminals } from './terminals'
@@ -30,7 +30,7 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1) 
 export const terminals = new Terminals(call, (url) => app.openLink(url), paste, (at, count) => {
   const { find } = get()
   if (find && (find.at !== at || find.count !== count)) set({ find: { ...find, at, count } })
-})
+}, dropFiles)
 
 export const chatById = (id: number | null): Chat | undefined => get().core?.chats.find((c) => c.id === id)
 
@@ -403,6 +403,19 @@ export function paste(text: string): void {
   const lines = pastedLines(clean)
   if (lines > 1 && !term.modes.bracketedPasteMode) set({ dialog: { type: 'paste', text: clean, lines, chat } })
   else term.paste(clean)
+}
+
+/** Types the paths of dropped files at the cursor, and runs nothing. */
+export function dropFiles(files: File[]): void {
+  const quoted = files
+    .map((file) => app.filePath(file))
+    .filter(Boolean)
+    .map((path) => quotePath(path, app.platform))
+  if (quoted.includes(null)) return toast('Nothing was typed: a file name has a line break or other characters that are not safe to type.')
+  if (!quoted.length) return
+  // The space at the end keeps a second drop apart from this one.
+  paste(`${quoted.join(' ')} `)
+  terminals.focus()
 }
 
 export function confirmPaste(text: string, chat: number): void {
