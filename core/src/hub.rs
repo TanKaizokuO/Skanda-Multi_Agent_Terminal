@@ -4,11 +4,12 @@ mod accounts;
 mod calls;
 mod control;
 mod pulls;
+mod talk;
 mod workers;
 
 use crate::agent::{self, Agent, Status};
 use crate::awake::{Awake, Mode};
-use crate::client::Client;
+use crate::client::{Client, Stream};
 use crate::copy::{self, Copy, Kept};
 use crate::files;
 use crate::proto::{Error, event, json_frame, output_frame};
@@ -63,6 +64,7 @@ struct Info {
     accounts: BTreeMap<String, String>,
     account: Option<String>,
     limited: bool,
+    view: &'static str,
 }
 
 struct Chat {
@@ -93,6 +95,8 @@ struct Chat {
     load: Option<u8>,
     /// Typed at the first prompt.
     first: Option<String>,
+    /// What is said there, when it is shown as a talk.
+    talk: Option<talk::Talk>,
     /// A saved entry that goes in at the first prompt.
     waiting: Option<Quick>,
     /// For an Orchestrator and its workers.
@@ -140,6 +144,11 @@ impl Chat {
             accounts: self.record.more.accounts.clone(),
             account: self.account.clone(),
             limited: self.limited,
+            view: if self.record.more.talk {
+                "talk"
+            } else {
+                "terminal"
+            },
         }
     }
 
@@ -181,6 +190,8 @@ struct State {
     socket: PathBuf,
     /// Where separate copies are made.
     copies: PathBuf,
+    /// Where the pipes of talks are.
+    talks: PathBuf,
     hub: Weak<Hub>,
     accounts: accounts::Accounts,
     tools: calls::Desk,
@@ -423,6 +434,8 @@ impl State {
         // Control of the desktop ends with the chat and with the core.
         let permits = &mut record.more.tools;
         permits.retain(|group, permit| *group != tools::COMPUTER.id || !permit.allow);
+        // The user has another shell now.
+        record.more.talk &= shell::takes_pipes();
         if let Err(e) = self.store.save_chat(&record, touched) {
             pty.kill();
             return Err(e.into());
@@ -444,6 +457,7 @@ impl State {
             changed_files: 0,
             load: None,
             first,
+            talk: None,
             waiting: None,
             crew: workers::Crew::default(),
             seen: control::Seen::default(),
@@ -456,6 +470,7 @@ impl State {
             sent: None,
         };
         self.chats.insert(id, chat);
+        self.open_talk(hub, id)?;
         self.relist();
         self.recount(hub, id);
         Ok(id)
@@ -486,7 +501,7 @@ impl State {
         let chat = self.chats.remove(&id)?;
         self.end_calls(|call| call.chat == id, "The chat was closed.");
         complain(self.store.close_chat(&chat.record.key, now()));
-        self.clients.values().for_each(|c| c.discard(id));
+        self.discard(id);
         self.events
             .push(event("chat.removed", json!({ "chat": id })));
         if chat.touched {
@@ -503,6 +518,14 @@ impl State {
         Some(thread::spawn(move || hub.ended(&key, programs)))
     }
 
+    /// Nothing that waits for a window is about this chat any more.
+    fn discard(&self, id: u32) {
+        for client in self.clients.values() {
+            client.discard(Stream::Terminal(id));
+            client.discard(Stream::Talk(id));
+        }
+    }
+
     /// Ends the shell of a chat that the next start opens again, as after a
     /// restart of the computer. One that was never used leaves no trace.
     fn put_down(&mut self, id: u32) -> Option<JoinHandle<()>> {
@@ -513,7 +536,7 @@ impl State {
         // Off the list first: the prompt that shows once its agent is gone
         // must not count as the user leaving that agent.
         let chat = self.chats.remove(&id)?;
-        self.clients.values().for_each(|c| c.discard(id));
+        self.discard(id);
         self.events
             .push(event("chat.removed", json!({ "chat": id })));
         chat.pty.kill()
@@ -536,10 +559,17 @@ impl State {
         match report {
             Report::Prompt { cwd } => {
                 chat.integrated = true;
-                chat.running = false;
+                let ran = std::mem::replace(&mut chat.running, false);
                 let left = chat.agent.take().is_some();
                 (chat.account, chat.limited) = (None, false);
-                if let Some(mut first) = chat.first.take() {
+                if chat.talk.is_some() {
+                    let first = chat.first.take();
+                    // Another prompt may show before the agent has started.
+                    if first.is_none() && ran && std::mem::take(&mut chat.record.more.live) {
+                        self.save(id);
+                    }
+                    self.talk_prompt(id, first, ran);
+                } else if let Some(mut first) = chat.first.take() {
                     first.push('\r');
                     let hub = hub.clone();
                     // Once the prompt stands, or the line would show twice.
@@ -566,7 +596,7 @@ impl State {
                     chat.agent = rules::command_agent(&command).map(Agent::new);
                 }
                 chat.record.at = now();
-                if rules::stores_command(&command) {
+                if chat.talk.is_none() && rules::stores_command(&command) {
                     let mut end = command.len().min(COMMAND_LIMIT);
                     while !command.is_char_boundary(end) {
                         end -= 1;
@@ -605,7 +635,12 @@ impl State {
             .ok_or_else(no_chat)?;
         let helper = p["helper"].as_bool().unwrap_or(false);
         let agent = chat.agent.get_or_insert_with(|| Agent::new("claude"));
+        let status = agent.status;
         agent.event(event, p["tool"].as_str().unwrap_or_default(), helper);
+        // A talk is followed by what is said in it.
+        if chat.talk.is_some() {
+            agent.status = status;
+        }
         let stopped = !agent.status.at_work();
         if !helper {
             let worker = chat.record.more.parent.is_some();
@@ -670,7 +705,7 @@ impl State {
             &json!({ "id": request, "result": { "chat": id } }),
         ));
         let frame = chat.replay_frame(id);
-        client.push_replay(id, frame);
+        client.push_replay(Stream::Terminal(id), frame);
         chat.viewers.insert(client.id);
         chat.record.at = now();
         // A full-screen program redraws only when the size changes, so an
@@ -759,12 +794,15 @@ impl State {
             "agent.report" => self.agent_report(hub, p),
             "agent.account" => self.account_for(p),
             "chat.setAccount" => self.set_account(p),
+            "chat.setView" => self.set_view(p),
+            "talk.attach" | "talk.detach" | "talk.older" | "talk.send" | "talk.answer"
+            | "talk.interrupt" => self.talk_call(client, method, p),
             "account.add" | "account.rename" | "account.remove" | "account.choose"
             | "account.switch" | "account.open" => self.account_call(hub, method, p),
             "chat.detach" => {
                 let id = chat_id(p)?;
                 self.chat(id)?.viewers.remove(&client.id);
-                client.discard(id);
+                client.discard(Stream::Terminal(id));
                 Ok(json!({}))
             }
             "chat.resize" => {
@@ -1076,6 +1114,16 @@ impl State {
         if chat.exited {
             return Err(Error::new("not_found", "this chat has ended"));
         }
+        if let Some(talk) = &chat.talk {
+            // Where the user writes is a thing of the window.
+            if !run {
+                return Err(Error::new("talk", "the window has to put this in"));
+            }
+            if talk.asks() {
+                return Err(Error::new("busy", "Claude Code is asking something"));
+            }
+            return self.say(id, text);
+        }
         let prompt = chat.agent.is_none() && chat.integrated && !chat.running && !chat.pty.busy();
         let agent = chat.agent.as_ref();
         let enter = run && agent.map_or(prompt, |a| a.status != Status::NeedsYou);
@@ -1153,6 +1201,7 @@ impl Hub {
             hostname: os::hostname(),
             socket,
             copies: scripts.with_file_name("copies"),
+            talks: scripts.with_file_name("talks"),
             hub: Weak::new(),
             accounts: accounts::Accounts::new(scripts.with_file_name("accounts")),
             tools: calls::Desk::default(),
@@ -1175,6 +1224,8 @@ impl Hub {
     /// computer, or after `shutdown`. An agent that was running takes up its conversation.
     pub fn reopen(self: &Arc<Self>) {
         let mut state = self.lock();
+        // Pipes of a core that was killed.
+        let _ = std::fs::remove_dir_all(&state.talks);
         let left = state.store.left_open().unwrap_or_else(|e| {
             eprintln!("core: chats of the last run: {e}");
             Vec::new()
@@ -1433,6 +1484,7 @@ impl Hub {
             chat.viewers.remove(&id);
         }
         state.tools_left(id);
+        state.talks_left(id);
         state.publish();
     }
 
@@ -1535,7 +1587,9 @@ impl Hub {
 
     pub fn input(&self, id: u32, data: Vec<u8>) {
         let mut state = self.lock();
-        if state.typed(id, data) {
+        // Keys in the terminal behind a talk could only disturb it.
+        let talks = state.chats.get(&id).is_some_and(|c| c.talk.is_some());
+        if !talks && state.typed(id, data) {
             state.publish();
         }
     }
@@ -1565,7 +1619,7 @@ impl Hub {
             let viewers: Vec<u64> = chat.viewers.iter().copied().collect();
             for viewer in viewers {
                 if let Some(client) = state.clients.get(&viewer) {
-                    client.push_output(id, frame.clone());
+                    client.push_output(Stream::Terminal(id), frame.clone());
                 }
             }
         }
@@ -1636,21 +1690,32 @@ impl Hub {
         if std::mem::replace(&mut chat.exited, true) {
             return;
         }
+        state.talk_lost(id);
+        let Ok(chat) = state.chat(id) else { return };
         if rules::on_exit(signalled, code, chat.touched) == rules::ExitAction::Close {
             state.retire(id);
         }
         state.publish();
     }
 
-    pub fn resync(&self, client: &Client, chats: &[u32]) {
+    pub fn resync(&self, client: &Client, streams: &[Stream]) {
         let mut state = self.lock();
-        for &id in chats {
-            match state.chats.get_mut(&id) {
-                Some(chat) if chat.viewers.contains(&client.id) => {
-                    let frame = chat.replay_frame(id);
-                    client.push_replay(id, frame);
+        for &stream in streams {
+            let frame = match stream {
+                Stream::Terminal(id) => state.chats.get_mut(&id).and_then(|chat| {
+                    let there = chat.viewers.contains(&client.id);
+                    there.then(|| chat.replay_frame(id))
+                }),
+                Stream::Talk(id) if state.sees_talk(client.id, id) => {
+                    // The others get what is new; here the whole replaces it.
+                    state.tell_windows(id);
+                    state.talk_reset(id)
                 }
-                _ => client.discard(id),
+                Stream::Talk(_) => None,
+            };
+            match frame {
+                Some(frame) => client.push_replay(stream, frame),
+                None => client.discard(stream),
             }
         }
     }

@@ -206,6 +206,15 @@ impl ProcessTree {
     }
 }
 
+/// A shell here cannot start a program with one: see `shell::takes_pipes`.
+pub fn named_pipe(_path: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+pub fn open_pipe(_path: &Path) -> io::Result<std::fs::File> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
 pub fn hostname() -> String {
     std::env::var("COMPUTERNAME").unwrap_or_default()
 }

@@ -11,28 +11,35 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-/// Terminal output waiting for one window, beyond which a chat's stream is
+/// Terminal output and talks waiting for one window, beyond which a stream of a chat is
 /// dropped and replayed later.
 const OUTPUT_LIMIT: usize = 8 << 20;
 /// Responses and events waiting, beyond which the window is given up on.
 const CONTROL_LIMIT: usize = 16 << 20;
 
+/// What can be left out for a slow window and sent again as a whole, by chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Stream {
+    Terminal(u32),
+    Talk(u32),
+}
+
 #[derive(Default)]
 struct Queue {
-    /// Whole frames; output frames name their chat.
-    items: VecDeque<(Option<u32>, Arc<Vec<u8>>)>,
+    /// Whole frames; those of a stream name it.
+    items: VecDeque<(Option<Stream>, Arc<Vec<u8>>)>,
     output: usize,
     control: usize,
-    lagging: BTreeSet<u32>,
+    lagging: BTreeSet<Stream>,
     sending: bool,
     closed: bool,
 }
 
 impl Queue {
-    fn drop_chat(&mut self, chat: u32) {
+    fn drop_stream(&mut self, stream: Stream) {
         let output = &mut self.output;
         self.items.retain(|(of, frame)| {
-            let keep = *of != Some(chat);
+            let keep = *of != Some(stream);
             if !keep {
                 *output -= frame.len();
             }
@@ -44,8 +51,8 @@ impl Queue {
 #[derive(Debug, PartialEq)]
 enum Next {
     Frame(Arc<Vec<u8>>),
-    /// The queue ran empty and these chats need a fresh replay.
-    Resync(Vec<u32>),
+    /// The queue ran empty and these streams need a fresh replay.
+    Resync(Vec<Stream>),
     Closed,
 }
 
@@ -89,35 +96,35 @@ impl Client {
         self.changed.notify_all();
     }
 
-    pub fn push_output(&self, chat: u32, frame: Arc<Vec<u8>>) {
+    pub fn push_output(&self, stream: Stream, frame: Arc<Vec<u8>>) {
         let mut q = self.lock();
-        if q.lagging.contains(&chat) {
+        if q.lagging.contains(&stream) {
             return;
         }
         if q.output + frame.len() > OUTPUT_LIMIT {
-            q.drop_chat(chat);
-            q.lagging.insert(chat);
+            q.drop_stream(stream);
+            q.lagging.insert(stream);
         } else {
             q.output += frame.len();
-            q.items.push_back((Some(chat), frame));
+            q.items.push_back((Some(stream), frame));
         }
         self.changed.notify_all();
     }
 
-    /// Replaces whatever is queued for the chat.
-    pub fn push_replay(&self, chat: u32, frame: Vec<u8>) {
+    /// Replaces whatever is queued for the stream.
+    pub fn push_replay(&self, stream: Stream, frame: Vec<u8>) {
         let mut q = self.lock();
-        q.lagging.remove(&chat);
-        q.drop_chat(chat);
+        q.lagging.remove(&stream);
+        q.drop_stream(stream);
         q.output += frame.len();
-        q.items.push_back((Some(chat), Arc::new(frame)));
+        q.items.push_back((Some(stream), Arc::new(frame)));
         self.changed.notify_all();
     }
 
-    pub fn discard(&self, chat: u32) {
+    pub fn discard(&self, stream: Stream) {
         let mut q = self.lock();
-        q.lagging.remove(&chat);
-        q.drop_chat(chat);
+        q.lagging.remove(&stream);
+        q.drop_stream(stream);
     }
 
     fn next(&self) -> Next {
@@ -128,8 +135,8 @@ impl Client {
             if q.closed {
                 return Next::Closed;
             }
-            if let Some((chat, frame)) = q.items.pop_front() {
-                match chat {
+            if let Some((stream, frame)) = q.items.pop_front() {
+                match stream {
                     Some(_) => q.output -= frame.len(),
                     None => q.control -= frame.len(),
                 }
@@ -169,7 +176,7 @@ fn write_loop(hub: &Hub, client: &Client, mut to: Box<dyn Write + Send>) {
                     break;
                 }
             }
-            Next::Resync(chats) => hub.resync(client, &chats),
+            Next::Resync(streams) => hub.resync(client, &streams),
             Next::Closed => break,
         }
     }
@@ -247,13 +254,13 @@ mod tests {
     fn overflow_drops_one_stream_and_asks_for_a_replay() {
         let client = Client::new(1, None, Box::new(|| {}));
         client.push_control(vec![1]);
-        client.push_output(2, Arc::new(vec![2; 10]));
+        client.push_output(Stream::Talk(1), Arc::new(vec![2; 10]));
         for _ in 0..OUTPUT_LIMIT / (1 << 20) + 2 {
-            client.push_output(1, Arc::new(vec![0; 1 << 20]));
+            client.push_output(Stream::Terminal(1), Arc::new(vec![0; 1 << 20]));
         }
         assert_eq!(client.next(), Next::Frame(Arc::new(vec![1])));
         assert_eq!(client.next(), Next::Frame(Arc::new(vec![2; 10])));
-        assert_eq!(client.next(), Next::Resync(vec![1]));
+        assert_eq!(client.next(), Next::Resync(vec![Stream::Terminal(1)]));
         assert_eq!(client.lock().output, 0);
     }
 }

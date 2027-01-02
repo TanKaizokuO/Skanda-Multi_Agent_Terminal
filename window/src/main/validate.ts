@@ -18,6 +18,11 @@ const version: Check = (v) => typeof v === 'string' && v.length <= 100
 const content: Check = (v) => typeof v === 'string' && Buffer.byteLength(JSON.stringify(v)) <= 7 << 20
 /** The core has the limits. */
 const place: Check = (v) => Number.isSafeInteger(v) && (v as number) >= 0
+/** A message to an agent goes as data, so it can hold anything. */
+const message: Check = (v) => typeof v === 'string' && v.trim().length > 0 && Buffer.byteLength(v) <= 256 << 10
+const answers: Check = (v) =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) && Object.keys(v).length <= 20 && JSON.stringify(v).length <= 64 << 10 &&
+  Object.values(v).every((a) => typeof a === 'string' || (Array.isArray(a) && a.every((one) => typeof one === 'string')))
 const ids: Check = (v) => Array.isArray(v) && v.length <= 1000 && v.every(id)
 const paths: Check = (v) => Array.isArray(v) && v.length <= 1000 && v.every(path)
 const limit: Check = (v) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 1000
@@ -79,6 +84,13 @@ const SHAPES: Record<Method, Record<string, Check>> = {
   'account.switch': { on: flag },
   'account.open': { id: text, ...size },
   'chat.setAccount': { ...chat, agent, account: text, resume: optional(flag) },
+  'chat.setView': { ...chat, view: (v) => v === 'terminal' || v === 'talk' },
+  'talk.attach': chat,
+  'talk.detach': chat,
+  'talk.older': { ...chat, before: place },
+  'talk.send': { ...chat, text: message },
+  'talk.answer': { ...chat, request: text, allow: flag, words: optional((v) => typeof v === 'string' && v.length <= 65536), answers: optional(answers) },
+  'talk.interrupt': chat,
 }
 
 /** The core checks it again, with every link followed. */

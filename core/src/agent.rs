@@ -50,12 +50,16 @@ pub fn resume_command(agent: &str, session: &str) -> Option<String> {
 /// the file of the old one and goes on in a new file of its own: without the
 /// last flag it would write into the folder of the old account.
 pub fn carry_command(transcript: &str) -> Option<String> {
+    let fine = Path::new(transcript).is_absolute() && transcript.ends_with(".jsonl");
+    let quoted = quoted(transcript).filter(|_| fine)?;
+    Some(format!("claude --resume {quoted} --fork-session"))
+}
+
+/// A path within quotes, for a line that is typed into a shell.
+pub fn quoted(path: &str) -> Option<String> {
     // Nothing that ends the quotes, in any shell. Fish also reads `\`.
     let odd = |c: char| c == '\'' || c.is_control() || (cfg!(unix) && c == '\\');
-    let fine = Path::new(transcript).is_absolute()
-        && transcript.ends_with(".jsonl")
-        && !transcript.contains(odd);
-    fine.then(|| format!("claude --resume '{transcript}' --fork-session"))
+    (!path.contains(odd)).then(|| format!("'{path}'"))
 }
 
 /// The id of the account whose folder a transcript is in. Empty for the normal one.

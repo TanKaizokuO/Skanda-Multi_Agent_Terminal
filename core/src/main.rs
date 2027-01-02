@@ -15,6 +15,7 @@ mod pull;
 mod rules;
 mod shell;
 mod store;
+mod talk;
 mod term;
 mod tools;
 

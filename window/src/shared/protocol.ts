@@ -29,7 +29,11 @@ export type Chat = {
   account?: string | null
   /** A limit has stopped its agent. */
   limited?: boolean
+  /** How it is shown. Missing from an older core, which means `terminal`. */
+  view?: ChatView
 }
+
+export type ChatView = 'terminal' | 'talk'
 
 /** The agents that can have several accounts. */
 export type AgentId = 'claude' | 'codex'
@@ -100,6 +104,42 @@ export type Content = { type: 'text'; text: string } | { type: 'image'; data: st
 /** `joined`, `awake`, `tools` and `accounts` are missing from a core older than them, which may still be running. */
 export type State = { mainFolder: string | null; pinned: string[]; joined?: Join[]; chats: Chat[]; home: string; awake?: Awake; tools?: Tools; accounts?: Accounts }
 
+/** One thing in a talk. `n` grows and never changes; text is plain data and can hold anything. */
+export type TalkItem = {
+  n: number
+  /** What the user said, what the agent said or thought, a tool it used, a request to the user, or a line of Skanda. */
+  kind: 'user' | 'text' | 'thinking' | 'tool' | 'ask' | 'note'
+  text: string
+  /** Something in it was too long and has been cut. */
+  cut?: boolean
+  /** More of the text is still to come. */
+  open?: boolean
+  /** Of a tool: the first four. Of a request: the others. */
+  state?: 'running' | 'done' | 'failed' | 'stopped' | 'waiting' | 'allowed' | 'refused' | 'withdrawn'
+  tool?: string
+  /** One line about what the tool is to do. */
+  about?: string
+  /** What the tool is given, as JSON with line breaks. */
+  input?: string
+  result?: string
+  /** The same for a tool and for the request about it. */
+  call?: string
+  /** Names a request in `talk.answer`. */
+  request?: string
+  questions?: TalkQuestion[]
+  answers?: TalkAnswers
+  /** A helper of the agent asks. */
+  helper?: boolean
+  /** How often the same note came again. */
+  again?: number
+}
+export type TalkQuestion = { question: string; header: string | null; options: { label: string; description: string | null }[]; many: boolean }
+/** By the text of the question: a label or free text, or several where `many`. */
+export type TalkAnswers = Record<string, string | string[]>
+export type TalkState = { state: 'starting' | 'open' | 'ended'; /** Why it has ended, for the user. */ why: string | null }
+/** `more`: there are older ones, for `talk.older`. `shortened`: the beginning is not held any more. */
+export type TalkPart = { items: TalkItem[]; more: boolean; shortened: boolean }
+
 export type CoreEvent =
   | { event: 'chat.updated'; data: { chat: Chat } }
   | { event: 'chat.removed'; data: { chat: number } }
@@ -114,6 +154,13 @@ export type CoreEvent =
   /** A chat goes on with another account after a limit, because the user allows that. */
   | { event: 'account.switched'; data: { chat: number; account: string } }
   | { event: 'tool.call'; data: ToolCall }
+  /** These four go only to a window that has sent `talk.attach` for the chat. The first is a new or a changed item. */
+  | { event: 'talk.item'; data: { chat: number; item: TalkItem } }
+  /** Goes to the end of the text of item `n`. */
+  | { event: 'talk.text'; data: { chat: number; n: number; text: string } }
+  | { event: 'talk.state'; data: { chat: number } & TalkState }
+  /** Takes the place of everything the window has of this talk. */
+  | { event: 'talk.reset'; data: { chat: number } & TalkState & TalkPart }
   | { event: 'quick.updated'; data: { quick: Quick[] } }
   /** A new chat did not get its entry: its lines would each have run as they arrived. */
   | { event: 'quick.held'; data: { chat: number; text: string } }
@@ -189,5 +236,13 @@ export type Requests = {
   'account.open': [{ id: string; cols: number; rows: number }, Chat]
   /** For the next start, or with `resume` at once. `ended` is false where the user has to leave the agent first. */
   'chat.setAccount': [{ chat: number; agent: AgentId; account: string; resume?: boolean }, { chat: Chat; ended: boolean }]
+  /** Goes on with the same conversation in the other view. `talk` for a talk that has ended starts it again. */
+  'chat.setView': [{ chat: number; view: ChatView }, Chat]
+  'talk.attach': [{ chat: number }, TalkState & TalkPart]
+  'talk.detach': [{ chat: number }, unknown]
+  'talk.older': [{ chat: number; before: number }, TalkPart]
+  'talk.send': [{ chat: number; text: string }, unknown]
+  'talk.answer': [{ chat: number; request: string; allow: boolean; words?: string; answers?: TalkAnswers }, unknown]
+  'talk.interrupt': [{ chat: number }, unknown]
 }
 export type Method = keyof Requests
