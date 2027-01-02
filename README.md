@@ -170,6 +170,11 @@ Skanda follows your system's dark or light setting. The button at the top right 
   with the command that `echo "$SKANDA_CORE"` prints in a chat and the argument `--tools`, and let it pass on the
   variables `SKANDA_CHAT` and `SKANDA_SOCKET`. Your own programs can claim to be any chat, so the question does not
   protect you from them.
+- **Agents can use your other apps, if you let them.** Off until you switch it on in *Settings*. An agent can then ask to see
+  the screen, click and type in any app. You allow one chat for 15 minutes; a mark on the screen shows it, and *Stop* or
+  <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Esc</kbd> ends it at once. Each chat lists what its agent did. Pictures of your screen
+  go to the service behind the agent. Works on Linux under Sway and X11; not yet on macOS, and not on Windows, GNOME or KDE
+  with Wayland, where Settings says so.
 
 ## Keys
 

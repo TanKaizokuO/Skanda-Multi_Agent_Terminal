@@ -1,11 +1,13 @@
 //! Calls of agents to the tools in `tools.rs`: whether the user allows them,
 //! and who carries them out. A call waits here for the user or for a window.
 
+use super::control::{self, Ends};
 use super::{Chat, Client, Error, State, event, flag, json_frame, no_chat, now, text};
-use crate::tools::{self, By, Group, ORCHESTRATOR, Permit, Tool, Verdict};
+use crate::tools::{self, By, COMPUTER, Group, ORCHESTRATOR, Permit, Tool, Verdict};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::thread;
+use std::time::Duration;
 
 pub(super) struct Call {
     /// Who asked, and the id of that request.
@@ -14,8 +16,22 @@ pub(super) struct Call {
     pub(super) chat: u32,
     pub(super) tool: &'static Tool,
     pub(super) arguments: Value,
-    /// The window that carries it out. Without one it waits for the user.
-    window: Option<u64>,
+    pub(super) at: At,
+}
+
+/// Who has to do something for a call now.
+pub(super) enum At {
+    User,
+    /// The window that carries it out.
+    Window(u64),
+    /// A thread of the core, which ends when this is dropped.
+    Here(#[expect(dead_code)] Ends),
+}
+
+impl Call {
+    fn asks(&self) -> bool {
+        matches!(self.at, At::User)
+    }
 }
 
 #[derive(Default)]
@@ -44,7 +60,16 @@ fn group(p: &Value) -> Result<&'static Group, Error> {
 }
 
 impl Desk {
-    fn add(&mut self, call: Call) -> u64 {
+    pub(super) fn take(&mut self, id: u64) -> Option<Call> {
+        self.calls.remove(&id)
+    }
+
+    /// Whether a window can ask the user.
+    pub(super) fn offers(&self, window: u64) -> bool {
+        self.offers.contains_key(&window)
+    }
+
+    pub(super) fn add(&mut self, call: Call) -> u64 {
         self.last += 1;
         self.calls.insert(self.last, call);
         self.last
@@ -57,16 +82,29 @@ impl State {
         self.store.tools_on(group.id).unwrap_or(Some(false))
     }
 
+    /// Why this computer cannot have a group.
+    fn tools_problem(&self, group: &Group) -> Option<&str> {
+        let problem = self.control.problem.as_deref();
+        problem.filter(|_| group.id == COMPUTER.id)
+    }
+
+    /// A question about tools waits for the user.
+    pub(super) fn asking(&self) -> bool {
+        self.tools.calls.values().any(Call::asks)
+    }
+
     /// `Tools` of PROTOCOL.md.
     pub(super) fn tools_view(&self) -> Value {
         let groups: Vec<Value> = tools::groups()
             .map(|g| {
-                json!({ "id": g.id, "name": g.name, "about": g.about,
-                        "on": self.tools_on(g).unwrap_or(!g.off) })
+                let problem = self.tools_problem(g);
+                json!({ "id": g.id, "name": g.name, "about": g.about, "problem": problem,
+                        "minutes": g.lasts.map(|d| d.as_secs() / 60),
+                        "on": problem.is_none() && self.tools_on(g).unwrap_or(!g.off) })
             })
             .collect();
         let mut asks: Vec<Value> = Vec::new();
-        for call in self.tools.calls.values().filter(|c| c.window.is_none()) {
+        for call in self.tools.calls.values().filter(|c| c.asks()) {
             let ask = json!({ "chat": call.chat, "group": call.tool.group.id });
             if !asks.contains(&ask) {
                 asks.push(ask);
@@ -81,13 +119,16 @@ impl State {
                 .collect::<Vec<_>>()
         };
         let answers: Vec<Value> = self.chats.iter().flat_map(answers).collect();
-        json!({ "groups": groups, "asks": asks, "answers": answers })
+        let free = self.control.problem.is_none();
+        let line = crate::shell::own_program().filter(|_| free);
+        json!({ "groups": groups, "asks": asks, "answers": answers, "control": self.control_view(),
+                "stopLine": line.and_then(crate::desktop::stop_line) })
     }
 
     pub(super) fn tools_changed(&mut self) {
         for (&id, chat) in &mut self.chats {
             let mut calls = self.tools.calls.values();
-            chat.asks = calls.any(|c| c.chat == id && c.window.is_none());
+            chat.asks = calls.any(|c| c.chat == id && c.asks());
         }
         let tools = self.tools_view();
         self.events
@@ -121,7 +162,11 @@ impl State {
         self.end_calls(|c| c.client == client, "");
         if self.tools.offers.remove(&client).is_some() {
             let nobody = self.tools.offers.is_empty();
-            let lost = |c: &Call| c.window.map_or(nobody, |w| w == client);
+            let lost = |c: &Call| match c.at {
+                At::User => nobody,
+                At::Window(window) => window == client,
+                At::Here(_) => false,
+            };
             self.end_calls(lost, NO_WINDOW);
         }
     }
@@ -150,19 +195,28 @@ impl State {
             chat: id,
             tool,
             arguments: p["arguments"].clone(),
-            window: None,
+            at: At::User,
         };
+        if let Some(why) = self.tools_problem(tool.group) {
+            return Err(refused(why));
+        }
         let permit = chat.record.more.tools.get(tool.group.id);
         match tools::verdict(tool.group, self.tools_on(tool.group), permit, now()) {
             Verdict::Off => Err(refused(
                 "The user has switched these tools off in Skanda's settings.",
             )),
+            Verdict::Never if tool.group.id == COMPUTER.id => Err(refused(control::STOPPED)),
             Verdict::Never => Err(refused(
                 "The user never allows these tools in this chat. Do not try again.",
             )),
             Verdict::Ask if self.tools.offers.is_empty() => Err(Error::new("no_window", NO_WINDOW)),
             Verdict::Ask => {
                 self.tools.add(call);
+                // So that no click that is under way answers the question.
+                self.end_calls(
+                    |c| matches!(c.at, At::Here(_)),
+                    "Skanda had to ask the user something.",
+                );
                 self.tools_changed();
                 Ok(())
             }
@@ -176,6 +230,7 @@ impl State {
     fn carry_out(&mut self, mut call: Call) {
         let limit = match call.tool.by {
             By::Core if call.tool.group.id == ORCHESTRATOR.id => return self.lead(call),
+            By::Core if call.tool.group.id == COMPUTER.id => return self.use_desktop(call),
             By::Core => {
                 let result = self.run_tool(&call);
                 return self.finish(&call, result);
@@ -188,21 +243,23 @@ impl State {
         let Some(window) = window.and_then(|(id, _)| self.clients.get(id).cloned()) else {
             return self.finish(&call, Err(Error::new("no_window", NO_WINDOW)));
         };
-        call.window = Some(window.id);
+        call.at = At::Window(window.id);
         let mut data = json!({ "chat": call.chat, "group": group, "tool": call.tool.name, "arguments": call.arguments });
         let id = self.tools.add(call);
         data["call"] = id.into();
         window.push_control(json_frame(&event("tool.call", data)));
+        self.time_out(id, limit, "The window did not answer in time.");
+    }
+
+    /// Ends a call that is still there after this time.
+    pub(super) fn time_out(&self, id: u64, limit: Duration, why: &'static str) {
         let hub = self.hub.clone();
         thread::spawn(move || {
             thread::sleep(limit);
             let Some(hub) = hub.upgrade() else { return };
             let mut state = hub.lock();
             if let Some(call) = state.tools.calls.remove(&id) {
-                state.finish(
-                    &call,
-                    Err(Error::new("timeout", "The window did not answer in time.")),
-                );
+                state.finish(&call, Err(Error::new("timeout", why)));
             }
         });
     }
@@ -231,21 +288,43 @@ impl State {
         Ok(said(&result))
     }
 
+    /// Control of the desktop is for the user to give. An agent is a program of
+    /// the same user, so this keeps out one that is misled, not one that hides.
+    fn only_the_user(&self, client: &Client, group: &Group) -> Result<(), Error> {
+        if group.id == COMPUTER.id && control::from_chat(client.peer, &self.socket) {
+            let why = "Only the user can allow this, in a Skanda that was not started from a chat.";
+            return Err(refused(why));
+        }
+        Ok(())
+    }
+
     /// The user's answer. `ask` refuses what waits now, and asks again next time.
-    fn permit(&mut self, p: &Value) -> Result<(), Error> {
+    fn permit(&mut self, client: &Client, p: &Value) -> Result<(), Error> {
         let (id, group, answer) = (super::chat_id(p)?, group(p)?, text(p, "answer")?);
+        if answer == "allow" {
+            self.only_the_user(client, group)?;
+        }
         let permit = match answer {
             "allow" | "never" => Some(Permit::new(group, answer == "allow", now())),
             "ask" => None,
             _ => return Err(Error::invalid("answer must be ask, allow or never")),
         };
+        self.chat(id)?;
+        let until = permit.as_ref().and_then(|p| p.until);
+        if group.id == COMPUTER.id {
+            match until {
+                Some(until) => self.begin_control(id, until),
+                None if self.controls(id) => self.end_control("The user has ended this.", false),
+                None => {}
+            }
+        }
         let permits = &mut self.chat(id)?.record.more.tools;
         match permit {
             Some(permit) => permits.insert(group.id.into(), permit),
             None => permits.remove(group.id),
         };
         self.save(id);
-        let asked = |c: &Call| c.chat == id && c.tool.group.id == group.id && c.window.is_none();
+        let asked = |c: &Call| c.chat == id && c.tool.group.id == group.id && c.asks();
         let calls = self.tools.calls.extract_if(.., |_, c| asked(c));
         let calls: Vec<Call> = calls.map(|(_, c)| c).collect();
         // First, so that the chat no longer needs the user when a tool looks.
@@ -272,6 +351,7 @@ impl State {
                 let leads = chats.any(|c| p["key"] == *c.record.key && c.record.more.orchestrator);
                 let on = tools::tools()
                     .filter(|t| t.group.id != ORCHESTRATOR.id || leads)
+                    .filter(|t| self.tools_problem(t.group).is_none())
                     .filter(|t| self.tools_on(t.group).unwrap_or(!t.group.off));
                 let on = on.map(|t| {
                     json!({ "name": t.name, "description": t.about, "inputSchema": (t.input)(),
@@ -286,7 +366,7 @@ impl State {
                 let id = p["call"].as_u64().unwrap_or_default();
                 let mine = self.tools.calls.get(&id);
                 // One that comes too late has been answered already.
-                if mine.is_some_and(|c| c.window == Some(client.id))
+                if mine.is_some_and(|c| matches!(c.at, At::Window(w) if w == client.id))
                     && let Some(call) = self.tools.calls.remove(&id)
                 {
                     let result = match p["error"].as_str() {
@@ -305,10 +385,19 @@ impl State {
                     self.tools.offers.insert(client.id, groups);
                 }
             }
-            "tools.permit" => self.permit(p)?,
+            "tools.permit" => self.permit(client, p)?,
             _ => {
                 let (group, on) = (group(p)?, flag(p, "on")?);
+                if on {
+                    self.only_the_user(client, group)?;
+                    if let Some(why) = self.tools_problem(group) {
+                        return Err(refused(why));
+                    }
+                }
                 self.store.set_tools_on(group.id, on)?;
+                if !on && group.id == COMPUTER.id {
+                    self.end_control("The user has switched this off.", false);
+                }
                 if !on {
                     self.end_calls(
                         |c| c.tool.group.id == group.id,

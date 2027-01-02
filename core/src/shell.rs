@@ -27,6 +27,10 @@ const INPUT_LIMIT: usize = 8 << 20;
 /// This program, for the hooks of agents.
 static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
 
+pub fn own_program() -> Option<&'static Path> {
+    PROGRAM.get().map(PathBuf::as_path)
+}
+
 /// Where this program can be found for as long as the core runs. An AppImage
 /// takes its files away when the window closes, so its core leaves a copy.
 fn program(scripts: &Path) -> io::Result<PathBuf> {

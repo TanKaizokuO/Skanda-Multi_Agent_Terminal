@@ -78,6 +78,15 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 #titlebar .wb { margin-left: auto; display: flex; gap: 4px; padding-right: 9px; position: relative; -webkit-app-region: no-drag; }
 #titlebar .wb button { width: 26px; height: 26px; border-radius: 50%; }
 #titlebar .wb button.close:hover { background: var(--clay); color: var(--pane); }
+/* An agent controls the desktop. Above every dialog, so that Stop can always be pressed. */
+.control { position: relative; z-index: 40; flex: none; display: flex; align-items: center; gap: 12px; min-width: 0; margin: 0 10px 8px; padding: 6px 7px 6px 14px; border-radius: 11px; background: var(--raise); border: 1px solid var(--clay); box-shadow: var(--s1); }
+.control .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--clay); }
+.control .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.control .what b { font-weight: 600; }
+.control .left { flex: none; color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.control .btn { flex: none; padding: 3px 13px; }
+.control .btn.plain { margin-left: auto; }
+.control .btn:disabled { opacity: .45; pointer-events: none; }
 #appbody { flex: 1; display: flex; min-height: 0; }
 
 /* ---------- sidebar ---------- */
@@ -345,6 +354,7 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 .picks .size { min-width: 46px; font-variant-numeric: tabular-nums; }
 .picks [aria-pressed='true'] { background: var(--key); border-color: transparent; color: var(--key-ink); }
 .switch { position: relative; flex: none; width: 38px; height: 22px; border-radius: 22px; background: var(--press); border: 1px solid var(--edge2); transition: background .15s; }
+.switch:disabled { opacity: .45; pointer-events: none; }
 .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--faint); transition: transform .15s var(--ease); }
 .switch[aria-checked='true'] { background: var(--sage-fill); border-color: transparent; }
 .switch[aria-checked='true']::after { transform: translateX(16px); background: var(--sage-ink); }
@@ -353,6 +363,7 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 .set.saved > span:first-child, .set.saved small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .set.saved .btn { padding: 3px 9px; font-weight: 500; }
 .set.saved [aria-disabled='true'] { opacity: .35; }
+.set .line { display: block; margin-top: 7px; font: 12px/1.5 var(--mono); color: var(--muted); overflow-wrap: anywhere; user-select: text; }
 .set.note { font-weight: 400; color: var(--faint); }
 .entry { display: flex; flex-direction: column; gap: 8px; padding: 10px 0 12px; border-bottom: 1px solid var(--edge); }
 .entry input, .entry textarea, .entry select { font: inherit; color: var(--text); background: var(--hover); border: 1px solid var(--edge2); border-radius: 8px; padding: 6px 10px; }
@@ -391,6 +402,12 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 .pop.pull .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .dialog.log { width: min(760px, 92%); }
 .dialog.log textarea.preview { display: block; width: 100%; height: 44vh; max-height: none; resize: none; color: var(--text); }
+.dialog ul.actions { max-height: 44vh; }
+.actions li { font-weight: 400; align-items: baseline; }
+.actions time { flex: none; color: var(--faint); font-variant-numeric: tabular-nums; }
+.actions li > span { min-width: 0; overflow-wrap: anywhere; }
+.actions .in { color: var(--muted); }
+.actions .failed { flex: none; margin-left: auto; color: var(--clay); }
 .dialog .btn:disabled { opacity: .45; pointer-events: none; }
 
 /* The top line gives up words as the pane narrows; the buttons always stay whole. */

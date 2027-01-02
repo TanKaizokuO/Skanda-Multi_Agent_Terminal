@@ -9,6 +9,8 @@ const APP: &str = "skanda";
 
 /// One accepted connection.
 pub struct Conn {
+    /// The process that connected, where the system says it.
+    pub peer: Option<u32>,
     pub read: Box<dyn Read + Send>,
     pub write: Box<dyn Write + Send>,
     /// Ends both directions, waking a thread blocked on either.

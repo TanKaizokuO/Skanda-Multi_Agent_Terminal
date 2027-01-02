@@ -123,6 +123,16 @@ impl Drop for Dir {
     }
 }
 
+/// What leads a program to a desktop.
+pub const DISPLAY: [&str; 6] = [
+    "WAYLAND_DISPLAY",
+    "DISPLAY",
+    "SWAYSOCK",
+    "I3SOCK",
+    "XDG_SESSION_TYPE",
+    "DBUS_SESSION_BUS_ADDRESS",
+];
+
 /// The command for a core that keeps everything inside `dir`.
 pub fn command(dir: &Dir, shell: &str) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_core"));
@@ -136,6 +146,11 @@ pub fn command(dir: &Dir, shell: &str) -> Command {
         .env_remove("ZDOTDIR")
         .env_remove("PROMPT_COMMAND")
         .stdin(Stdio::null());
+    // The core connects to the desktop it is started in, which must never be
+    // that of the person who runs the tests. See `desktop.rs`.
+    for name in DISPLAY {
+        cmd.env_remove(name);
+    }
     // Where `SHELL` does not decide which shell runs.
     if cfg!(any(windows, target_os = "macos")) {
         cmd.env("CORE_SHELL", shell);
@@ -384,6 +399,16 @@ impl Window {
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
         let id = self.send(method, params);
         self.response(id)
+    }
+
+    /// The answer to a request that was sent, with the words of an error.
+    pub fn said(&mut self, id: u64) -> Result<Value, String> {
+        self.until("an answer", |w| w.responses.contains_key(&id));
+        let mut response = self.responses.remove(&id).unwrap();
+        match response.get("error") {
+            Some(e) => Err(e["message"].as_str().unwrap().to_owned()),
+            None => Ok(response["result"].take()),
+        }
     }
 
     /// Waits for the answer to a request that was sent.

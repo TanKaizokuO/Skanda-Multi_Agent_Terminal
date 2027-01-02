@@ -115,6 +115,7 @@ impl Listener {
         let (stream, _) = self.inner.accept()?;
         let (read, write) = (stream.try_clone()?, stream.try_clone()?);
         Ok(Conn {
+            peer: peer(&stream),
             read: Box::new(read),
             write: Box::new(write),
             close: Box::new(move || {
@@ -146,6 +147,35 @@ fn keep_from_cleanup(paths: Vec<PathBuf>) {
 
 /// The terminal closing must not take the core and its shells with it.
 /// The other end of `Listener`, for the hooks of an agent.
+/// The process at the other end, or the one that began to listen there.
+#[cfg(target_os = "linux")]
+pub fn peer(stream: &UnixStream) -> Option<u32> {
+    use std::os::fd::AsRawFd;
+    let mut found = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut size = size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: both pointers are to live values of the size that is given.
+    let result = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut found).cast(),
+            &raw mut size,
+        )
+    };
+    (result == 0 && found.pid > 0).then_some(found.pid as u32)
+}
+
+/// Only needed where apps can be controlled.
+#[cfg(not(target_os = "linux"))]
+fn peer(_: &UnixStream) -> Option<u32> {
+    None
+}
+
 pub fn connect(socket: &Path) -> io::Result<UnixStream> {
     let core = UnixStream::connect(socket)?;
     core.set_write_timeout(Some(std::time::Duration::from_secs(2)))?;

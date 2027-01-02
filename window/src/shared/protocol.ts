@@ -79,10 +79,18 @@ export type Entry = { name: string; dir: boolean; ignored: boolean }
 
 /** Tools that agents may use: the groups, the chats that wait for the user's word, and the words given. */
 export type Tools = {
-  groups: { id: string; name: string; about: string; on: boolean }[]
+  /** `problem` says why this computer cannot have the group; an "allow" ends after `minutes`. An older core sends neither. */
+  groups: { id: string; name: string; about: string; on: boolean; problem?: string | null; minutes?: number | null }[]
   asks: { chat: number; group: string }[]
   answers: { chat: number; group: string; allow: boolean }[]
+  /** The chat whose agent controls the desktop, until when, and the key that stops it in front of any app. */
+  control?: { chat: number; until: number; stopKey: string | null } | null
+  /** A line for the user's own Sway configuration, for a stop key of their own. */
+  stopLine?: string | null
 }
+
+/** What an agent did on the desktop. `characters` is how many it typed; what they were is not kept. */
+export type Action = { at: number; tool: string; done: boolean; window: string | null; x: number | null; y: number | null; characters: number | null; keys: string | null }
 
 /** A tool that this window has to carry out. */
 export type ToolCall = { call: number; chat: number; group: string; tool: string; arguments: unknown }
@@ -100,6 +108,8 @@ export type CoreEvent =
   | { event: 'history.changed'; data: Record<string, never> }
   | { event: 'awake.updated'; data: { awake: Awake } }
   | { event: 'tools.updated'; data: { tools: Tools } }
+  /** An agent did something on the desktop. `control.actions` has what. */
+  | { event: 'control.acted'; data: { chat: number } }
   | { event: 'accounts.updated'; data: { accounts: Accounts } }
   /** A chat goes on with another account after a limit, because the user allows that. */
   | { event: 'account.switched'; data: { chat: number; account: string } }
@@ -138,6 +148,9 @@ export type Requests = {
   /** `ask` refuses what waits now, and asks again the next time. */
   'tools.permit': [{ chat: number; group: string; answer: 'ask' | 'allow' | 'never' }, unknown]
   'tools.switch': [{ group: string; on: boolean }, unknown]
+  /** Only for a core that sends `control`, as the one below. The chat is then refused until the user lets it ask again. */
+  'control.stop': [Record<string, never>, unknown]
+  'control.actions': [{ chat: number }, { actions: Action[] }]
   /** With a folder, only the entries that show there. Unknown to an older core, as the ones below are. */
   'quick.list': [{ folder?: string }, Quick[]]
   /** Adds an entry, or changes the one with `id`. */

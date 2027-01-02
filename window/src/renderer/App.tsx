@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef } from 'react'
 import { terminals } from './actions'
 import { FirstLaunch, NoChats, Problem } from './components/Blank'
+import { ControlMark } from './components/Control'
 import { Find } from './components/Find'
 import { Overlays } from './components/Overlays'
 import { LimitQuestion } from './components/Accounts'
@@ -25,6 +26,7 @@ export function App() {
   return (
     <div id="win" className={mac ? 'mac' : ''}>
       <TitleBar />
+      <ControlMark />
       {problem ? <Problem message={problem} /> : first ? <FirstLaunch /> : null}
       <div id="appbody" hidden={!!problem || first}>
         {ready && <Sidebar />}

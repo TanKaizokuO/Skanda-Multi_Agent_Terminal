@@ -26,7 +26,18 @@ chmodSync(dirname(socketPath), 0o700)
 const store = join(dataDir, 'fake.json')
 const saved = existsSync(store) ? JSON.parse(readFileSync(store, 'utf8')) : {}
 const state = { mainFolder: saved.mainFolder ?? null, pinned: saved.pinned ?? [], joined: saved.joined ?? [], awake: saved.awake ?? 'never', history: saved.history ?? [], quick: saved.quick ?? [], accounts: saved.accounts ?? { list: [], chosen: { claude: '', codex: '' }, switch: false } }
-const tools = { groups: [{ id: 'chats', name: 'See your chats', about: 'The names, folders and states of all open chats.', on: true }, { id: 'orchestrator', name: 'Lead workers', about: 'Start other agents as workers, read their answers, send them messages and stop them. Only the Orchestrator can, and starting it allows this.', on: true }], asks: [], answers: [] }
+const tools = { groups: [{ id: 'chats', name: 'See your chats', about: 'The names, folders and states of all open chats.', on: true }, { id: 'orchestrator', name: 'Lead workers', about: 'Start other agents as workers, read their answers, send them messages and stop them. Only the Orchestrator can, and starting it allows this.', on: true }, { id: 'computer', name: 'See and use your desktop', about: 'Take pictures of the screen, click and type in any app. The agent can then do whatever you can do on this computer.', on: false, problem: null, minutes: 15 }], asks: [], answers: [], control: null, stopLine: "bindsym Ctrl+Alt+End exec '/opt/skanda/core' --stop-control" }
+const actions = new Map()
+let controlTime = 15 * 60e3
+let controlEnd
+/** As the core does: after a stop the chat is refused, and after the time it may ask again. */
+const endControl = (stopped) => {
+  clearTimeout(controlEnd)
+  const { chat } = tools.control
+  tools.control = null
+  tools.answers = [...tools.answers.filter((a) => a.group !== 'computer' || a.chat !== chat), ...(stopped ? [{ chat, group: 'computer', allow: false }] : [])]
+  emit('tools.updated', { tools })
+}
 const save = () => writeFileSync(store, JSON.stringify(state))
 
 const chats = new Map()
@@ -316,9 +327,19 @@ const methods = {
     const others = (all) => all.filter((a) => a.chat !== chat || a.group !== group)
     tools.asks = others(tools.asks)
     tools.answers = [...others(tools.answers), ...(answer === 'ask' ? [] : [{ chat, group, allow: answer === 'allow' }])]
+    if (group === 'computer') {
+      tools.control = answer === 'allow' ? { chat, until: Date.now() + controlTime, stopKey: 'Ctrl+Alt+Escape' } : null
+      clearTimeout(controlEnd)
+      if (tools.control) controlEnd = setTimeout(() => endControl(false), controlTime)
+    }
     emit('tools.updated', { tools })
     return {}
   },
+  'control.stop': () => {
+    if (tools.control) endControl(true)
+    return {}
+  },
+  'control.actions': ({ chat }) => ({ actions: actions.get(chat) ?? [] }),
   'tools.switch': ({ group, on }) => {
     tools.groups.find((g) => g.id === group).on = on
     emit('tools.updated', { tools })
@@ -428,7 +449,17 @@ const methods = {
     return {}
   },
   'test.ask': (p) => {
-    tools.asks.push({ chat: p.chat, group: 'chats' })
+    tools.asks.push({ chat: p.chat, group: p.group ?? 'chats' })
+    emit('tools.updated', { tools })
+    return {}
+  },
+  'test.control': (p) => {
+    if (p.time) controlTime = p.time
+    if (p.problem !== undefined) Object.assign(tools.groups.find((g) => g.id === 'computer'), { problem: p.problem, on: false })
+    if (p.action) {
+      actions.set(p.chat, [...(actions.get(p.chat) ?? []), { at: Date.now(), done: true, window: null, x: null, y: null, characters: null, keys: null, ...p.action }])
+      emit('control.acted', { chat: p.chat })
+    }
     emit('tools.updated', { tools })
     return {}
   },

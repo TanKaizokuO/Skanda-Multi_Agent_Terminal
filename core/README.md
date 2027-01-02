@@ -8,6 +8,7 @@ to it over a local socket (a named pipe on Windows), see `../docs/PROTOCOL.md`.
     cargo build --release
     target/release/core [--socket <path>] [--data-dir <path>]
     target/release/core --print-socket
+    target/release/core --stop-control   # ends the control of the desktop
 
 | | Socket | Data | Shell of a new chat |
 | --- | --- | --- | --- |
@@ -47,6 +48,11 @@ A tool is added in `src/tools.rs`, and carried out in `src/hub/calls.rs` or by
 the window (`../window/src/main/tools.ts`). Those of the Orchestrator are in
 `src/hub/workers.rs`.
 
+Control of the desktop is in `src/desktop.rs`, with one part for each system:
+`src/desktop/sway.rs` speaks Wayland and Sway's messages, `src/desktop/x11.rs`
+X11. Both are pure Rust and start no other program. Who has control, for how
+long and what was done is in `src/hub/control.rs`.
+
 ## Test
 
     cargo test
@@ -58,6 +64,11 @@ the window (`../window/src/main/tools.ts`). Those of the Orchestrator are in
 command runs your real zsh, which writes to your shell history (and to atuin).
 To keep both untouched, build with `--no-run` and start the test binary under
 `bwrap --dev-bind / / --unshare-net --bind <empty file> ~/.zsh_history`.
+
+`tests/desktop.rs` starts its own headless Sway and its own Xvfb, and takes every
+trace of your desktop out of the environment of the core it tests. It needs
+`sway`, `foot` and `Xvfb`, and for one test `swaylock`. A test whose
+programs are missing says so (`--nocapture`) and passes.
 
 ## What has been run where
 

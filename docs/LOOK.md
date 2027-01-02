@@ -9,6 +9,7 @@ Chosen by the owner on 2026-12-27. Reference: `mock/looks/glass.html`, dark them
 - **A web page** lies in a pane too, under its title and one line with back, forward, reload, the address, its size and the developer tools. A page that failed, or an address that does not open here, gives a sentence and not the browser's own error page. While an agent can use the page, a line above it says whose agent, with a blue bar and a dot that fills while it works, and a dark Stop button; after Stop the bar is grey and the button says "Allow again". Never amber or green, which are the marks of chats. While a menu, a dialog, a message or a drag lies over the page, a still picture of it takes its place, so that nothing seems to move.
 - **At most one live blur at a time**, only for a menu, the switcher or a dialog.
 - **Status:** amber dot = needs you. Green tick = finished, ready to keep or discard. Slow arc = working. Pin mark = pinned folder. Three small bars with a percentage = keeps the processor busy; grey, because it asks nothing of the user. On a pull request: tick = checks passed, cross = failed, three dots = running, each also in words.
+- **Control of the desktop:** a slim solid line under the title bar with a clay edge and a clay dot, above every dialog so that Stop always works. Clay as for what cannot be undone, never amber, which means "needs you". The mark on the screen itself is the same in small, dark in both themes, at the top in the middle; the core draws it from a picture, because the window may be hidden.
 - **Motion:** 120 to 220 ms, transform and opacity only, never delays input, and clicks always land while something moves. Respects reduced motion.
 - **Terminal content is drawn by the shell and the agent.** The app sets the font, spacing, padding and the 16-colour palette; it does not restyle what an agent prints. The highlighted question in the mock is therefore not reproduced inside the terminal: a question shows through the amber dot and the amber line under the top line. Only a question of the app itself, whether an agent may use its tools, has a box over the terminal.
 - Fonts: Inter and JetBrains Mono, bundled with their licences.
@@ -40,6 +41,7 @@ The mock used browser-safe keys. The real app must not take keys that shells use
 | Go to the next pane, also out of a file or a web page | Ctrl+Shift+J | Cmd+J |
 | Save the file (in a file pane; Ctrl+F finds there too) | Ctrl+S | Cmd+S |
 | Bigger / smaller / usual text, or web page while it has the keyboard | Ctrl++ / Ctrl+- / Ctrl+0 | Cmd++ / Cmd+- / Cmd+0 |
+| Stop the control of the desktop (in front of any app, and only while an agent has it) | Ctrl+Alt+Esc | not yet |
 | Settings | Ctrl+, | Cmd+, |
 | Copy / paste | Ctrl+Shift+C / V | Cmd+C / V |
 
