@@ -164,6 +164,13 @@ fn snapshot(copy: &Copy) -> io::Result<String> {
     let index = path.join(index);
     let mine = index.with_file_name("skanda-index");
     fs::copy(&index, &mine)?;
+    // Git reads a file again that was written in the same second as the index,
+    // since its time may hide a later edit. A newer index would be trusted.
+    let written = fs::metadata(&index)?.modified()?;
+    fs::File::options()
+        .write(true)
+        .open(&mine)?
+        .set_modified(written)?;
     let with_mine = |args: &[&str]| {
         let mut git = command(path);
         git.args(args).env("GIT_INDEX_FILE", &mine);
@@ -545,6 +552,17 @@ mod tests {
         assert!(!r.dir.join("copies/1").exists());
         let list = git(Path::new(&r.copy.folder), &["worktree", "list"]).unwrap();
         assert_eq!(String::from_utf8(list).unwrap().lines().count(), 1);
+    }
+
+    #[test]
+    fn an_edit_in_the_second_the_copy_was_made_is_seen_later() {
+        let r = Repo::new("second");
+        // As long as before, so that only its time could tell.
+        r.there("src/gone", "y");
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        assert_eq!(count(&r.copy).unwrap(), 1);
+        assert!(matches!(keep(&r.copy, false).unwrap(), Kept::Done(_)));
+        assert_eq!(r.read("src/gone").unwrap(), "y");
     }
 
     #[test]
