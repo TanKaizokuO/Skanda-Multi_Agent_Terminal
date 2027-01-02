@@ -6,7 +6,6 @@ use crate::agent::Status;
 use crate::proto::Error;
 use crate::pull;
 use crate::rules::{self, PATHS};
-use crate::store::Quick;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -43,14 +42,7 @@ impl State {
             }
             Some(_) => {}
         }
-        let entry = Quick {
-            id: 0,
-            name: String::new(),
-            text,
-            folder: None,
-            run: true,
-        };
-        self.put_in(hub, id, &entry)?;
+        self.put_in(hub, id, &text, true)?;
         Ok(json!({}))
     }
 }

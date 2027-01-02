@@ -19,7 +19,8 @@ type Chat = { id: number; order: number /* place in the list; the id until moved
   folder: string /* where it is listed */; cwd: string; agent: string | null;
   status: 'shell' | 'working' | 'needs_you' | 'idle' | 'finished' | 'exited';
   untouched: boolean; copy: null | { filesChanged: number; ready: boolean };
-  load: number | null /* percent of the whole processor, while heavy and steady */; createdAt: number; lastUsedAt: number }
+  load: number | null /* percent of the whole processor, while heavy and steady */; createdAt: number; lastUsedAt: number;
+  orchestrator: boolean; parent: string | null /* for a worker, the `key` of its Orchestrator, which may be closed */ }
 type HistoryItem = { key: string; title: string; folder: string; agent: string | null; closedAt: number; outside: boolean }
 type Join = { path: string; into: string } /* `path` is shown as part of `into`; never more than one deep */
 type Quick = { id: number; name: string; text: string /* line breaks and tabs, no other control characters */;
@@ -50,7 +51,9 @@ Paths are absolute. Times are Unix milliseconds.
 | `chat.resize` | `{chat, cols, rows}` | |
 | `chat.rename` | `{chat, title}` | `Chat` |
 | `chat.reorder` | `{chats}` | ; these chats, in this order, share out the places they had |
-| `chat.close` | `{chat, force?}` | refuses with `busy` when something runs in it and `force` is not true |
+| `chat.close` | `{chat, force?, workers?}` | refuses with `busy` when something runs in it, or it has workers, and `force` is not true. Its workers go on, or with `workers: "stop"` stop too |
+| `orchestrator.start` | `{folder, cols, rows}` | `Chat`; `refused` while the tool group `orchestrator` is off, or in a shell that reports no prompts |
+| `workers.stop` | `{chat}` | ; ends all workers of this Orchestrator. Those with changes stay as `exited`, the others go into the history |
 | `folder.pin` / `folder.unpin` | `{path}` | `{pinned}` |
 | `folder.reorder` | `{pinned}` | `{pinned}` |
 | `folder.join` | `{path, into}` | `{joined}`; what was in `path` moves along. A chat's `folder` stays the real one |
@@ -90,11 +93,11 @@ GitHub is asked at most once a minute for a folder, whatever the number of chats
 A core from before these methods answers `unknown_method`, and the window then shows no pull request.
 
 ## Agents
-The shell integration starts Claude Code with `--settings <data folder>/shell/claude.json` and `--mcp-config=<data folder>/shell/tools.json` (see Tools). Its hooks run `core --hook`, which passes on the event, the session id, the folder, the tool's name and how a session started (`source`), never what was typed or answered:
+The shell integration starts Claude Code with `--settings <data folder>/shell/claude.json` and `--mcp-config=<data folder>/shell/tools.json` (see Tools). Its hooks run `core --hook`, which passes on the event, the session id, the folder, the tool's name and how a session started (`source`), never what was typed, nor what was answered, except by a worker (see Orchestrator):
 
 | method | params | result |
 |---|---|---|
-| `agent.report` | `{key, event, session, cwd, tool, helper, source}` | |
+| `agent.report` | `{key, event, session, cwd, tool, helper, source, answer?}` | |
 | `agent.place` | `{key, agent, cwd, old}` | `{folder?}`: where an agent that is about to start has to run, when not here |
 
 `core --place` asks for the second one before any known agent starts. The core then makes a separate copy if another agent is in the same repository.
@@ -114,7 +117,7 @@ The shell integration starts Claude Code with `--settings <data folder>/shell/cl
 
 | method | params | result |
 |---|---|---|
-| `tool.list` | | `{tools}` as in MCP, of the groups that are on |
+| `tool.list` | `{key}` | `{tools}` as in MCP, of the groups that are on and meant for that chat |
 | `tool.call` | `{key, tool, arguments}` | `{content}` as in MCP, once the user has allowed it and it is done |
 | `tool.cancel` | `{call}`: the id of that request | |
 
@@ -123,6 +126,27 @@ Groups and tools are listed in `core/src/tools.rs`. A group can be off until the
 Some tools the core carries out. Any other goes to one window that offers the group, as the event `tool.call {call, chat, group, tool, arguments}`. A window that closes ends the call, and one that does not answer within the time limit of that tool fails it with `timeout`.
 
 `SKANDA_CHAT` says which chat asks, but any program of the same user can claim it, or connect to the socket and answer in the user's place. The question protects against an agent that does more than the user wants, not against the user's own programs.
+
+### Orchestrator
+`orchestrator.start` opens a chat named "Orchestrator", stores the user's "allow" for the group `orchestrator` with it, and starts Claude Code there. That chat has `SKANDA_ROLE=orchestrator`, which gives the agent its instructions through the MCP server, and `orchestrator.json` in place of `claude.json`, which also keeps Claude Code from asking about these five tools. The variable opens nothing: the core goes by its own record of the chat.
+
+| tool | arguments | result |
+|---|---|---|
+| `start_worker` | `{name, task}` | `{worker, name}`; refused for a fifth one, and outside Git for a second one |
+| `list_workers` | | `{workers: {worker, name, status, hasReport, changedFiles}[], atMost}`; `status` is `starting`, `working`, `needs_you`, `finished` or `ended` |
+| `read_worker` | `{worker}` | `{worker, name, status, about, report}` |
+| `message_worker` | `{worker, text}` | `{sent}`; refused, with the reason, unless the worker rests and nothing is typed there |
+| `stop_worker` | `{worker}` | `{stopped, changedFilesToKeep}` |
+
+`worker` is the `key` of its chat. Any other chat is refused these tools, whatever the user has answered, and so is an Orchestrator for a worker that is not its own.
+
+The core makes the separate copy first and then opens the chat and types `claude` there. The task goes in, by the same way as a saved entry that runs, once the agent reports that it has started, and only when it did so inside its copy. A worker that has not started after 20 s is `needs_you`, as Claude Code then asks the user something.
+
+The report is the `last_assistant_message` that Claude Code gives to its `Stop` hook. The hook sends it as `answer`, at most 30,000 characters, and only with `SKANDA_ROLE=worker`. The core holds it in memory until the next message to that worker.
+
+News about workers is sent to the Orchestrator as a message, when its agent rests and nothing is typed there: at once for one that has finished or ended, after 3 s for one that still needs the user.
+
+A core older than this has no group `orchestrator` in `tools`, and the window then shows no entry for it.
 
 ## Events
 `chat.updated {chat: Chat}`, `chat.removed {chat: id}`, `pinned.updated {pinned}`, `joined.updated {joined}`, `awake.updated {awake}`, `history.changed {}`, `quick.updated {quick: Quick[]}`, `quick.held {chat: id, text}` (the window asks before it pastes), `tools.updated {tools: Tools}`. `tool.call` goes only to the window that has to carry it out.

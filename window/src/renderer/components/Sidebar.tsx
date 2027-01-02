@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Chat } from '../../shared/protocol'
-import { closeChat, fold, folderItems, joinFolder, movePin, newChat, newIn, openFolder, openSwitcher, plusMenu, select, splitFolder, splitItems, terminals, togglePin } from '../actions'
-import { groups, numbers, pins, whereIn, type Group } from '../groups'
+import { closeChat, fold, folderItems, joinFolder, movePin, newChat, newIn, openFolder, openSwitcher, plusMenu, select, splitFolder, splitItems, startOrchestrator, stopWorkers, terminals, togglePin } from '../actions'
+import { groups, leadOf, numbers, pins, whereIn, workersOf, type Group } from '../groups'
 import { useKey } from '../keys'
 import { tilde } from '../paths'
 import { get, set, useView } from '../store'
@@ -40,6 +40,17 @@ export function Sidebar() {
           <span>New chat</span>
           <kbd>{newKey}</kbd>
         </button>
+        {core.tools?.groups.some((g) => g.id === 'orchestrator' && g.on) && (
+          <button
+            type="button"
+            className="lead"
+            title="Start an agent in the folder on screen that splits a task between workers"
+            onClick={() => void startOrchestrator()}
+          >
+            <Icon name="crew" />
+            <span>Orchestrator</span>
+          </button>
+        )}
         <button type="button" className="goto" title="Go to an open chat, a folder or an old chat" onClick={openSwitcher}>
           <Icon name="search" />
           <span>Go to…</span>
@@ -188,6 +199,8 @@ function Row({ chat, group, selected, home, number }: { chat: Chat; group: Group
   const name = number ? `${chat.title} ${number}` : chat.title
   const asks = chat.status === 'needs_you' || !!chat.copy?.ready
   const inner = whereIn(group, chat, home)
+  const worker = !!leadOf(group.chats, chat)
+  const leads = workersOf(group.chats, chat).some((c) => c.agent)
   const menu = (event: React.MouseEvent) => {
     event.preventDefault()
     set({
@@ -199,13 +212,14 @@ function Row({ chat, group, selected, home, number }: { chat: Chat; group: Group
           { label: 'Rename', run: () => set({ renaming: { chat: chat.id, where: 'side' } }) },
           ...splitItems(chat),
           ...folderItems(chat.cwd),
+          ...(leads ? [{ label: 'Stop all workers', run: () => stopWorkers(chat.id) }] : []),
           { label: 'Close chat', run: () => void closeChat(chat.id) },
         ],
       },
     })
   }
   return (
-    <div className={`row${selected ? ' sel' : ''}${asks ? ' asks' : ''}`} data-flip={`chat-${chat.id}`} onContextMenu={menu}>
+    <div className={`row${selected ? ' sel' : ''}${asks ? ' asks' : ''}${worker ? ' worker' : ''}`} data-flip={`chat-${chat.id}`} onContextMenu={menu}>
       {renaming ? (
         <span className="open">
           <Mark chat={chat} />
@@ -225,6 +239,11 @@ function Row({ chat, group, selected, home, number }: { chat: Chat; group: Group
           {number && <span className="num">{number}</span>}
           {inner && <span className="in">{inner}</span>}
           <Load chats={[chat]} />
+        </button>
+      )}
+      {leads && (
+        <button type="button" className="iconbtn" title="Stop all workers" aria-label={`Stop all workers of ${name}`} onClick={() => stopWorkers(chat.id)}>
+          <Icon name="stop" />
         </button>
       )}
       <button type="button" className="iconbtn" title="Close chat" aria-label={`Close ${name}`} onClick={() => void closeChat(chat.id)}>

@@ -2,7 +2,7 @@
 //! and who carries them out. A call waits here for the user or for a window.
 
 use super::{Chat, Client, Error, State, event, flag, json_frame, no_chat, now, text};
-use crate::tools::{self, By, Group, Permit, Tool, Verdict};
+use crate::tools::{self, By, Group, ORCHESTRATOR, Permit, Tool, Verdict};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::thread;
@@ -12,8 +12,8 @@ pub(super) struct Call {
     client: u64,
     request: Value,
     pub(super) chat: u32,
-    tool: &'static Tool,
-    arguments: Value,
+    pub(super) tool: &'static Tool,
+    pub(super) arguments: Value,
     /// The window that carries it out. Without one it waits for the user.
     window: Option<u64>,
 }
@@ -28,8 +28,13 @@ pub(super) struct Desk {
 
 const NO_WINDOW: &str = "No Skanda window is open that can do this. Ask the user to open Skanda.";
 
-fn refused(why: &str) -> Error {
+pub(super) fn refused(why: &str) -> Error {
     Error::new("refused", why)
+}
+
+/// What a tool gives back, as MCP has it.
+pub(super) fn said(result: &Value) -> Value {
+    json!({ "content": [{ "type": "text", "text": result.to_string() }] })
 }
 
 fn group(p: &Value) -> Result<&'static Group, Error> {
@@ -47,7 +52,7 @@ impl Desk {
 }
 
 impl State {
-    fn tools_on(&self, group: &Group) -> Option<bool> {
+    pub(super) fn tools_on(&self, group: &Group) -> Option<bool> {
         // When the switch cannot be read, it is off.
         self.store.tools_on(group.id).unwrap_or(Some(false))
     }
@@ -79,7 +84,7 @@ impl State {
         json!({ "groups": groups, "asks": asks, "answers": answers })
     }
 
-    fn tools_changed(&mut self) {
+    pub(super) fn tools_changed(&mut self) {
         for (&id, chat) in &mut self.chats {
             let mut calls = self.tools.calls.values();
             chat.asks = calls.any(|c| c.chat == id && c.window.is_none());
@@ -89,7 +94,7 @@ impl State {
             .push(event("tools.updated", json!({ "tools": tools })));
     }
 
-    fn finish(&self, call: &Call, result: Result<Value, Error>) {
+    pub(super) fn finish(&self, call: &Call, result: Result<Value, Error>) {
         if let Some(client) = self.clients.get(&call.client) {
             client.push_control(super::answer(&call.request, result));
         }
@@ -135,6 +140,10 @@ impl State {
             .ok_or_else(no_chat)?;
         let tool = tools::tools().find(|t| t.name == name);
         let tool = tool.ok_or_else(|| Error::new("not_found", "no such tool"))?;
+        // Workers must not start workers, whatever the user has answered.
+        if tool.group.id == ORCHESTRATOR.id && !chat.record.more.orchestrator {
+            return Err(refused("Only the Orchestrator can use these tools."));
+        }
         let call = Call {
             client: client.id,
             request: request.clone(),
@@ -166,6 +175,7 @@ impl State {
 
     fn carry_out(&mut self, mut call: Call) {
         let limit = match call.tool.by {
+            By::Core if call.tool.group.id == ORCHESTRATOR.id => return self.lead(call),
             By::Core => {
                 let result = self.run_tool(&call);
                 return self.finish(&call, result);
@@ -218,7 +228,7 @@ impl State {
             }
             _ => return Err(Error::new("not_found", "no such tool")),
         };
-        Ok(json!({ "content": [{ "type": "text", "text": result.to_string() }] }))
+        Ok(said(&result))
     }
 
     /// The user's answer. `ask` refuses what waits now, and asks again next time.
@@ -258,7 +268,11 @@ impl State {
     ) -> Result<Value, Error> {
         match method {
             "tool.list" => {
-                let on = tools::tools().filter(|t| self.tools_on(t.group).unwrap_or(!t.group.off));
+                let mut chats = self.chats.values();
+                let leads = chats.any(|c| p["key"] == *c.record.key && c.record.more.orchestrator);
+                let on = tools::tools()
+                    .filter(|t| t.group.id != ORCHESTRATOR.id || leads)
+                    .filter(|t| self.tools_on(t.group).unwrap_or(!t.group.off));
                 let on = on.map(|t| {
                     json!({ "name": t.name, "description": t.about, "inputSchema": (t.input)(),
                             "annotations": { "readOnlyHint": t.reads } })

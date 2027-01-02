@@ -89,9 +89,10 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 .newchat:active { transform: scale(.98); }
 .newchat .ic svg { stroke-width: 1.8; }
 .newchat kbd, .goto kbd { margin-left: auto; color: var(--muted); background: var(--well); font-size: 11.5px; }
-.goto { display: flex; align-items: center; gap: 9px; margin: 0 4px 12px 10px; padding: 6px 9px 6px 12px; border-radius: 10px; flex: none; color: var(--muted); white-space: nowrap; }
-.goto:hover { background: var(--hover); color: var(--text); }
-.goto:active { background: var(--press); }
+.lead, .goto { display: flex; align-items: center; gap: 9px; margin: 0 4px 12px 10px; padding: 6px 9px 6px 12px; border-radius: 10px; flex: none; color: var(--muted); white-space: nowrap; }
+.lead { margin-bottom: 2px; }
+.lead:hover, .goto:hover { background: var(--hover); color: var(--text); }
+.lead:active, .goto:active { background: var(--press); }
 .folders { flex: 1; overflow: auto; padding: 0 4px 10px 10px; min-height: 60px; position: relative; }
 .group { margin-bottom: 12px; }
 .sep { height: 1px; background: linear-gradient(90deg, transparent, var(--edge2) 18%, var(--edge2) 82%, transparent); margin: 2px 2px 13px; }
@@ -115,6 +116,7 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 .row:hover { background: var(--hover); }
 .row:active { background: var(--press); }
 .row.sel { z-index: 1; background-color: var(--sel); background-image: linear-gradient(180deg, var(--on), transparent); border-color: var(--edge); border-top-color: var(--rim); box-shadow: var(--s2); }
+.row.worker { margin-left: 18px; }
 .row .open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 7px; border-radius: 8px; color: var(--muted); }
 .row .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
 .num { flex: none; margin-left: -3px; color: var(--faint); font-variant-numeric: tabular-nums; }

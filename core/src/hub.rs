@@ -2,6 +2,7 @@
 
 mod calls;
 mod pulls;
+mod workers;
 
 use crate::agent::{self, Agent, Status};
 use crate::awake::{Awake, Mode};
@@ -52,6 +53,8 @@ struct Info {
     load: Option<u8>,
     created_at: i64,
     last_used_at: i64,
+    orchestrator: bool,
+    parent: Option<String>,
 }
 
 struct Chat {
@@ -80,6 +83,8 @@ struct Chat {
     first: Option<String>,
     /// A saved entry that goes in at the first prompt.
     waiting: Option<Quick>,
+    /// For an Orchestrator and its workers.
+    crew: workers::Crew,
     nonce: String,
     size: (u16, u16),
     pty: Pty,
@@ -115,6 +120,8 @@ impl Chat {
             load: self.load,
             created_at: self.record.created_at,
             last_used_at: self.record.at,
+            orchestrator: self.record.more.orchestrator,
+            parent: self.record.more.parent.clone(),
         }
     }
 
@@ -184,6 +191,16 @@ fn text<'a>(params: &'a Value, name: &str) -> Result<&'a str, Error> {
     params[name]
         .as_str()
         .ok_or_else(|| Error::invalid(format!("{name} must be a string")))
+}
+
+fn title<'a>(params: &'a Value, name: &str) -> Result<&'a str, Error> {
+    let title = text(params, name)?.trim();
+    if title.is_empty() || title.chars().count() > 200 || title.contains(char::is_control) {
+        return Err(Error::invalid(format!(
+            "{name} must be 1 to 200 printable characters"
+        )));
+    }
+    Ok(title)
 }
 
 fn flag(params: &Value, name: &str) -> Result<bool, Error> {
@@ -297,6 +314,7 @@ impl State {
                 .named(home, &self.joined)
                 .unwrap_or_else(|| PATHS.listing(home, main, &self.pinned, &open));
         }
+        self.list_workers_with_theirs();
     }
 
     fn broadcast(&self, value: &Value) {
@@ -311,6 +329,7 @@ impl State {
     /// Sends waiting events, then every chat that changed. A new time of last
     /// use alone is not a change worth sending.
     fn publish(&mut self) {
+        self.follow_workers();
         for e in std::mem::take(&mut self.events) {
             self.broadcast(&e);
         }
@@ -362,16 +381,7 @@ impl State {
             .checked_add(1)
             .ok_or_else(|| Error::new("internal", "out of ids"))?;
         let nonce = self.store.uuid()?;
-        let way_back = (record.key.as_str(), self.socket.as_path());
-        let pty = Pty::spawn(
-            hub,
-            id,
-            &self.scripts,
-            &record.folder,
-            size,
-            &nonce,
-            way_back,
-        )?;
+        let pty = Pty::spawn(hub, id, &self.scripts, &record, size, &nonce, &self.socket)?;
         record.more.place = id;
         if let Err(e) = self.store.save_chat(&record, touched) {
             pty.kill();
@@ -393,6 +403,7 @@ impl State {
             load: None,
             first,
             waiting: None,
+            crew: workers::Crew::default(),
             nonce,
             size,
             pty,
@@ -550,6 +561,11 @@ impl State {
         let agent = chat.agent.get_or_insert_with(|| Agent::new("claude"));
         agent.event(event, p["tool"].as_str().unwrap_or_default(), helper);
         let stopped = !agent.status.at_work();
+        if !helper {
+            let worker = chat.record.more.parent.is_some();
+            let answer = p["answer"].as_str().filter(|_| worker);
+            chat.crew.heard(event, answer);
+        }
         let mut more = chat.record.more.clone();
         // A conversation without a word in it cannot be brought back.
         let resumed = event == "SessionStart" && p["source"] == "resume";
@@ -582,6 +598,9 @@ impl State {
         }
         if stopped {
             self.recount(hub, id);
+        }
+        if event == "SessionStart" {
+            self.hand_over(hub, id, p["cwd"].as_str().unwrap_or_default());
         }
         Ok(json!({}))
     }
@@ -701,15 +720,7 @@ impl State {
             }
             "chat.rename" => {
                 let id = chat_id(p)?;
-                let title = text(p, "title")?.trim();
-                if title.is_empty()
-                    || title.chars().count() > 200
-                    || title.contains(char::is_control)
-                {
-                    return Err(Error::invalid(
-                        "title must be 1 to 200 printable characters",
-                    ));
-                }
+                let title = title(p, "title")?;
                 let chat = self.chat(id)?;
                 chat.record.title = title.to_owned();
                 chat.record.title_set = true;
@@ -740,10 +751,23 @@ impl State {
             "chat.close" => {
                 let id = chat_id(p)?;
                 let force = !p["force"].is_null() && flag(p, "force")?;
-                if self.chat(id)?.busy() && !force {
+                if !force && (self.chat(id)?.busy() || !self.at_work_for(id).is_empty()) {
                     return Err(Error::new("busy", "something is still running"));
                 }
+                if p["workers"] == "stop" {
+                    self.stop_workers(hub, id);
+                }
                 self.retire(id);
+                Ok(json!({}))
+            }
+            "orchestrator.start" => {
+                let (folder, size) = (path(p, "folder")?, size(p)?);
+                self.start_orchestrator(hub, folder, size)
+            }
+            "workers.stop" => {
+                let id = chat_id(p)?;
+                self.chat(id)?;
+                self.stop_workers(hub, id);
                 Ok(json!({}))
             }
             "folder.pin" | "folder.unpin" | "folder.reorder" => self.pin(method, p),
@@ -887,11 +911,7 @@ impl State {
                 return Ok(json!(all));
             }
             "quick.save" => {
-                let name = text(p, "name")?.trim();
-                if name.is_empty() || name.chars().count() > 200 || name.contains(char::is_control)
-                {
-                    return Err(Error::invalid("name must be 1 to 200 printable characters"));
-                }
+                let name = title(p, "name")?;
                 let mut entry = Quick {
                     id: match p["id"] {
                         Value::Null => 0,
@@ -944,7 +964,7 @@ impl State {
             .ok_or_else(|| Error::new("not_found", "no such entry"))?;
         if !p["chat"].is_null() {
             let id = chat_id(p)?;
-            self.put_in(hub, id, &entry)?;
+            self.put_in(hub, id, &entry.text, entry.run)?;
             return self.info(id);
         }
         let mut folder = path(p, "folder")?;
@@ -980,7 +1000,7 @@ impl State {
             let mut state = hub.lock();
             // The window asks the user, as it does before such a paste.
             if state
-                .put_in(&hub, id, &entry)
+                .put_in(&hub, id, &entry.text, entry.run)
                 .is_err_and(|e| e.code == "unmarked")
             {
                 let data = json!({ "chat": id, "text": entry.text });
@@ -990,25 +1010,25 @@ impl State {
         });
     }
 
-    /// Puts the text of an entry into a chat, marked as pasted where the program
-    /// in front asks for that. Enter follows only for one that is set to run, at
-    /// a prompt the shell has reported, or with an agent that asks nothing: what
-    /// else is in front, such as an editor or a question, only gets the text.
-    fn put_in(&mut self, hub: &Arc<Hub>, id: u32, entry: &Quick) -> Result<(), Error> {
+    /// Puts a text into a chat, marked as pasted where the program in front asks
+    /// for that. Enter follows only for one that is to `run`, at a prompt the
+    /// shell has reported, or with an agent that asks nothing: what else is in
+    /// front, such as an editor or a question, only gets the text.
+    fn put_in(&mut self, hub: &Arc<Hub>, id: u32, text: &str, run: bool) -> Result<(), Error> {
         let chat = self.chat(id)?;
         if chat.exited {
             return Err(Error::new("not_found", "this chat has ended"));
         }
         let prompt = chat.agent.is_none() && chat.integrated && !chat.running && !chat.pty.busy();
         let agent = chat.agent.as_ref();
-        let enter = entry.run && agent.map_or(prompt, |a| a.status != Status::NeedsYou);
+        let enter = run && agent.map_or(prompt, |a| a.status != Status::NeedsYou);
         let marked = chat.scanner.marks_pastes();
         // Unmarked, each line runs as it arrives. A shell may, when it is to run.
-        if !marked && entry.text.contains('\n') && !(enter && prompt) {
+        if !marked && text.contains('\n') && !(enter && prompt) {
             return Err(unmarked());
         }
         // A terminal sends the lines of a paste ended as Enter is.
-        let text = entry.text.replace('\n', "\r");
+        let text = text.replace('\n', "\r");
         let bytes = if marked {
             format!("\x1b[200~{text}\x1b[201~")
         } else {
@@ -1148,7 +1168,10 @@ impl Hub {
             chat.agent.get_or_insert_with(|| Agent::new(id));
         }
         let has = chat.record.more.copy.clone();
-        let has = has.filter(|c| PATHS.same(&c.folder, top) && Path::new(&c.path).is_dir());
+        // A worker that is about to start stays with its copy, wherever its shell went.
+        let task = chat.crew.has_task();
+        let has =
+            has.filter(|c| (task || PATHS.same(&c.folder, top)) && Path::new(&c.path).is_dir());
         let within = |copy: &Copy| {
             let inside = repository.iter().flat_map(|(_, inside)| inside.split('/'));
             let mut path = PathBuf::from(&copy.path);
@@ -1505,7 +1528,10 @@ impl Hub {
     pub fn exited(&self, id: u32, signalled: bool, code: u32) {
         let mut state = self.lock();
         let Ok(chat) = state.chat(id) else { return };
-        chat.exited = true;
+        // Stopped by the app: what becomes of the chat is decided there.
+        if std::mem::replace(&mut chat.exited, true) {
+            return;
+        }
         if rules::on_exit(signalled, code, chat.touched) == rules::ExitAction::Close {
             state.retire(id);
         }

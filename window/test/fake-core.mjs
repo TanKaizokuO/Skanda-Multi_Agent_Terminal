@@ -26,7 +26,7 @@ chmodSync(dirname(socketPath), 0o700)
 const store = join(dataDir, 'fake.json')
 const saved = existsSync(store) ? JSON.parse(readFileSync(store, 'utf8')) : {}
 const state = { mainFolder: saved.mainFolder ?? null, pinned: saved.pinned ?? [], joined: saved.joined ?? [], awake: saved.awake ?? 'never', history: saved.history ?? [], quick: saved.quick ?? [] }
-const tools = { groups: [{ id: 'chats', name: 'See your chats', about: 'The names, folders and states of all open chats.', on: true }], asks: [], answers: [] }
+const tools = { groups: [{ id: 'chats', name: 'See your chats', about: 'The names, folders and states of all open chats.', on: true }, { id: 'orchestrator', name: 'Lead workers', about: 'Start other agents as workers, read their answers, send them messages and stop them. Only the Orchestrator can, and starting it allows this.', on: true }], asks: [], answers: [] }
 const save = () => writeFileSync(store, JSON.stringify(state))
 
 const chats = new Map()
@@ -56,6 +56,7 @@ const listing = (cwd) => state.joined.flatMap((j) => [j.path, j.into]).find((p) 
 const view = (c) => ({
   id: c.id, order: c.order, key: c.key, title: c.title, titleSet: c.titleSet, folder: c.agent ? c.home : listing(c.cwd), cwd: c.cwd,
   agent: c.agent, status: c.status, untouched: c.untouched, copy: c.copy, load: c.load, createdAt: c.createdAt, lastUsedAt: c.lastUsedAt,
+  orchestrator: !!c.orchestrator, parent: c.parent ?? null,
 })
 let awakeProblem = null
 const awake = () => ({ mode: state.awake, problem: awakeProblem })
@@ -105,6 +106,15 @@ function close(c) {
   state.history.unshift({ key: c.key, title: c.title, folder: c.agent ? c.home : c.cwd, agent: c.agent, closedAt: Date.now(), outside: false })
   save()
   emit('history.changed', {})
+}
+
+const workers = (lead) => [...chats.values()].filter((c) => c.parent === lead.key && c.agent)
+
+/** One with changes stays, so that they can be kept. */
+function stop(c) {
+  if (!c.copy?.filesChanged) return close(c)
+  Object.assign(c, { agent: null, status: 'exited', copy: { ...c.copy, ready: true } })
+  changed(c)
 }
 
 function flood(c, megabytes) {
@@ -242,8 +252,19 @@ const methods = {
     return {}
   },
   'chat.close': (p) => {
-    if (need(p.chat).running && !p.force) throw new Refused('busy', 'something is still running')
-    close(need(p.chat))
+    const c = need(p.chat)
+    if ((c.running || workers(c).length) && !p.force) throw new Refused('busy', 'something is still running')
+    if (p.workers === 'stop') workers(c).forEach(stop)
+    close(c)
+    return {}
+  },
+  'orchestrator.start': (p) => {
+    const c = open(p.folder, { title: 'Orchestrator', titleSet: true, agent: 'claude', status: 'idle', orchestrator: true, size: [p.cols, p.rows] })
+    changed(c)
+    return view(c)
+  },
+  'workers.stop': (p) => {
+    workers(need(p.chat)).forEach(stop)
     return {}
   },
   'folder.pin': (p) => pins([...state.pinned.filter((x) => x !== p.path), folderThere(p.path)]),

@@ -4,6 +4,7 @@ use crate::agent;
 use crate::hub::Hub;
 use crate::os;
 use crate::proto::Error;
+use crate::store::{More, Record};
 use crate::term;
 use crate::tools;
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
@@ -56,7 +57,11 @@ pub fn install_scripts(data_dir: &Path) -> io::Result<PathBuf> {
     let program = program(&dir)?;
     let program = PROGRAM.get_or_init(|| program);
     for (name, value) in [
-        ("claude.json", agent::settings(program)),
+        ("claude.json", agent::settings(program, &[])),
+        (
+            "orchestrator.json",
+            agent::settings(program, &tools::orchestrator_rules()),
+        ),
         ("tools.json", tools::config(program)),
     ] {
         let mut file = os::private_file(&dir.join(name))?;
@@ -247,8 +252,8 @@ pub struct Pty {
     pub pid: Option<u32>,
     input: Sender<Vec<u8>>,
     unread: Arc<AtomicUsize>,
-    /// Has a message once the shell has been waited for.
-    exited: Receiver<()>,
+    /// Has a message once the shell has been waited for. Gone after `end`.
+    exited: Option<Receiver<()>>,
     #[cfg(windows)]
     tree: Option<os::ProcessTree>,
     #[cfg(windows)]
@@ -260,25 +265,35 @@ impl Pty {
         hub: &Arc<Hub>,
         chat: u32,
         scripts: &Path,
-        cwd: &str,
+        record: &Record,
         (cols, rows): (u16, u16),
         nonce: &str,
-        (key, socket): (&str, &Path),
+        socket: &Path,
     ) -> Result<Self, Error> {
         let failed = |e: &dyn std::fmt::Display| Error::new("spawn_failed", e.to_string());
         let pair = native_pty_system()
             .openpty(size(cols, rows))
             .map_err(|e| failed(&e))?;
         let mut cmd = command(scripts, nonce);
-        cmd.cwd(cwd);
+        cmd.cwd(&record.folder);
         // The core's own PWD would be wrong, and the right one keeps links.
         #[cfg(unix)]
-        cmd.env("PWD", cwd);
+        cmd.env("PWD", &record.folder);
         cmd.env_remove("OLDPWD");
         // How an agent started in this shell finds its way back here.
-        cmd.env("SKANDA_CHAT", key);
+        cmd.env("SKANDA_CHAT", &record.key);
         cmd.env("SKANDA_SOCKET", socket);
-        cmd.env("SKANDA_HOOKS", scripts.join("claude.json"));
+        let (role, hooks) = match &record.more {
+            More {
+                orchestrator: true, ..
+            } => ("orchestrator", "orchestrator.json"),
+            More {
+                parent: Some(_), ..
+            } => ("worker", "claude.json"),
+            _ => ("", "claude.json"),
+        };
+        cmd.env("SKANDA_ROLE", role);
+        cmd.env("SKANDA_HOOKS", scripts.join(hooks));
         cmd.env("SKANDA_TOOLS", scripts.join("tools.json"));
         if let Some(program) = PROGRAM.get() {
             cmd.env("SKANDA_CORE", program);
@@ -337,7 +352,7 @@ impl Pty {
             pid,
             input,
             unread,
-            exited,
+            exited: Some(exited),
             #[cfg(windows)]
             tree,
             #[cfg(windows)]
@@ -374,8 +389,9 @@ impl Pty {
     /// Hangs up the shell and its foreground program, and kills them if they
     /// are still there a second later. The thread ends when that is settled.
     #[cfg(unix)]
-    pub fn kill(self) -> Option<JoinHandle<()>> {
-        if self.exited.try_recv().is_ok() {
+    pub fn end(&mut self) -> Option<JoinHandle<()>> {
+        let exited = self.exited.take()?;
+        if exited.try_recv().is_ok() {
             return None;
         }
         let groups = [
@@ -389,7 +405,6 @@ impl Pty {
                 .for_each(|&g| os::signal_group(g, force));
         };
         signal(false);
-        let exited = self.exited;
         Some(thread::spawn(move || {
             if exited.recv_timeout(Duration::from_secs(1)) == Err(RecvTimeoutError::Timeout) {
                 signal(true);
@@ -397,16 +412,29 @@ impl Pty {
         }))
     }
 
-    /// Ends the shell and every process it started, and closes its console.
-    #[cfg(windows)]
+    #[cfg(unix)]
     pub fn kill(mut self) -> Option<JoinHandle<()>> {
+        self.end()
+    }
+
+    /// Ends the shell and every process it started.
+    #[cfg(windows)]
+    pub fn end(&mut self) -> Option<JoinHandle<()>> {
+        let exited = self.exited.take()?;
         match &self.tree {
             Some(tree) => tree.kill(),
-            None if self.exited.try_recv().is_err() => {
+            None if exited.try_recv().is_err() => {
                 let _ = self.killer.kill();
             }
             None => {}
         }
+        None
+    }
+
+    /// The same, and closes its console.
+    #[cfg(windows)]
+    pub fn kill(mut self) -> Option<JoinHandle<()>> {
+        self.end();
         // Older Windows closes a console only once its output has been read,
         // which must not happen under the hub's lock.
         let (master, tree) = (self.master, self.tree);

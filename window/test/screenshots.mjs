@@ -115,6 +115,23 @@ try {
   await both('smallest')
   await resize(app, 1440, 900)
 
+  const lead = await make('PayFlow', 'Orchestrator', { agent: 'claude', home: at('PayFlow'), status: 'finished', untouched: false, orchestrator: true }, [
+    ...start('PayFlow', 'claude'),
+    `${amber}>${off} ${bold}add refunds: the API, the page and the e-mail${off}`, '',
+    'I started three workers. The one on the page needs you: please answer in its chat.',
+  ])
+  const { key } = (await core.request('test.chats')).find((c) => c.id === lead)
+  for (const [title, status, filesChanged] of [['Refund API', 'finished', 5], ['Refund page', 'needs_you', 2], ['Refund e-mail', 'working', 0]]) {
+    const copy = { ready: status === 'finished', filesChanged }
+    await make('PayFlow', title, { agent: 'claude', home: at('PayFlow'), status, untouched: false, parent: key, copy }, [...start('PayFlow', 'claude')])
+  }
+  await open('Orchestrator')
+  await page.locator('#side .row', { hasText: 'Orchestrator' }).hover()
+  await both('orchestrator')
+  await page.locator('#side').getByRole('button', { name: 'Close Orchestrator' }).click()
+  await both('orchestrator-close')
+  await page.keyboard.press('Escape')
+
   // The same screens of the mock.
   const mock = join(root, '../mock/looks/glass.html')
   const id = await app.evaluate(async ({ BrowserWindow }, file) => {

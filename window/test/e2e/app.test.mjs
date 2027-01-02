@@ -1117,6 +1117,81 @@ test('an entry shows only in its folder and inside it, also in the menu of a + b
   await page.keyboard.press('Escape')
 })
 
+test('an Orchestrator has its workers under it, which stop with one click or when it is closed', async () => {
+  const main = page.locator('#side .lead')
+  await main.click()
+  const lead = async () => (await chats()).findLast((c) => c.orchestrator)
+  await waitFor(lead, 'the Orchestrator')
+  const first = await lead()
+  await waitFor(async () => (await current()) === first.id, 'its chat on screen')
+  const started = (await calls()).findLast((c) => c.method === 'orchestrator.start').params
+  assert.equal(started.folder, first.folder)
+
+  const worker = async (title, patch) => {
+    const { id } = await core.request('chat.create', { folder: first.folder, cols: 80, rows: 24 })
+    await core.request('chat.rename', { chat: id, title })
+    await core.request('test.patch', { chat: id, patch: { agent: 'claude', status: 'working', untouched: false, parent: first.key, ...patch } })
+    await row(title).and(page.locator('.worker')).waitFor()
+    return id
+  }
+  const made = await worker('Worker one', { copy: { ready: false, filesChanged: 2 } })
+  await worker('Worker two', {})
+  // Another chat of the folder does not come between them.
+  await core.request('chat.create', { folder: first.folder, cols: 80, rows: 24 })
+  const names = await page.locator('#side .group', { hasText: 'Worker one' }).locator('.row .nm').allInnerTexts()
+  const at = names.indexOf('Orchestrator')
+  assert.deepEqual(names.slice(at, at + 3), ['Orchestrator', 'Worker one', 'Worker two'])
+  await core.request('test.patch', { chat: made, patch: { status: 'needs_you' } })
+  await row('Worker one').locator('.mark.needs').waitFor()
+
+  await row('Orchestrator').hover()
+  await page.getByRole('button', { name: 'Stop all workers of Orchestrator' }).click()
+  await row('Worker two').waitFor({ state: 'detached' })
+  // What the other has changed can still be kept.
+  await row('Worker one').locator('.open').click()
+  await page.getByRole('button', { name: 'Keep changes' }).waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Stop all workers of Orchestrator' }).count(), 0)
+
+  await worker('Worker three', {})
+  const close = () => row('Orchestrator').getByRole('button', { name: 'Close Orchestrator' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Close chat' })
+  await row('Orchestrator').hover()
+  await close()
+  await dialog.getByText('What should happen to its workers?').waitFor()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  assert.ok((await chats()).some((c) => c.id === first.id))
+  await row('Orchestrator').hover()
+  await close()
+  await dialog.getByRole('button', { name: 'Stop them' }).click()
+  await row('Orchestrator').waitFor({ state: 'detached' })
+  await row('Worker three').waitFor({ state: 'detached' })
+  assert.equal(await row('Worker one').and(page.locator('.worker')).count(), 0)
+
+  // They may also go on without it.
+  await main.click()
+  await waitFor(async () => (await lead())?.id > first.id, 'another Orchestrator')
+  const { key } = await lead()
+  const left = await worker('Worker four', { parent: key })
+  await row('Orchestrator').hover()
+  await close()
+  await dialog.getByRole('button', { name: 'Keep them running' }).click()
+  await row('Orchestrator').waitFor({ state: 'detached' })
+  await row('Worker four').waitFor()
+  for (const chat of [made, left]) await core.request('chat.close', { chat, force: true })
+})
+
+test('without a core that knows it, or with it switched off, there is no Orchestrator', async () => {
+  const entry = page.locator('#side .lead')
+  const { tools } = await core.request('state.get')
+  await core.request('tools.switch', { group: 'orchestrator', on: false })
+  await entry.waitFor({ state: 'detached' })
+  await core.request('tools.switch', { group: 'orchestrator', on: true })
+  await entry.waitFor()
+  await core.request('test.emit', { event: 'tools.updated', data: { tools: { ...tools, groups: tools.groups.slice(0, 1) } } })
+  await entry.waitFor({ state: 'detached' })
+  await core.request('tools.switch', { group: 'orchestrator', on: true })
+})
+
 test('the theme can be overridden', async () => {
   const background = () => page.evaluate(() => window.__test.terminal().options.theme.background)
   for (const [name, colour] of [['Light', '#fdfcfa'], ['Dark', '#0e1319']]) {

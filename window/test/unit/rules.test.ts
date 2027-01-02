@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { notice } from '../../src/main/attention'
 import { checkRequest } from '../../src/main/validate'
-import { groups, mates, moved, neighbour, numbers, partOf, pins, recent, reordered, shownIn, whereIn } from '../../src/renderer/groups'
+import { groups, leadOf, mates, moved, neighbour, numbers, partOf, pins, recent, reordered, shownIn, whereIn, workersOf } from '../../src/renderer/groups'
 import { loadOf } from '../../src/renderer/components/Mark'
 import { cleanPaste, copiedText, pastedLines, quotePath } from '../../src/renderer/paste'
 import { age, baseName, tilde, within } from '../../src/renderer/paths'
@@ -54,6 +54,29 @@ describe('sidebar layout', () => {
     expect(moved(['a', 'b'], 'x', 'a')).toEqual(['a', 'b'])
     expect(moved(['a', 'b', 'c'], 'a', 'c', false)).toEqual(['b', 'a', 'c'])
     expect(moved(['a', 'b', 'c'], 'c', 'a', true)).toEqual(['a', 'c', 'b'])
+  })
+})
+
+describe('an Orchestrator and its workers', () => {
+  const chats = [
+    chat(1, '/a', { orchestrator: true, parent: null }), chat(2, '/a'),
+    chat(3, '/a', { parent: 'k1' }), chat(4, '/a', { parent: 'k1' }), chat(5, '/a', { parent: 'closed' }),
+  ]
+  const one: State = { ...state, pinned: [], chats }
+
+  it('stand together in the sidebar and the tabs, and a worker that is left alone stands for itself', () => {
+    expect(mates(one, 1).map((c) => c.id)).toEqual([1, 3, 4, 2, 5])
+    expect(workersOf(chats, chats[0]!).map((c) => c.id)).toEqual([3, 4])
+    expect(chats.map((c) => leadOf(chats, c)?.id)).toEqual([undefined, undefined, 1, 1, undefined])
+  })
+  it('stay together when the Orchestrator is moved', () => {
+    const next = reordered(mates(one, 1), 1, 2)
+    expect(mates({ ...one, chats: next }, 1).map((c) => c.id)).toEqual([2, 1, 3, 4, 5])
+  })
+  it('are asked for only in the ways the core knows', () => {
+    expect(checkRequest('chat.close', { chat: 1, force: true, workers: 'stop' })).toEqual({ chat: 1, force: true, workers: 'stop' })
+    expect(checkRequest('chat.close', { chat: 1, workers: 'all' })).toBeNull()
+    expect(checkRequest('orchestrator.start', { folder: 'here', cols: 80, rows: 24 })).toBeNull()
   })
 })
 
