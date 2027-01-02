@@ -1275,8 +1275,9 @@ fn a_second_agent_works_in_a_copy() {
         at.ends_with("/app/src") && at.contains("/data/copies/"),
         "{at}"
     );
-    let none = json!({"filesChanged": 0, "ready": false});
-    w.field(second, "copy", none.clone());
+    // It says where the chat's folder is in the copy.
+    let none = json!({"folder": at, "filesChanged": 0, "ready": false});
+    w.field(second, "copy", none);
     // One in another folder has nothing to do with them.
     let other = dir.folder("other");
     assert_eq!(start_claude(&mut w, &other).1, other);
@@ -1284,11 +1285,13 @@ fn a_second_agent_works_in_a_copy() {
     w.input(second, "UserPromptSubmit 11-aa\r");
     w.field(second, "status", json!("working"));
     assert_eq!(w.chats[&second]["folder"], json!(top));
+    let whole = at.strip_suffix("/src").unwrap();
+    let done = json!({"folder": whole, "filesChanged": 1, "ready": true});
     std::fs::write(file(&at), "two\n").unwrap();
     let early = w.call("copy.keep", json!({"chat": second}));
     assert_eq!(early, Err("not_ready".into()));
     w.input(second, "Stop 11-aa\r");
-    w.field(second, "copy", json!({"filesChanged": 1, "ready": true}));
+    w.field(second, "copy", done.clone());
     assert_eq!(std::fs::read_to_string(file(&folder)).unwrap(), "one\n");
 
     // Changed in the folder meanwhile: nothing is overwritten.
@@ -1300,10 +1303,11 @@ fn a_second_agent_works_in_a_copy() {
     w.ok("copy.keep", json!({"chat": second}));
     assert_eq!(std::fs::read_to_string(file(&folder)).unwrap(), "two\n");
     // The agent is still there, and so is its copy.
-    w.field(second, "copy", none.clone());
+    let none = json!({"folder": whole, "filesChanged": 0, "ready": false});
+    w.field(second, "copy", none);
     std::fs::write(file(&at), "four\n").unwrap();
     w.input(second, "Stop 11-aa\r");
-    w.field(second, "copy", json!({"filesChanged": 1, "ready": true}));
+    w.field(second, "copy", done.clone());
     w.ok("copy.discard", json!({"chat": second}));
     assert_eq!(std::fs::read_to_string(file(&at)).unwrap(), "two\n");
 
@@ -1329,12 +1333,12 @@ fn a_second_agent_works_in_a_copy() {
     let second = ids[1];
     std::fs::write(file(&at), "five\n").unwrap();
     w.input(second, "quit\r");
-    w.field(second, "copy", json!({"filesChanged": 1, "ready": true}));
+    w.field(second, "copy", done.clone());
     w.ok("chat.close", json!({"chat": second, "force": true}));
     let mut params = size();
     params["key"] = w.history(&top)[0]["key"].clone();
     let second = w.ok("history.open", params)["id"].as_u64().unwrap();
-    w.field(second, "copy", json!({"filesChanged": 1, "ready": true}));
+    w.field(second, "copy", done.clone());
     w.attach(second);
     w.saw(second, "args:--resume:11-aa");
     w.input(second, "quit\r");
@@ -2236,7 +2240,7 @@ fn a_copy_shows_the_real_folder_and_an_agent_the_folder_it_moved_to() {
     assert_eq!(pull(&mut w, second)["folder"], json!(top));
     // Also for a shell that has gone into the copy itself.
     w.input(second, "quit\r");
-    w.field(second, "copy", json!({"filesChanged": 1, "ready": true}));
+    w.copied(second, 1);
     w.input(second, &format!("cd '{at}'\r"));
     w.field(second, "cwd", json!(at));
     assert_eq!(pull(&mut w, second)["folder"], json!(top));
@@ -2500,7 +2504,7 @@ fn one_task_ends_as_three_workers_with_changes_of_their_own() {
     let names = ["a.txt", "b.txt", "c.txt"];
     let workers = names.map(|n| lead.worker(&mut w, &format!("write {n}\nsay made {n}")));
     for ((id, key), name) in workers.iter().zip(names) {
-        w.field(*id, "copy", json!({"filesChanged": 1, "ready": true}));
+        w.copied(*id, 1);
         w.field(*id, "status", json!("finished"));
         // It stands with its Orchestrator, not in the folder of its copy.
         assert_eq!(w.chats[id]["folder"], json!(folder));
@@ -2619,7 +2623,7 @@ fn workers_are_stopped_one_by_one_all_at_once_or_with_their_orchestrator() {
     w.ok("workers.stop", json!({"chat": lead.chat}));
     for id in [made, held] {
         w.field(id, "status", json!("exited"));
-        w.field(id, "copy", json!({"filesChanged": 1, "ready": true}));
+        w.copied(id, 1);
     }
     assert_eq!(lead.statuses(), ["ended", "ended"]);
     w.ok("copy.keep", json!({"chat": held}));
@@ -2684,7 +2688,7 @@ fn workers_belong_to_their_orchestrator_after_a_restart() {
     w.input(lead.chat, "\u{1b}[200~say hello\u{1b}[201~\r");
     w.saw(lead.chat, "answered: hello");
     let (id, key) = lead.worker(&mut w, "write a.txt\nsay done");
-    w.field(id, "copy", json!({"filesChanged": 1, "ready": true}));
+    w.copied(id, 1);
     w.ok("core.shutdown", json!({"force": true}));
     assert!(core.wait().success());
 
@@ -2708,6 +2712,56 @@ fn workers_belong_to_their_orchestrator_after_a_restart() {
     )
     .unwrap();
     w.saw(id, "answered: more");
-    w.field(id, "copy", json!({"filesChanged": 2, "ready": true}));
+    w.copied(id, 2);
     assert!(!String::from_utf8_lossy(&w.output[&id]).contains("You are a worker."));
+}
+
+#[cfg(unix)]
+#[test]
+fn files_of_a_shown_folder_are_listed_read_and_saved() {
+    let dir = Dir::new();
+    let (folder, outside) = (dir.folder("app"), dir.folder("outside"));
+    let (at, secret) = (format!("{folder}/a.txt"), format!("{outside}/secret"));
+    std::fs::write(&at, "one\n").unwrap();
+    std::fs::write(&secret, "kept\n").unwrap();
+    std::os::unix::fs::symlink(&secret, format!("{folder}/link")).unwrap();
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&folder);
+
+    let list = w.ok("files.list", json!({"root": folder, "path": folder}));
+    let names: Vec<&str> = (list["entries"].as_array().unwrap().iter())
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["a.txt", "link"]);
+    let read = w.ok("files.read", json!({"root": folder, "path": at}));
+    assert_eq!(read["text"], "one\n");
+    let write = |path: &str, version: &Value| json!({"root": folder, "path": path, "text": "two\n", "version": version});
+    let saved = w.ok("files.write", write(&at, &read["version"]));
+    assert_eq!(std::fs::read_to_string(&at).unwrap(), "two\n");
+    let again = w.ok("files.read", json!({"root": folder, "path": at}));
+    assert_eq!(again["version"], saved["version"]);
+    // A save with the version seen before is refused.
+    let old = w.call("files.write", write(&at, &read["version"]));
+    assert_eq!(old, Err("changed".into()));
+
+    // A link that leads out of the folder.
+    let link = format!("{folder}/link");
+    let out = w.call("files.read", json!({"root": folder, "path": link}));
+    assert_eq!(out, Err("refused".into()));
+    let out = w.call("files.write", write(&link, &read["version"]));
+    assert_eq!(out, Err("refused".into()));
+    assert_eq!(std::fs::read_to_string(&secret).unwrap(), "kept\n");
+
+    // A folder with no open chat and no pin, until it has one.
+    let other = json!({"root": outside, "path": secret});
+    let refused = w.call("files.read", other.clone());
+    assert_eq!(refused, Err("refused".into()));
+    let listed = w.call("files.list", json!({"root": outside, "path": outside}));
+    assert_eq!(listed, Err("refused".into()));
+    w.ok("folder.pin", json!({"path": outside}));
+    assert_eq!(w.ok("files.read", other)["text"], "kept\n");
+    w.ok("chat.close", json!({"chat": chat, "force": true}));
+    let closed = w.call("files.read", json!({"root": folder, "path": at}));
+    assert_eq!(closed, Err("refused".into()));
 }

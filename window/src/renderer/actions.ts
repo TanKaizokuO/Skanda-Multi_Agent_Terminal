@@ -2,7 +2,7 @@
 import type { AppEvent, Connection, Theme } from '../shared/bridge'
 import type { Awake, Chat, HistoryItem, Join, Method, Quick, Requests, State } from '../shared/protocol'
 import { mates, moved, neighbour, partOf, recent, reordered, shownIn } from './groups'
-import { alone, boxes, boxOf, chatPane, close, has, kept, living, MOST, nudge, panes, put, resize, same, split, toward, type Layout, type Pane, type Side } from './layout'
+import { alone, boxes, boxOf, chatPane, close, filePane, has, kept, living, MOST, nudge, panes, put, resize, same, split, toward, type Layout, type Pane, type Side } from './layout'
 import { cleanPaste, pastedLines, quotePath } from './paste'
 import { baseName } from './paths'
 import { get, set, type MenuItem } from './store'
@@ -31,7 +31,9 @@ export const sentence = (text: string) => text.charAt(0).toUpperCase() + text.sl
 export const terminals = new Terminals(call, (url) => app.openLink(url), paste, (at, count) => {
   const { find } = get()
   if (find && (find.at !== at || find.count !== count)) set({ find: { ...find, at, count } })
-}, dropFiles, copyFromProgram, select)
+}, dropFiles, copyFromProgram, entered)
+// The keyboard of a file stays with it, also after a menu or a dialog.
+terminals.elsewhere = focusFile
 
 export const chatById = (id: number | null): Chat | undefined => get().core?.chats.find((c) => c.id === id)
 
@@ -39,7 +41,15 @@ const paneOf = (id: number | null): Pane | null => {
   const chat = chatById(id)
   return chat ? chatPane(chat.key) : null
 }
-export const chatIn = (pane: Pane): Chat | undefined => get().core?.chats.find((c) => c.key === pane.chat)
+export const chatIn = (pane: Pane): Chat | undefined => (pane.type === 'chat' ? get().core?.chats.find((c) => c.key === pane.chat) : undefined)
+
+/** The pane of the chat that a layout stands for: that with the keyboard, else the current one beside a file. */
+function chatSpot({ tree, at }: Layout): Pane {
+  if (at.type === 'chat') return at
+  const chats = panes(tree).filter((p) => p.type === 'chat')
+  return chats.find((p) => chatIn(p)?.id === get().current) ?? chats[0] ?? at
+}
+const chatOf = (layout: Layout): Chat | undefined => chatIn(chatSpot(layout))
 
 /** What is on screen; one pane when its chat is in no layout. */
 export function onScreen(): Layout | null {
@@ -53,7 +63,7 @@ export const isSplit = (): boolean => panes(onScreen()?.tree ?? chatPane('')).le
 function layoutOf(folder: string): Layout | null {
   const { core, layouts } = get()
   const isOf = (l: Layout) => {
-    const chat = chatIn(l.at)
+    const chat = chatOf(l)
     return !!core && !!chat && shownIn(core, chat.folder) === folder
   }
   return [onScreen(), ...layouts].find((l) => l !== null && isOf(l)) ?? null
@@ -63,7 +73,7 @@ function layoutOf(folder: string): Layout | null {
 function sizeIn(folder: string) {
   const { core } = get()
   const layout = core && layoutOf(shownIn(core, folder))
-  return terminals.size(layout ? boxOf(layout.tree, layout.at) : undefined)
+  return terminals.size(layout ? boxOf(layout.tree, chatSpot(layout)) : undefined)
 }
 
 const places = (layout: Layout) =>
@@ -106,7 +116,7 @@ export function select(id: number | null): void {
     const own = layouts.find((l) => has(l, pane))
     const into = own ?? layoutOf(shownIn(core, chat.folder))
     if (into && panes(into.tree).length > 1 && !same(into.at, pane)) {
-      set({ layouts: kept(layouts, into, own ? { ...own, at: pane } : put(into, into.at, pane)) })
+      set({ layouts: kept(layouts, into, own ? { ...own, at: pane } : put(into, chatSpot(into), pane)) })
     }
   }
   go(id)
@@ -118,6 +128,7 @@ function go(id: number | null): void {
   if (id !== get().current) set({ current: id, details: false })
   set({ menu: null, dialog: null, find: null })
   terminals.endFind()
+  settle()
   const layout = onScreen()
   terminals.show(layout ? places(layout) : [], id)
   seen()
@@ -128,7 +139,7 @@ function go(id: number | null): void {
 function landing(chat: Chat): number {
   const { core } = get()
   const layout = core && layoutOf(shownIn(core, chat.folder))
-  return layout && panes(layout.tree).length > 1 ? (chatIn(layout.at)?.id ?? chat.id) : chat.id
+  return layout && panes(layout.tree).length > 1 ? (chatOf(layout)?.id ?? chat.id) : chat.id
 }
 
 const full = () => toast(`There is room for ${MOST} panes.`)
@@ -155,6 +166,7 @@ export function showBeside(id: number, to: Pane, side: Side | null): void {
   const layout = onScreen()
   const pane = paneOf(id)
   if (!layout || !pane) return
+  if (!side && to.type === 'file' && !has(layout, pane)) side = 'right'
   const next = same(pane, to) || !has(layout, to) ? null : side ? split(layout, to, side, pane) : put(layout, to, pane)
   if (!next) {
     if (side && !same(pane, to) && panes(layout.tree).length >= MOST) full()
@@ -164,22 +176,56 @@ export function showBeside(id: number, to: Pane, side: Side | null): void {
   go(id)
 }
 
-/** Takes a pane off the screen. Its chat stays open, as a tab. */
-export function closePane(pane = paneOf(get().current)): void {
+/** Takes a pane off the screen. Its chat stays open, as a tab; edits of a file are asked about. */
+export function closePane(pane = onScreen()?.at): void {
   const layout = onScreen()
   const next = layout && pane && close(layout, pane)
-  const chat = next && chatIn(next.at)
+  const chat = next && chatOf(next)
   if (!layout || !chat) return
+  if (pane.type === 'file' && get().files[pane.path]?.dirty) return set({ dialog: { type: 'unsaved', path: pane.path }, menu: null, details: false })
   set({ layouts: kept(get().layouts, layout, next) })
   go(chat.id)
+}
+
+/** The keyboard goes to a pane that is on screen. */
+export function keyboardTo(pane: Pane): void {
+  const chat = chatIn(pane)
+  if (chat) return select(chat.id)
+  giveKeyboard(pane)
+  terminals.focus()
+}
+
+/** Marks a pane as the one with the keyboard. The current chat stays, and with it the tabs and the path. */
+export function giveKeyboard(pane: Pane): void {
+  const layout = onScreen()
+  if (!layout || same(layout.at, pane) || !has(layout, pane)) return
+  set({ layouts: get().layouts.map((l) => (l === layout ? { ...l, at: pane } : l)) })
+}
+
+/**
+ * A terminal got the keyboard. With `again` it had it last of all terminals: then no other chat is chosen, as that
+ * also happens while the app moves to another one.
+ */
+function entered(id: number, again?: boolean): void {
+  const chat = chatById(id)
+  if (id !== get().current) {
+    if (!again) select(id)
+  } else if (chat) giveKeyboard(chatPane(chat.key))
+}
+
+export function nextPane(): void {
+  const layout = onScreen()
+  if (!layout) return
+  const all = panes(layout.tree)
+  const at = all.findIndex((p) => same(p, layout.at))
+  keyboardTo(all[(at + 1) % all.length]!)
 }
 
 /** The keyboard goes to the pane at that side, if there is one. */
 export function goToward(side: Side): void {
   const layout = onScreen()
   const pane = layout && toward(layout, side)
-  const chat = pane && chatIn(pane)
-  if (chat) select(chat.id)
+  if (pane) keyboardTo(pane)
 }
 
 function reshape(change: (layout: Layout) => Layout): void {
@@ -208,7 +254,7 @@ export function paneItems(chat: Chat): MenuItem[] {
   return [
     { label: 'Split right', run: () => void splitPane('right', chat.id) },
     { label: 'Split down', run: () => void splitPane('down', chat.id) },
-    ...(panes(layout.tree).length > 1 ? [{ label: 'Close pane', run: () => closePane(pane) }] : []),
+    ...(panes(layout.tree).filter((p) => p.type === 'chat').length > 1 ? [{ label: 'Close pane', run: () => closePane(pane) }] : []),
   ]
 }
 
@@ -285,9 +331,11 @@ function onEvent(event: AppEvent): void {
       if (dialog && 'chat' in dialog && dialog.chat === id) set({ dialog: null })
       if (renaming?.chat === id) set({ renaming: null })
       if (leaving) break
+      const beside = rest && chatOf(rest)
       if (current !== id) {
         if (rest) terminals.place(places(rest))
-      } else if (rest) go(chatIn(rest.at)?.id ?? null)
+        settle()
+      } else if (beside) go(beside.id)
       else select(near ? landing(near) : null)
       break
     }
@@ -318,7 +366,7 @@ function onEvent(event: AppEvent): void {
       connection(event.data)
       break
     case 'app.confirmClose':
-      set({ dialog: { type: 'close' }, menu: null, details: false })
+      set({ dialog: event.data.unsaved ? { type: 'unsaved', path: null } : { type: 'close' }, menu: null, details: false })
       break
     case 'app.showChat':
       select(event.data.chat)
@@ -453,6 +501,13 @@ export const openSwitcher = (): void => set({ dialog: { type: 'switcher' }, menu
 
 export function openFind(): void {
   const { find: open, current } = get()
+  // A file has its own search.
+  const at = onScreen()?.at
+  if (at?.type === 'file') {
+    if (get().files[at.path]?.formatted) toggleFormatted(at.path)
+    // After the editor is back on screen.
+    return void documents().then((d) => requestAnimationFrame(() => d.find(at.path)))
+  }
   if (current !== null) set({ find: { query: open?.query ?? '', at: open?.at ?? 0, count: open?.count ?? 0, asked: (open?.asked ?? 0) + 1 } })
 }
 
@@ -585,7 +640,7 @@ export const switchTools = (group: string, on: boolean): Promise<unknown> => cal
 
 export function closeOverlays(): void {
   const { dialog } = get()
-  if (dialog?.type === 'close') app.closeAnswer('cancel')
+  if (dialog?.type === 'close' || (dialog?.type === 'unsaved' && dialog.path === null)) app.closeAnswer('cancel')
   set({ dialog: null, menu: null, details: false })
   terminals.focus()
 }
@@ -721,3 +776,99 @@ export async function plusMenu(event: React.MouseEvent, folder: string, plain: (
   const items = entries.map((entry) => ({ label: entry.name, run: () => void newWithQuick(entry, folder) }))
   set({ details: false, menu: { x, y, items: [{ label: 'New chat', run: plain }, ...items] } })
 }
+
+// Files. Their text is with the editor, which is loaded when a file is first used.
+
+const documents = () => import('./documents')
+
+/** The folder whose files are listed: that of the chat, or the chat's place in its separate copy. */
+export const filesRoot = (chat: Chat): string => chat.copy?.folder ?? chat.folder
+
+/** Opens the list and goes to it; from inside the list, closes it. */
+export function toggleFiles(): void {
+  const list = document.getElementById('files')
+  // A list that is new takes the keyboard by itself.
+  if (!list) return set({ filesOpen: true, menu: null })
+  if (list.contains(document.activeElement)) closeFiles()
+  else (list.querySelector<HTMLElement>('[tabindex="0"]') ?? list).focus()
+}
+
+export function closeFiles(): void {
+  set({ filesOpen: false })
+  terminals.focus()
+}
+
+/**
+ * Shows a file beside the chat: in the pane of a file that is saved, else in a new
+ * one. A file with edits keeps its pane.
+ */
+export function openFile(root: string, path: string): void {
+  const chat = chatById(get().current)
+  const layout = onScreen()
+  if (!chat || !layout) return
+  const pane = filePane(root, path)
+  const open = panes(layout.tree).filter((p) => p.type === 'file')
+  const spare = has(layout, pane) ? pane : open.find((p) => !get().files[p.path]?.dirty)
+  const next = spare ? put(layout, spare, pane) : split(layout, open[0] ?? chatPane(chat.key), open.length ? 'down' : 'right', pane)
+  if (!next) return full()
+  set({ layouts: kept(get().layouts, layout, next) })
+  go(chat.id)
+}
+
+/**
+ * After the panes changed: a file that no pane shows is let go when it is saved. One
+ * with edits, whose chat was closed or moved, comes back beside the current chat.
+ */
+function settle(): void {
+  const { files, layouts } = get()
+  const shown = new Set(layouts.flatMap((l) => panes(l.tree)).flatMap((p) => (p.type === 'file' ? [p.path] : [])))
+  for (const [path, file] of Object.entries(files)) {
+    if (shown.has(path)) continue
+    if (!file.dirty) {
+      void documents().then((d) => d.forget(path))
+      continue
+    }
+    const chat = chatById(get().current)
+    const layout = onScreen()
+    const next = chat && layout && split(layout, chatPane(chat.key), 'right', filePane(file.root, path))
+    if (next) set({ layouts: kept(get().layouts, layout, { ...next, at: layout.at }) })
+  }
+}
+
+/** The keyboard goes back to the file in the pane that has it; false when a terminal has it. */
+function focusFile(): boolean {
+  const at = onScreen()?.at
+  if (at?.type !== 'file') return false
+  const pane = document.querySelector(`.pane[data-file="${CSS.escape(at.path)}"]`)
+  // The first of these that is there: one list for the selector would find the outermost instead.
+  ;['.rendered', '.cm-content', '.filebody'].map((s) => pane?.querySelector<HTMLElement>(s)).find(Boolean)?.focus()
+  return true
+}
+
+export function toggleFormatted(path: string): void {
+  const file = get().files[path]
+  if (file) set({ files: { ...get().files, [path]: { ...file, formatted: !file.formatted } } })
+}
+
+/** What the user says about the edits that a closing pane, or the closing window, would lose. */
+export async function answerUnsaved(answer: 'save' | 'discard'): Promise<void> {
+  const { dialog, files } = get()
+  if (dialog?.type !== 'unsaved') return
+  const editor = await documents()
+  set({ dialog: null })
+  const { path } = dialog
+  if (path === null) {
+    // The window goes on to close; it may still ask about agents at work.
+    if (answer === 'discard') return app.closeAnswer('discard')
+    const unsaved = Object.keys(files).filter((p) => files[p]!.dirty)
+    const done = await Promise.all(unsaved.map((p) => editor.save(p)))
+    if (done.every(Boolean)) return app.window('close')
+    app.closeAnswer('cancel')
+    return toast('Not everything was saved, so the window stays open.')
+  }
+  const pane = onScreen() && panes(onScreen()!.tree).find((p) => p.type === 'file' && p.path === path)
+  if (answer === 'discard') editor.forget(path)
+  else if (!(await editor.save(path))) return terminals.focus()
+  if (pane) closePane(pane)
+}
+

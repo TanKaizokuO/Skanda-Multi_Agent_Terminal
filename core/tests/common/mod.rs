@@ -457,6 +457,15 @@ impl Window {
         });
     }
 
+    /// Waits until the separate copy of a chat has `files` changes to keep.
+    pub fn copied(&mut self, chat: u64, files: u64) {
+        self.until(&format!("{files} files to keep"), |w| {
+            w.chats
+                .get(&chat)
+                .is_some_and(|c| c["copy"]["filesChanged"] == files && c["copy"]["ready"] == true)
+        });
+    }
+
     pub fn history(&mut self, folder: &str) -> Vec<Value> {
         let items = self.ok("history.list", json!({"folder": folder}));
         items.as_array().unwrap().clone()

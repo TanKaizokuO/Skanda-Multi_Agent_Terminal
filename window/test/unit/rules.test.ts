@@ -190,6 +190,30 @@ describe('what the page may ask for', () => {
   })
 })
 
+describe('what the page may ask of files', () => {
+  const file = { root: '/h/app', path: '/h/app/src/a.ts' }
+  it('takes a file inside its folder', () => {
+    expect(checkRequest('files.read', { ...file, known: '1:2:3', extra: 1 })).toEqual({ ...file, known: '1:2:3' })
+    expect(checkRequest('files.list', { root: '/h/app', path: '/h/app' })).toEqual({ root: '/h/app', path: '/h/app' })
+    expect(checkRequest('files.write', { ...file, text: '', version: null })).toEqual({ ...file, text: '', version: null })
+    expect(checkRequest('files.read', { root: '/h/app', path: '/h/app/..well' })).not.toBeNull()
+  })
+  it('refuses one outside it, before the core refuses it again', () => {
+    for (const path of ['/h/other', '/h/app/../other', '/h/app/src/../../.ssh/id', '/h', '/h/apple', 'src/a.ts', '/h/app/a\0b']) {
+      for (const method of ['files.list', 'files.read', 'files.write']) expect(checkRequest(method, { root: '/h/app', path, text: '', version: null }), path).toBeNull()
+    }
+    expect(checkRequest('files.read', { root: 'app', path: '/h/app/a' })).toBeNull()
+    expect(checkRequest('files.read', { path: '/h/app/a' })).toBeNull()
+  })
+  it('refuses a text that would not fit in a frame', () => {
+    const save = (text: string) => checkRequest('files.write', { ...file, text, version: '1' })
+    expect(save('a'.repeat(5 << 20))).not.toBeNull()
+    expect(save('a'.repeat(7 << 20))).toBeNull()
+    expect(save('\x01'.repeat(2 << 20))).toBeNull()
+    expect(checkRequest('files.write', { ...file, text: 'a' })).toBeNull()
+  })
+})
+
 describe('notifications', () => {
   const before = chat(1, '/h/p/b', { agent: 'claude', status: 'working' })
   it('speaks once, when a chat starts needing the user or finishes', () => {

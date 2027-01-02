@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { answerClose, closeChat, closeOverlays, confirmPaste, discardChanges, keepChanges } from '../actions'
+import { answerClose, answerUnsaved, closeChat, closeOverlays, confirmPaste, discardChanges, keepChanges } from '../actions'
 import { workersOf } from '../groups'
 import { baseName, tilde } from '../paths'
 import { set, useView, type MenuItem } from '../store'
@@ -46,12 +46,52 @@ export function Scrim({ label, className = '', children }: { label: string; clas
   )
 }
 
+/** Edits that would be lost: of one file as its pane closes, or of all as the window does. */
+function Unsaved({ path }: { path: string | null }) {
+  const files = useView((v) => v.files)
+  const home = useView((v) => v.core?.home ?? '')
+  const all = path === null
+  return (
+    <Scrim label="Unsaved changes">
+      <h2>Save the changes?</h2>
+      {all ? (
+        <>
+          <p>These files have changes that are not saved.</p>
+          <ul>
+            {Object.keys(files)
+              .filter((p) => files[p]!.dirty)
+              .map((p) => (
+                <li key={p} title={p}>
+                  {tilde(p, home)}
+                </li>
+              ))}
+          </ul>
+        </>
+      ) : (
+        <p>{baseName(path)} has changes that are not saved.</p>
+      )}
+      <div className="acts">
+        <button type="button" className="btn" onClick={closeOverlays}>
+          Cancel
+        </button>
+        <button type="button" className="btn" onClick={() => void answerUnsaved('discard')}>
+          Discard
+        </button>
+        <button type="button" className="btn primary" autoFocus onClick={() => void answerUnsaved('save')}>
+          {all ? 'Save all' : 'Save'}
+        </button>
+      </div>
+    </Scrim>
+  )
+}
+
 function Dialogs() {
   const dialog = useView((v) => v.dialog)
   const core = useView((v) => v.core)
   if (!dialog || !core) return null
   if (dialog.type === 'switcher') return <Switcher />
   if (dialog.type === 'failures') return <FailuresDialog chat={dialog.chat} found={dialog.found} />
+  if (dialog.type === 'unsaved') return <Unsaved path={dialog.path} />
   if (dialog.type === 'settings') return core.mainFolder ? <Settings /> : null
   if (dialog.type === 'stop') {
     const chat = core.chats.find((c) => c.id === dialog.chat)

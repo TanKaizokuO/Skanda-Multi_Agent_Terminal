@@ -1,5 +1,5 @@
 /** Checks what the page asks for before it reaches the core. Unknown fields are dropped. */
-import { isAbsolute } from 'node:path'
+import { isAbsolute, relative, sep } from 'node:path'
 import type { Method } from '../shared/protocol'
 
 type Check = (value: unknown) => boolean
@@ -12,6 +12,9 @@ const text: Check = (v) => typeof v === 'string' && v.length <= 1000
 /** The text of a saved entry, or of a log for an agent: other control characters could end a paste early, or act as keys. */
 const entry: Check = (v) => typeof v === 'string' && v.trim().length > 0 && v.length <= 65536 && !/[\0-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(v)
 const flag: Check = (v) => typeof v === 'boolean'
+const version: Check = (v) => typeof v === 'string' && v.length <= 100
+/** The text of a file: a longer one would not fit in a frame to the core. */
+const content: Check = (v) => typeof v === 'string' && Buffer.byteLength(JSON.stringify(v)) <= 7 << 20
 const ids: Check = (v) => Array.isArray(v) && v.length <= 1000 && v.every(id)
 const paths: Check = (v) => Array.isArray(v) && v.length <= 1000 && v.every(path)
 const limit: Check = (v) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 1000
@@ -22,6 +25,7 @@ const optional =
 
 const size = { cols: side, rows: side }
 const chat = { chat: id }
+const file = { root: path, path }
 
 const SHAPES: Record<Method, Record<string, Check>> = {
   'state.get': {},
@@ -57,6 +61,15 @@ const SHAPES: Record<Method, Record<string, Check>> = {
   'pull.get': { ...chat, stopped: optional(flag) },
   'pull.failures': chat,
   'pull.send': { ...chat, text: entry },
+  'files.list': { ...file, known: optional(version) },
+  'files.read': { ...file, known: optional(version) },
+  'files.write': { ...file, text: content, version: (v) => v === null || version(v) },
+}
+
+/** The core checks it again, with every link followed. */
+function within(root: string, path: string): boolean {
+  const rest = relative(root, path)
+  return rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest)
 }
 
 export function checkRequest(method: unknown, params: unknown): Record<string, unknown> | null {
@@ -68,5 +81,6 @@ export function checkRequest(method: unknown, params: unknown): Record<string, u
     if (!check(value)) return null
     if (value !== undefined) clean[name] = value
   }
+  if (method.startsWith('files.') && !within(clean.root as string, clean.path as string)) return null
   return clean
 }

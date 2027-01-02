@@ -4,6 +4,7 @@ mod agent;
 mod awake;
 mod client;
 mod copy;
+mod files;
 mod hub;
 #[cfg(target_os = "linux")]
 mod load;

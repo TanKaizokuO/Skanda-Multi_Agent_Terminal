@@ -5,6 +5,7 @@ Chosen by the owner on 2026-12-27. Reference: `mock/looks/glass.html`, dark them
 - **The scene is part of the app.** The mock's dusk wallpaper cannot be assumed on a real desktop, so the window carries its own dusk backdrop behind the title bar and sidebar, already blurred and stored as a static image. This looks the same on every system and costs nothing to draw. Showing the real desktop through the window is an optional setting, off by default.
 - **The terminal is a solid pane.** Never blurred, never transparent.
 - **Panes** lie in the same solid pane, parted by one thin line, without gaps or corners of their own. Each has its chat's mark and name above it in small grey text. The one with the keyboard has a light bar with a bright line on top and bold text, and the only solid cursor. Never amber, which means "needs you". Its tab is the filled one; the tabs of the other panes have only an outline. With one pane nothing of this is there.
+- **A file** lies in a pane like a terminal: solid, with its path in the small text above it, a dot while it has changes that are not saved, and a cross that closes it. Its colours are those of the terminal. A trouble with it is a line above the text with a sand bar, never amber, with the ways out as buttons. The list of files is a narrow column at the right, with ignored files dimmed.
 - **At most one live blur at a time**, only for a menu, the switcher or a dialog.
 - **Status:** amber dot = needs you. Green tick = finished, ready to keep or discard. Slow arc = working. Pin mark = pinned folder. Three small bars with a percentage = keeps the processor busy; grey, because it asks nothing of the user. On a pull request: tick = checks passed, cross = failed, three dots = running, each also in words.
 - **Motion:** 120 to 220 ms, transform and opacity only, never delays input, and clicks always land while something moves. Respects reduced motion.
@@ -14,7 +15,7 @@ Chosen by the owner on 2026-12-27. Reference: `mock/looks/glass.html`, dark them
 ## Keys
 Ctrl with an arrow or Delete goes by the word in zsh and bash: the app binds these where neither the system nor the user has. Ctrl+Backspace is sent as Ctrl+W, which deletes the word before. Shift+Enter is sent as Ctrl+J: a new line in agents, and the same as Enter in shells.
 
-The mock used browser-safe keys. The real app must not take keys that shells use (Ctrl+K, Alt+B, Alt+N). Ctrl with a number is taken only while there is a tab with that number, and Ctrl with Page Up or Page Down only while there is more than one tab. The arrows that go between panes and move their edges are taken only while there is more than one pane; zsh and bash give them no meaning.
+The mock used browser-safe keys. The real app must not take keys that shells use (Ctrl+K, Alt+B, Alt+N). Ctrl with a number is taken only while there is a tab with that number, and Ctrl with Page Up or Page Down only while there is more than one tab. The arrows that go between panes and move their edges are taken only while there is more than one pane; zsh and bash give them no meaning. In a file they stay with the editor, which selects by the word with them; Ctrl+Shift+J leaves it.
 
 | Action | Linux, Windows | macOS |
 |---|---|---|
@@ -30,7 +31,10 @@ The mock used browser-safe keys. The real app must not take keys that shells use
 | Go to the pane at that side | Ctrl+Shift+arrow | Cmd+Option+arrow |
 | Move the edge of the pane | Alt+Shift+arrow | Cmd+Ctrl+arrow |
 | Close the pane, not the chat | Ctrl+Shift+P | Cmd+P |
-| Find in this chat | Ctrl+Shift+F | Cmd+F |
+| Find in this chat, or in the file with the keyboard | Ctrl+Shift+F | Cmd+F |
+| Show or hide the list of files | Ctrl+Shift+L | Cmd+L |
+| Go to the next pane, also out of a file | Ctrl+Shift+J | Cmd+J |
+| Save the file (in a file pane; Ctrl+F finds there too) | Ctrl+S | Cmd+S |
 | Bigger / smaller / usual text | Ctrl++ / Ctrl+- / Ctrl+0 | Cmd++ / Cmd+- / Cmd+0 |
 | Settings | Ctrl+, | Cmd+, |
 | Copy / paste | Ctrl+Shift+C / V | Cmd+C / V |

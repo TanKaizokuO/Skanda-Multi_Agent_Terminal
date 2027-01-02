@@ -5,9 +5,10 @@
 //! Everything here waits for Git, so it runs without the lock of the hub.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Mutex, PoisonError};
@@ -22,10 +23,28 @@ pub struct Copy {
     pub base: String,
 }
 
+impl Copy {
+    /// The folder in the copy that stands for `folder` of the repository; the
+    /// whole copy when `folder` is not inside it, or not in the copy.
+    pub fn shows(&self, folder: &str) -> String {
+        let inside = Path::new(folder).strip_prefix(&self.folder).ok();
+        let there = inside.map(|inside| Path::new(&self.path).join(inside));
+        match there.filter(|p| p.is_dir()) {
+            // Joining an empty rest would add a separator.
+            Some(there) if there != Path::new(&self.path) => there.to_string_lossy().into_owned(),
+            _ => self.path.clone(),
+        }
+    }
+}
+
 /// One Git command at a time, so that none sees the half of another.
 static GIT: Mutex<()> = Mutex::new(());
 
 fn command(folder: &Path) -> Command {
+    // A real path on Windows starts with `\\?\`, which Git may not take.
+    let plain = folder.to_str().and_then(|f| f.strip_prefix(r"\\?\"));
+    let plain = plain.filter(|f| f.as_bytes().get(1) == Some(&b':'));
+    let folder = plain.map_or(folder, Path::new);
     let mut git = Command::new("git");
     // The user's hooks and file watchers are for the user's own work.
     git.arg("-C").arg(folder).args([
@@ -95,6 +114,33 @@ pub fn repository(folder: &str) -> Option<(String, String)> {
         top = top.parent()?;
     }
     Some((top.to_str()?.to_owned(), inside))
+}
+
+/// Those of `names` in `folder` that Git ignores. None outside a repository.
+pub fn ignored(folder: &Path, names: &[&str]) -> HashSet<String> {
+    let mut git = command(folder);
+    git.args(["check-ignore", "-z", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let Ok(mut child) = git.spawn() else {
+        return HashSet::new();
+    };
+    // With `./`, no name is taken for a pattern of Git's own.
+    let asked: String = names.iter().map(|name| format!("./{name}\0")).collect();
+    let mut to = child.stdin.take().expect("stdin is piped");
+    // Apart, as Git answers before it has read everything.
+    let writing = std::thread::spawn(move || to.write_all(asked.as_bytes()));
+    let out = child
+        .wait_with_output()
+        .map(|o| o.stdout)
+        .unwrap_or_default();
+    let _ = writing.join();
+    let out = String::from_utf8_lossy(&out);
+    out.split('\0')
+        .filter_map(|name| name.strip_prefix("./"))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Makes a copy of the last commit of `folder` in the new folder `parent`.

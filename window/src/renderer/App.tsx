@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { lazy, Suspense, useEffect, useRef } from 'react'
 import { terminals } from './actions'
 import { FirstLaunch, NoChats, Problem } from './components/Blank'
 import { Find } from './components/Find'
@@ -10,6 +10,11 @@ import { Question } from './components/Tools'
 import { TopLine } from './components/TopLine'
 import { mac } from './keys'
 import { useView } from './store'
+
+// Loaded when first asked for, with what reads the files.
+const Files = lazy(() => import('./components/Files'))
+/** The list takes the keyboard as it appears. */
+const takeKeys = (room: HTMLElement | null) => room?.querySelector<HTMLElement>('#files')?.focus()
 
 export function App() {
   const connection = useView((v) => v.connection)
@@ -36,15 +41,23 @@ function Main() {
   const ready = useView((v) => v.core !== null)
   const connected = useView((v) => v.connection.state === 'connected')
   const chosen = useView((v) => !!v.core?.mainFolder)
+  const files = useView((v) => v.filesOpen)
   useEffect(() => terminals.mount(host.current!), [])
   return (
-    <main id="main" className={hidden ? 'wide' : ''}>
+    <main id="main" className={`${hidden ? 'wide' : ''}${files ? ' listing' : ''}`}>
       {ready && (chat || hidden) && <TopLine />}
       <Find />
       <Question />
       <Panes host={host} hidden={!chat} />
       {chosen && !chat && connected && <NoChats />}
       {!connected && <div className="waiting">{ready ? 'Reconnecting…' : ''}</div>}
+      {files && (
+        <Suspense fallback={null}>
+          <div className="filesroom" ref={takeKeys}>
+            <Files />
+          </div>
+        </Suspense>
+      )}
     </main>
   )
 }

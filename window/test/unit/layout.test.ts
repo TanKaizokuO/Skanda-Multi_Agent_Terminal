@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { alone, boxes, boxOf, chatPane, close, edges, idOf, kept, living, nudge, panes, put, resize, split, toward, type Layout, type Side } from '../../src/renderer/layout'
+import { alone, boxes, boxOf, chatPane, close, edges, filePane, idOf, kept, living, nudge, panes, put, resize, split, toward, type Layout, type Pane, type Side } from '../../src/renderer/layout'
 
 const pane = chatPane
+const chat = (p: Pane) => (p.type === 'chat' ? p.chat : p.path)
 const [a, b, c, d, e] = [pane('a'), pane('b'), pane('c'), pane('d'), pane('e')]
-const names = (l: Layout | null) => l && panes(l.tree).map((p) => p.chat).join('')
-const at = (l: Layout | null) => l?.at.chat
+const names = (l: Layout | null) => l && panes(l.tree).map(chat).join('')
+const at = (l: Layout | null) => l && chat(l.at)
 const split1 = (l: Layout, to: typeof a, side: Side, pane: typeof a) => split(l, to, side, pane)!
 
 /** a at the left; b above c at the right. */
@@ -72,7 +73,10 @@ describe('resize', () => {
 })
 
 describe('toward', () => {
-  const go = (l: Layout, from: typeof a, side: Side) => toward({ ...l, at: from }, side)?.chat ?? null
+  const go = (l: Layout, from: typeof a, side: Side) => {
+    const found = toward({ ...l, at: from }, side)
+    return found && chat(found)
+  }
   it('finds the pane at a side, and nothing past the end', () => {
     expect([go(three, a, 'right'), go(three, c, 'left'), go(three, b, 'down'), go(three, c, 'up')]).toEqual(['c', 'a', 'c', 'b'])
     expect([go(three, a, 'left'), go(three, a, 'up'), go(three, b, 'up'), go(three, c, 'right')]).toEqual([null, null, null, null])
@@ -94,5 +98,26 @@ describe('what is remembered', () => {
   it('survives being written down', () => {
     expect(JSON.parse(JSON.stringify(four))).toEqual(four)
     expect(idOf(a)).toBe('chat:a')
+  })
+})
+
+describe('a pane of a file', () => {
+  const file = filePane('/app', '/app/notes.md')
+  const beside = split1(alone(a), a, 'right', file)
+  it('is named by its path, so that a file is never in two panes', () => {
+    expect([names(beside), at(beside)]).toEqual(['a/app/notes.md', '/app/notes.md'])
+    expect(names(put(beside, beside.at, filePane('/', '/app/notes.md')))).toBe('a/app/notes.md')
+  })
+  it('stays while a chat is beside it, also after a restart', () => {
+    const two = split1(beside, a, 'down', b)
+    expect(kept([], null, two)).toEqual([two])
+    expect(names(living([two], new Set(['b']))[0]!)).toBe('b/app/notes.md')
+    expect(living([JSON.parse(JSON.stringify(beside)) as Layout], new Set(['a']))).toEqual([beside])
+  })
+  it('alone is no layout, as nothing would lead back to it', () => {
+    expect(living([beside], new Set())).toEqual([])
+    expect(kept([beside], beside, close(beside, a))).toEqual([])
+    // The chat that moves to other panes takes its layout with it.
+    expect(kept([beside], null, split1(alone(b), b, 'right', a)).map(names)).toEqual(['ba'])
   })
 })

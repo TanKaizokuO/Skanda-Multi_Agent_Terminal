@@ -1,5 +1,5 @@
 /** The keys of docs/LOOK.md. Every other key reaches the shell. */
-import { closeChat, closeFind, closeOverlays, closePane, copySelection, goToward, isSplit, newChat, newHere, nudgePane, openFind, openSwitcher, pasteClipboard, reopen, select, setFontSize, splitPane, step, toggleSidebar } from './actions'
+import { closeChat, closeFind, closeOverlays, closePane, copySelection, goToward, isSplit, newChat, newHere, nextPane, nudgePane, openFind, openSwitcher, pasteClipboard, reopen, select, setFontSize, splitPane, step, toggleFiles, toggleSidebar } from './actions'
 import { mates } from './groups'
 import type { Side } from './layout'
 import { get, set, useView, type ActionId } from './store'
@@ -19,6 +19,9 @@ export const ACTIONS = [
   { id: 'splitRight', name: 'Split the pane, new chat at the right', letter: 'e', run: () => void splitPane('right') },
   { id: 'splitDown', name: 'Split the pane, new chat below', letter: 'o', run: () => void splitPane('down') },
   { id: 'closePane', name: 'Close the pane, its chat stays open', letter: 'p', run: () => closePane() },
+  { id: 'files', name: 'Show the files of this folder', letter: 'l', run: toggleFiles },
+  // Also the way out of a file, whose editor has the arrows for itself.
+  { id: 'nextPane', name: 'Go to the next pane', letter: 'j', run: nextPane },
 ] as const satisfies { id: ActionId; name: string; letter: string; run(): void }[]
 export type Action = (typeof ACTIONS)[number]
 
@@ -111,6 +114,6 @@ function shortcut(event: KeyboardEvent): (() => void) | null {
   return null
 }
 
+/** Text fields, the file list and an open file keep the arrows, copy and paste for themselves. */
 const inTerminal = (target: EventTarget | null): boolean =>
-  !(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) ||
-  target.classList.contains('xterm-helper-textarea')
+  !(target instanceof Element && target.closest('input, textarea:not(.xterm-helper-textarea), .filebody, #files'))

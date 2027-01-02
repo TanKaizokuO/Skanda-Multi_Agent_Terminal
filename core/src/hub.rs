@@ -8,6 +8,7 @@ use crate::agent::{self, Agent, Status};
 use crate::awake::{Awake, Mode};
 use crate::client::Client;
 use crate::copy::{self, Copy, Kept};
+use crate::files;
 use crate::proto::{Error, event, json_frame, output_frame};
 use crate::pull;
 use crate::rules::{Join, PATHS};
@@ -31,6 +32,8 @@ const COMMAND_LIMIT: usize = 8 << 10;
 #[derive(Serialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct CopyInfo {
+    /// The folder in the copy that stands for the chat's folder.
+    folder: String,
     files_changed: usize,
     ready: bool,
 }
@@ -113,7 +116,8 @@ impl Chat {
                 None => "shell",
             },
             untouched: !self.touched,
-            copy: self.record.more.copy.as_ref().map(|_| CopyInfo {
+            copy: self.record.more.copy.as_ref().map(|copy| CopyInfo {
+                folder: copy.shows(&self.listed),
                 files_changed: self.changed_files,
                 ready: self.changed_files > 0 && !self.agent_at_work(),
             }),
@@ -283,6 +287,17 @@ impl State {
             "chats": chats, "home": self.home, "awake": self.awake.view(),
             "tools": self.tools_view(),
         })
+    }
+
+    /// The folders whose files a window may see: those that are pinned, those of
+    /// the open chats, and their separate copies.
+    fn shown_folders(&self) -> Vec<String> {
+        let chats = self.chats.values().flat_map(|c| {
+            let copy = c.record.more.copy.as_ref().map(|copy| copy.path.clone());
+            [Some(c.listed.clone()), copy]
+        });
+        let pinned = self.pinned.iter().cloned();
+        pinned.chain(chats.flatten()).collect()
     }
 
     /// Counts the changes in the separate copy of a chat, on a thread of its own.
@@ -1384,9 +1399,16 @@ impl Hub {
             }
         } else if matches!(
             method,
-            "agent.place" | "copy.keep" | "copy.discard" | "pull.get" | "pull.failures"
+            "agent.place"
+                | "copy.keep"
+                | "copy.discard"
+                | "pull.get"
+                | "pull.failures"
+                | "files.list"
+                | "files.read"
+                | "files.write"
         ) {
-            // These wait for Git or `gh`, and nobody else may wait for them.
+            // These wait for Git, `gh` or the disk, and nobody else may wait for them.
             if let Some(client) = state.clients.get(&client.id).cloned() {
                 let (hub, params) = (self.clone(), params.clone());
                 let (id, method) = (id.clone(), method.to_owned());
@@ -1396,7 +1418,11 @@ impl Hub {
                         "copy.keep" => hub.keep_copy(&params),
                         "pull.get" => hub.get_pull(&params),
                         "pull.failures" => hub.pull_failures(&params),
-                        _ => hub.discard_copy(&params),
+                        "copy.discard" => hub.discard_copy(&params),
+                        _ => {
+                            let folders = hub.lock().shown_folders();
+                            files::call(&folders, &method, &params)
+                        }
                     };
                     client.push_control(answer(&id, result));
                 });

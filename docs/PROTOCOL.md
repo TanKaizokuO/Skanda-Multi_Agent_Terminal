@@ -18,7 +18,7 @@ JSON is a request `{id, method, params}`, a response `{id, result}` or `{id, err
 type Chat = { id: number; order: number /* place in the list; the id until moved */; key: string /* stable uuid */; title: string; titleSet: boolean;
   folder: string /* where it is listed */; cwd: string; agent: string | null;
   status: 'shell' | 'working' | 'needs_you' | 'idle' | 'finished' | 'exited';
-  untouched: boolean; copy: null | { filesChanged: number; ready: boolean };
+  untouched: boolean; copy: null | { folder: string; filesChanged: number; ready: boolean };
   load: number | null /* percent of the whole processor, while heavy and steady */; createdAt: number; lastUsedAt: number;
   orchestrator: boolean; parent: string | null /* for a worker, the `key` of its Orchestrator, which may be closed */ }
 type HistoryItem = { key: string; title: string; folder: string; agent: string | null; closedAt: number; outside: boolean }
@@ -74,7 +74,19 @@ Paths are absolute. Times are Unix milliseconds.
 | `pull.get` | `{chat, stopped?}` | `{pull: Pull \| null}`; of the chat's folder, see below |
 | `pull.failures` | `{chat}` | `{number, text: string \| null, notes: string[]}`: what there is to hand to an agent about the failed checks; `not_found` without a pull request or a failed check |
 | `pull.send` | `{chat, text}` | ; puts `text` to the agent of the chat and sends it; `no_agent` without one, `busy` while it asks something |
+| `files.list` | `{root, path, known?}` | `{version, entries: {name, dir, ignored}[], more}`, folders first; see below |
+| `files.read` | `{root, path, known?}` | `{version, text}` |
+| `files.write` | `{root, path, text, version}` | `{version}`; `changed` when the file is not at `version` any more. `version: null` makes a file that is not there |
 | `core.shutdown` | `{force}` | refuses with `busy` when agents work and `force` is false. Used chats stay open for the next start |
+
+## Files
+`root` must be a folder that the app shows (pinned, that of an open chat, or a chat's separate copy) or be inside one, and `path` must be `root` or inside it. Both are judged with their links resolved, so a link that leads out is `refused`, as is anything that is neither a file nor a folder.
+
+A `version` changes when the file or folder does. A request with `known` set to the current version is answered with `{version}` alone, so that a window can ask again and again to see what changed.
+
+`files.list` reads one level, at most 2,000 entries, folders first (`more` counts the others), and asks Git which it ignores. `files.read` and `files.write` carry text only: a file with a NUL or with bytes that are not UTF-8 is `binary`, and one over 5 MiB is `too_large`. A write goes through a new file that takes the old one's place and its permissions; a read-only file is refused. Errors: `refused`, `not_found`, `too_large`, `binary`, `changed`, `failed`, `invalid_params`.
+
+A core from before these methods answers `unknown_method`, and the window says that the core has to start again.
 
 ## Saved commands and prompts
 `quick.run` lives in the core because only the core knows whether a shell is at its prompt, whether an agent asks something and whether pastes are marked. With `chat` it puts the text there now. With `folder` it opens a new chat there (in the entry's own folder when `folder` is not inside it) and waits for the first prompt.
