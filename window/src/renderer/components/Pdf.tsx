@@ -7,6 +7,7 @@ import rendererUrl from 'pdfjs-dist/build/pdf.renderer.min.mjs?url'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { EventBus, PDFFindController, PDFLinkService, PDFViewer } from 'pdfjs-dist/web/pdf_viewer.mjs'
 import { useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { finders, places } from '../documents'
 import { mac } from '../keys'
 import { Icon } from './Icon'
@@ -67,8 +68,9 @@ export default function Pdf({ path, blob }: { path: string; blob: Blob }) {
     })
     watch.observe(container)
     const open = () => {
-      setQuery((q) => q ?? '')
-      requestAnimationFrame(() => input.current?.select())
+      // At once: what is typed next belongs in the field.
+      flushSync(() => setQuery((q) => q ?? ''))
+      input.current?.select()
     }
     finders.set(path, open)
     return () => {

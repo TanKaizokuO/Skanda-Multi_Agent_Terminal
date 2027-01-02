@@ -217,6 +217,11 @@ test('a PDF shows its pages, with zoom, find and page number', { skip }, async (
   await waitFor(async () => (await pageNumber('paper.pdf')) === '4', 'page 4')
 
   await own.locator('.viewer').focus()
+  // At once, or the first letters would go to the page on a busy computer.
+  assert.equal(await own.locator('.viewer').evaluate((viewer) => {
+    viewer.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true }))
+    return document.activeElement.ariaLabel
+  }), 'Find in this PDF')
   await page.keyboard.press('Control+f')
   await page.keyboard.type('needle')
   await own.getByText('of 2').waitFor()
