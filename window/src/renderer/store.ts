@@ -1,7 +1,7 @@
 /** What the window shows. Terminal output never comes here. */
 import { useSyncExternalStore } from 'react'
 import type { Connection, Editor, Theme } from '../shared/bridge'
-import type { HistoryItem, State } from '../shared/protocol'
+import type { HistoryItem, Quick, State } from '../shared/protocol'
 import { FONT_SIZE } from './theme'
 
 export type MenuItem = { label: string; run(): void }
@@ -28,6 +28,8 @@ export type View = {
   outsideOpen: boolean
   query: string
   history: HistoryItem[]
+  /** The saved commands and prompts; null when an older core, which has none, still runs. */
+  quick: Quick[] | null
   menu: { x: number; y: number; items: MenuItem[] } | null
   details: boolean
   dialog: Dialog | null
@@ -62,6 +64,7 @@ let view: View = {
   outsideOpen: false,
   query: '',
   history: [],
+  quick: null,
   menu: null,
   details: false,
   dialog: null,

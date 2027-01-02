@@ -844,6 +844,157 @@ test('heavy output does not freeze the window', async () => {
   await page.waitForFunction(() => window.__test.report().owed === 0)
 })
 
+/** Moves the keyboard to the control of this name, as a person would with Tab. */
+async function tabTo(name) {
+  for (let i = 0; i < 60; i++) {
+    await page.keyboard.press('Tab')
+    const on = await page.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.textContent)
+    if (on === name) return
+  }
+  assert.fail(`Tab does not reach ${name}`)
+}
+const saved = () => core.request('quick.list')
+const runs = async () => (await calls()).filter((c) => c.method === 'quick.run').map((c) => c.params)
+const pick = async (name) => {
+  await page.keyboard.press('Control+Shift+K')
+  await page.getByRole('dialog', { name: 'Quick switcher' }).waitFor()
+  await page.keyboard.type(name)
+  await page.locator('.sw .hrow.on .kind', { hasText: 'Saved' }).waitFor()
+}
+
+test('a command is saved, run, changed and deleted with the keyboard alone', async () => {
+  await newChat()
+  await run(`cd ${folder('Nakama')}`)
+  await page.locator('#topline .path', { hasText: 'Nakama' }).waitFor()
+  const here = await current()
+
+  await page.keyboard.press('Control+,')
+  await page.getByRole('dialog', { name: 'Settings' }).waitFor()
+  await tabTo('Add')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('git status')
+  await page.keyboard.press('Tab')
+  await page.keyboard.type('git status')
+  await page.keyboard.press('Tab')
+  // The folder on screen is the first one offered.
+  await page.keyboard.press('ArrowDown')
+  await tabTo('Run at once')
+  await page.keyboard.press('Space')
+  await tabTo('Save')
+  await page.keyboard.press('Enter')
+  await page.getByRole('button', { name: 'Edit git status' }).waitFor()
+  assert.deepEqual(await saved(), [{ id: 1, name: 'git status', text: 'git status', folder: folder('Nakama'), run: true }])
+
+  await tabTo('Add')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('review')
+  await page.keyboard.press('Tab')
+  await page.keyboard.type('look at')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('the diff')
+  await tabTo('Save')
+  await page.keyboard.press('Enter')
+  await page.getByRole('button', { name: 'Edit review' }).waitFor()
+  assert.deepEqual((await saved())[1], { id: 2, name: 'review', text: 'look at\nthe diff', folder: null, run: false })
+  await page.keyboard.press('Escape')
+
+  // Into the chat on screen, and it runs.
+  await pick('git status')
+  await page.keyboard.press('Enter')
+  await onScreen(page, 'git: ran')
+  assert.deepEqual((await runs()).at(-1), { id: 1, chat: here })
+
+  // Into a new chat of the folder.
+  const count = (await chats()).length
+  await pick('git status')
+  await page.keyboard.press('Shift+Enter')
+  await waitFor(async () => (await chats()).length === count + 1, 'a new chat')
+  await page.waitForFunction((b) => window.__test.view().current !== b, here)
+  await onScreen(page, 'git: ran')
+  assert.equal((await chats()).find((c) => c.cwd === folder('Nakama') && c.id !== here && c.title === 'git status')?.folder, folder('Nakama'))
+
+  // Lines that would each run are asked about first.
+  await pick('review')
+  await page.keyboard.press('Enter')
+  const ask = page.getByRole('dialog', { name: 'Paste several lines' })
+  await ask.waitFor()
+  assert.ok((await ask.textContent()).includes('the diff'))
+  await page.keyboard.press('Escape')
+  await pick('review')
+  await page.keyboard.press('Shift+Enter')
+  await ask.waitFor()
+  await page.keyboard.press('Escape')
+
+  // Only typed: nothing runs.
+  await newChat()
+  await run('paste-on')
+  await onScreen(page, 'paste-on')
+  await pick('review')
+  await page.keyboard.press('Enter')
+  await onScreen(page, 'the diff')
+  assert.ok(!(await screen(page)).includes('look: ran'))
+  await page.keyboard.press('Control+C')
+
+  await page.keyboard.press('Control+,')
+  await tabTo('Move review up')
+  await page.keyboard.press('Enter')
+  await waitFor(async () => (await saved())[0].name === 'review', 'the new order')
+  await tabTo('Edit review')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('End')
+  await page.keyboard.type(' 2')
+  await tabTo('Save')
+  await page.keyboard.press('Enter')
+  await waitFor(async () => (await saved())[0].name === 'review 2', 'the new name')
+  await tabTo('Delete review 2')
+  await page.keyboard.press('Enter')
+  assert.equal((await saved()).length, 2, 'asks once more')
+  await page.keyboard.press('Enter')
+  await waitFor(async () => (await saved()).length === 1, 'one entry')
+  // The keyboard stays in the dialog.
+  await page.waitForFunction(() => document.activeElement?.textContent === 'Add')
+  await page.keyboard.press('Escape')
+})
+
+test('an entry shows only in its folder and inside it, also in the menu of a + button', async () => {
+  const listed = async () => {
+    await page.keyboard.press('Control+Shift+K')
+    await page.keyboard.type('git status')
+    await page.locator('.sw .hrow').first().waitFor()
+    // Asked of the core when the box opens.
+    await page.waitForTimeout(200)
+    const count = await page.locator('.sw .hrow .kind', { hasText: 'Saved' }).count()
+    await page.keyboard.press('Escape')
+    return count
+  }
+  mkdirSync(folder('Nakama/inner'), { recursive: true })
+  await newChat()
+  assert.equal(await listed(), 0, 'not in the main folder')
+  await run(`cd ${folder('Nakama/inner')}`)
+  await page.locator('#topline .path', { hasText: 'inner' }).waitFor()
+  assert.equal(await listed(), 1, 'in a folder inside')
+
+  const menu = page.getByRole('menuitem')
+  await head(folder('PayFlow')).hover()
+  await head(folder('PayFlow')).getByRole('button', { name: 'New chat in PayFlow' }).click({ button: 'right' })
+  await menu.first().waitFor()
+  assert.deepEqual(await menu.allTextContents(), ['New chat'])
+  await page.keyboard.press('Escape')
+
+  await head(folder('Nakama')).hover()
+  await head(folder('Nakama')).getByRole('button', { name: 'New chat in Nakama' }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'git status' }).waitFor()
+  assert.deepEqual(await menu.allTextContents(), ['New chat', 'git status'])
+  const count = (await chats()).length
+  await page.getByRole('menuitem', { name: 'git status' }).click()
+  await waitFor(async () => (await chats()).length === count + 1, 'a new chat')
+  await onScreen(page, 'git: ran')
+  assert.equal((await runs()).at(-1).folder, folder('Nakama'))
+  await page.locator('#topline .newtab').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'git status' }).waitFor()
+  await page.keyboard.press('Escape')
+})
+
 test('the theme can be overridden', async () => {
   const background = () => page.evaluate(() => window.__test.terminal().options.theme.background)
   for (const [name, colour] of [['Light', '#fdfcfa'], ['Dark', '#0e1319']]) {

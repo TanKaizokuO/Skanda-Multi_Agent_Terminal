@@ -1771,3 +1771,275 @@ fn a_computer_that_cannot_be_kept_awake_is_told_once() {
         assert!(state["awake"]["problem"].is_string());
     }
 }
+
+/// Saves an entry and gives back its id.
+fn save(w: &mut Window, name: &str, text: &str, folder: Option<&str>, run: bool) -> Value {
+    let entry = json!({"name": name, "text": text, "folder": folder, "run": run});
+    w.ok("quick.save", entry)["id"].clone()
+}
+
+#[test]
+fn saved_entries_are_kept_ordered_and_offered_by_folder() {
+    let dir = Dir::new();
+    let (a, inner, b) = (
+        dir.folder("a"),
+        dir.folder("a/inner"),
+        dir.folder("ab/other"),
+    );
+    let mut core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let any = save(&mut w, " any ", "one\r\ntwo\n\n", None, false);
+    let of_a = save(&mut w, "of a", "git status", Some(&a), true);
+    let of_b = save(&mut w, "of b", "ls\t-a", Some(&b), false);
+    let names = |w: &mut Window, params: Value| {
+        let all = w.ok("quick.list", params);
+        let all = all.as_array().unwrap();
+        all.iter().map(|e| e["name"].clone()).collect::<Vec<_>>()
+    };
+    let all = w.ok("quick.list", json!({}));
+    assert_eq!(
+        all[0],
+        json!({"id": any, "name": "any", "text": "one\ntwo", "folder": null, "run": false})
+    );
+    assert_eq!(
+        names(&mut w, json!({"folder": a})),
+        [json!("any"), json!("of a")]
+    );
+    assert_eq!(
+        names(&mut w, json!({"folder": inner})),
+        [json!("any"), json!("of a")]
+    );
+    assert_eq!(names(&mut w, json!({"folder": dir.home()})), [json!("any")]);
+    // Folders put together count as one.
+    w.ok("folder.join", json!({"path": b, "into": a}));
+    for folder in [&a, &b] {
+        let found = names(&mut w, json!({"folder": folder}));
+        assert_eq!(found, [json!("any"), json!("of a"), json!("of b")]);
+    }
+
+    for bad in [
+        json!({"name": "", "text": "ls", "run": false}),
+        json!({"name": "a\nb", "text": "ls", "run": false}),
+        json!({"name": "n", "text": " \n", "run": false}),
+        json!({"name": "n", "text": "a\u{1b}[201~", "run": false}),
+        json!({"name": "n", "text": "a\u{3}", "run": false}),
+        json!({"name": "n", "text": "ls", "folder": "here", "run": false}),
+        json!({"name": "n", "text": "ls"}),
+        json!({"id": 0, "name": "n", "text": "ls", "run": false}),
+    ] {
+        let refused = w.call("quick.save", bad.clone());
+        assert_eq!(refused, Err("invalid_params".into()), "{bad}");
+    }
+    let gone = json!({"id": 99, "name": "n", "text": "ls", "run": false});
+    assert_eq!(w.call("quick.save", gone), Err("not_found".into()));
+
+    let changed = json!({"id": of_b, "name": "B", "text": "ls", "run": true});
+    assert_eq!(w.ok("quick.save", changed)["folder"], Value::Null);
+    let short = w.call("quick.reorder", json!({"ids": [of_b, any]}));
+    assert_eq!(short, Err("invalid_params".into()));
+    w.ok("quick.reorder", json!({"ids": [of_b, any, of_a]}));
+    w.ok("quick.remove", json!({"id": any}));
+    w.until("the event with the last list", |w| {
+        w.events.iter().rev().any(|e| {
+            e["event"] == "quick.updated" && e["data"]["quick"].as_array().unwrap().len() == 2
+        })
+    });
+    // The id of a removed entry is not given to another one.
+    let last = save(&mut w, "last", "ls", None, false);
+    assert!(last != any && last != of_a && last != of_b);
+    w.ok("quick.remove", json!({"id": last}));
+
+    let before = w.ok("quick.list", json!({}));
+    w.ok("core.shutdown", json!({"force": false}));
+    assert!(core.wait().success());
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    assert_eq!(
+        names(&mut w, json!({})),
+        [json!("B"), json!("of a")],
+        "the order is kept"
+    );
+    assert_eq!(w.ok("quick.list", json!({})), before);
+}
+
+#[test]
+fn an_entry_runs_at_a_prompt_and_only_when_set_to() {
+    let dir = Dir::new();
+    let folder = dir.folder("a");
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&folder);
+    w.prompts(chat, 1);
+    let runs = save(&mut w, "runs", &SH.sum("ran", 20, 22), None, true);
+    let typed = save(&mut w, "typed", &SH.sum("only", 20, 22), None, false);
+    w.ok("quick.run", json!({"id": runs, "chat": chat}));
+    w.saw(chat, "ran-42");
+    w.field(chat, "untouched", json!(false));
+    w.prompts(chat, 2);
+
+    w.ok("quick.run", json!({"id": typed, "chat": chat}));
+    w.saw(chat, "only-");
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    // The Enter that runs it is the user's own.
+    w.ok("state.get", json!({}));
+    assert!(!contains(&screen(&w.output[&chat]), "only-42"));
+    w.input(chat, "\r");
+    w.saw(chat, "only-42");
+
+    // In a new chat the text waits for the first prompt.
+    let params = |id: &Value| json!({"id": id, "folder": folder, "cols": 80, "rows": 24});
+    let new = w.ok("quick.run", params(&runs));
+    let new = new["id"].as_u64().unwrap();
+    assert_ne!(new, chat);
+    w.attach(new);
+    w.saw(new, "ran-42");
+
+    let gone = w.call("quick.run", json!({"id": 99, "chat": chat}));
+    assert_eq!(gone, Err("not_found".into()));
+}
+
+/// An agent that wants pastes marked, and keeps every byte it is given.
+#[cfg(unix)]
+fn listening_claude(dir: &Dir) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = dir.folder("bin");
+    let got = format!("{}/got", dir.home());
+    let script = format!(
+        "#!/bin/sh\nstty raw -echo\n: >'{got}'\nprintf '\\033[?2004hready'\ncat >>'{got}'\n"
+    );
+    let file = format!("{bin}/claude");
+    std::fs::write(&file, script).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for name in [".bashrc", ".bash_profile"] {
+        std::fs::write(
+            format!("{}/{name}", dir.home()),
+            format!("PATH='{bin}':$PATH\n"),
+        )
+        .unwrap();
+    }
+    got
+}
+
+#[cfg(unix)]
+fn wait_for_file(file: &str, ends: &str) -> String {
+    let until = std::time::Instant::now() + LIMIT;
+    loop {
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        if text.ends_with(ends) {
+            return text;
+        }
+        assert!(std::time::Instant::now() < until, "only {text:?} in {file}");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn three_lines_reach_an_agent_as_one_message() {
+    let dir = Dir::new();
+    let got = listening_claude(&dir);
+    let folder = dir.folder("app");
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&folder);
+    w.prompts(chat, 1);
+    w.input(chat, "claude\r");
+    w.field(chat, "agent", json!("claude"));
+    w.saw(chat, "ready");
+    let entry = save(&mut w, "review", "one\ntwo\n\tthree\n", None, true);
+    w.ok("quick.run", json!({"id": entry, "chat": chat}));
+    // One paste, and one Enter after it.
+    let sent = "\u{1b}[200~one\rtwo\r\tthree\u{1b}[201~\r";
+    assert_eq!(wait_for_file(&got, "\u{1b}[201~\r"), sent);
+
+    let insert = save(&mut w, "draft", "four\nfive", None, false);
+    w.ok("quick.run", json!({"id": insert, "chat": chat}));
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let all = wait_for_file(&got, "\u{1b}[201~");
+    assert_eq!(all, format!("{sent}\u{1b}[200~four\rfive\u{1b}[201~"));
+}
+
+/// Enter would answer the question of an agent, and would save or move in an editor.
+#[cfg(unix)]
+#[test]
+fn only_a_prompt_and_an_agent_that_asks_nothing_get_enter() {
+    let dir = Dir::new();
+    fake_claude(&dir);
+    let folder = dir.folder("app");
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&folder);
+    w.prompts(chat, 1);
+    let entry = save(&mut w, "go", "Interrupt 11-aa", None, true);
+    let run = json!({"id": entry, "chat": chat});
+
+    // Another program in front: the line stands until the user ends it.
+    let file = format!("{folder}/typed");
+    w.input(chat, "cat > typed\r");
+    w.field(chat, "untouched", json!(false));
+    wait_for_file(&file, "");
+    w.ok("quick.run", run.clone());
+    w.saw(chat, "Interrupt 11-aa");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    w.input(chat, ".\r");
+    assert_eq!(wait_for_file(&file, "\n"), "Interrupt 11-aa.\n");
+    // Lines that would each run are not typed at all.
+    let lines = save(&mut w, "lines", "a\nb", None, true);
+    let refused = w.call("quick.run", json!({"id": lines, "chat": chat}));
+    assert_eq!(refused, Err("unmarked".into()));
+    w.input(chat, "\u{4}");
+    w.prompts(chat, 2);
+
+    // At its question the text is only typed; at rest it is sent.
+    w.input(chat, "claude\r");
+    w.field(chat, "status", json!("idle"));
+    w.saw(chat, "args:");
+    w.input(chat, "PermissionRequest 11-aa Bash\r");
+    w.field(chat, "status", json!("needs_you"));
+    w.ok("quick.run", run.clone());
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    w.ok("state.get", json!({}));
+    assert_eq!(w.chats[&chat]["status"], "needs_you");
+    w.input(chat, "\r");
+    w.field(chat, "status", json!("idle"));
+    // The fake agent reads the entry as the next event: it ends a turn.
+    w.input(chat, "UserPromptSubmit 11-aa\r");
+    w.field(chat, "status", json!("working"));
+    w.ok("quick.run", run);
+    w.field(chat, "status", json!("idle"));
+}
+
+/// As with bash 3.2 and PowerShell, which take a paste line by line.
+#[cfg(unix)]
+#[test]
+fn a_shell_that_marks_no_pastes_runs_no_lines_unasked() {
+    let dir = Dir::new();
+    let folder = dir.folder("a");
+    std::fs::write(
+        format!("{}/.inputrc", dir.home()),
+        "set enable-bracketed-paste off\n",
+    )
+    .unwrap();
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&folder);
+    w.prompts(chat, 1);
+    let two = format!("{}\n{}", SH.sum("one", 20, 22), SH.sum("two", 20, 22));
+    let typed = save(&mut w, "typed", &two, None, false);
+    let refused = w.call("quick.run", json!({"id": typed, "chat": chat}));
+    assert_eq!(refused, Err("unmarked".into()));
+    // A new chat hands it back to the window, which asks the user.
+    let params = json!({"id": typed, "folder": folder, "cols": 80, "rows": 24});
+    let new = w.ok("quick.run", params)["id"].clone();
+    w.until("the text to be handed back", |w| {
+        let held = json!({"chat": new, "text": two});
+        w.events
+            .iter()
+            .any(|e| e["event"] == "quick.held" && e["data"] == held)
+    });
+    // One that is set to run may run its lines at a prompt.
+    let runs = save(&mut w, "runs", &two, None, true);
+    w.ok("quick.run", json!({"id": runs, "chat": chat}));
+    w.saw(chat, "one-42");
+    w.saw(chat, "two-42");
+}

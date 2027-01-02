@@ -22,6 +22,8 @@ type Chat = { id: number; order: number /* place in the list; the id until moved
   load: number | null /* percent of the whole processor, while heavy and steady */; createdAt: number; lastUsedAt: number }
 type HistoryItem = { key: string; title: string; folder: string; agent: string | null; closedAt: number; outside: boolean }
 type Join = { path: string; into: string } /* `path` is shown as part of `into`; never more than one deep */
+type Quick = { id: number; name: string; text: string /* line breaks and tabs, no other control characters */;
+  folder: string | null /* null: every folder */; run: boolean /* Enter may follow the text */ }
 type Awake = { mode: 'never' | 'working' | 'always'; problem: string | null /* why it could not be done */ }
 type State = { mainFolder: string | null; pinned: string[]; joined: Join[]; chats: Chat[]; home: string; awake: Awake; tools: Tools }
 type Tools = { groups: { id: string; name: string; about: string; on: boolean }[]
@@ -58,7 +60,19 @@ Paths are absolute. Times are Unix milliseconds.
 | `tools.permit` | `{chat, group, answer}` | ; `allow` or `never` is kept for the chat, `ask` refuses what waits now and asks the next time |
 | `tools.switch` | `{group, on}` | ; for all chats |
 | `tool.answer` | `{call, content}` or `{call, error}` | ; the window's answer to the event `tool.call` |
+| `quick.list` | `{folder?}` | `Quick[]` in the user's order; with `folder`, those offered there: saved for every folder, or for one that contains it (folders put together count as one) |
+| `quick.save` | `{id?, name, text, folder?, run}` | `Quick`; without `id` a new one, last. Line breaks are kept as LF, blank space at the end is dropped |
+| `quick.remove` | `{id}` | |
+| `quick.reorder` | `{ids}` | ; these entries, in this order, share out the places they had |
+| `quick.run` | `{id, chat}` or `{id, folder, cols, rows}` | `Chat`; see below |
 | `core.shutdown` | `{force}` | refuses with `busy` when agents work and `force` is false. Used chats stay open for the next start |
+
+## Saved commands and prompts
+`quick.run` lives in the core because only the core knows whether a shell is at its prompt, whether an agent asks something and whether pastes are marked. With `chat` it puts the text there now. With `folder` it opens a new chat there (in the entry's own folder when `folder` is not inside it) and waits for the first prompt.
+
+The text is written as a bracketed paste when the program asked for that. Enter follows, a moment later and on its own, only when `run` is true and either an agent is in front whose status is not `needs_you`, or a shell that reports its prompts is at one. Text of several lines that would not be marked as a paste is refused with `unmarked`, unless it may run at once at a prompt. A new chat cannot refuse any more by then, so it sends `quick.held` and types nothing; a shell that reports no prompts is refused before the chat is made.
+
+A core from before these methods answers `unknown_method`, and the window then offers no entries.
 
 ## Agents
 The shell integration starts Claude Code with `--settings <data folder>/shell/claude.json` and `--mcp-config=<data folder>/shell/tools.json` (see Tools). Its hooks run `core --hook`, which passes on the event, the session id, the folder, the tool's name and how a session started (`source`), never what was typed or answered:
@@ -96,6 +110,6 @@ Some tools the core carries out. Any other goes to one window that offers the gr
 `SKANDA_CHAT` says which chat asks, but any program of the same user can claim it, or connect to the socket and answer in the user's place. The question protects against an agent that does more than the user wants, not against the user's own programs.
 
 ## Events
-`chat.updated {chat: Chat}`, `chat.removed {chat: id}`, `pinned.updated {pinned}`, `joined.updated {joined}`, `awake.updated {awake}`, `history.changed {}`, `tools.updated {tools: Tools}`. `tool.call` goes only to the window that has to carry it out.
+`chat.updated {chat: Chat}`, `chat.removed {chat: id}`, `pinned.updated {pinned}`, `joined.updated {joined}`, `awake.updated {awake}`, `history.changed {}`, `quick.updated {quick: Quick[]}`, `quick.held {chat: id, text}` (the window asks before it pastes), `tools.updated {tools: Tools}`. `tool.call` goes only to the window that has to carry it out.
 
 Several windows may connect. Events go to all; output goes only to attached ones. A slow window must never block a shell or another window.

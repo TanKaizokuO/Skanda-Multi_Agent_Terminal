@@ -8,8 +8,8 @@ use crate::client::Client;
 use crate::copy::{self, Copy, Kept};
 use crate::proto::{Error, event, json_frame, output_frame};
 use crate::rules::{Join, PATHS};
-use crate::shell::Pty;
-use crate::store::{More, Record, Store};
+use crate::shell::{self, Pty};
+use crate::store::{More, Quick, Record, Store};
 use crate::term::{Replay, Report, Scanner, report};
 use crate::{os, rules};
 use serde::Serialize;
@@ -76,6 +76,8 @@ struct Chat {
     load: Option<u8>,
     /// Typed at the first prompt.
     first: Option<String>,
+    /// A saved entry that goes in at the first prompt.
+    waiting: Option<Quick>,
     nonce: String,
     size: (u16, u16),
     pty: Pty,
@@ -240,6 +242,10 @@ fn no_chat() -> Error {
     Error::new("not_found", "no such chat")
 }
 
+fn unmarked() -> Error {
+    Error::new("unmarked", "this program runs each line as it arrives")
+}
+
 impl State {
     fn chat(&mut self, id: u32) -> Result<&mut Chat, Error> {
         self.chats.get_mut(&id).ok_or_else(no_chat)
@@ -383,6 +389,7 @@ impl State {
             changed_files: 0,
             load: None,
             first,
+            waiting: None,
             nonce,
             size,
             pty,
@@ -485,6 +492,7 @@ impl State {
                 } else if std::mem::take(&mut chat.record.more.live) {
                     self.save(id);
                 }
+                self.put_in_soon(hub, id, Duration::from_millis(150));
                 self.set_cwd(id, &cwd);
                 if left {
                     self.recount(hub, id);
@@ -739,6 +747,8 @@ impl State {
             "folder.join" | "folder.split" => self.join(method, p),
             "tool.list" | "tool.cancel" | "tool.answer" | "tools.offer" | "tools.permit"
             | "tools.switch" => self.tools_call(client, method, p),
+            "quick.list" | "quick.save" | "quick.remove" | "quick.reorder" => self.quick(method, p),
+            "quick.run" => self.run_quick(hub, p),
             "history.list" => self.history(p),
             "history.open" => {
                 let (key, size) = (text(p, "key")?, size(p)?);
@@ -857,6 +867,187 @@ impl State {
             })
             .collect();
         Ok(Value::Array(items))
+    }
+
+    /// The saved commands and prompts. With a folder, only those of it.
+    fn quick(&mut self, method: &str, p: &Value) -> Result<Value, Error> {
+        let mut all = self.store.quick()?;
+        let quick_id = || p["id"].as_i64().filter(|&id| id > 0);
+        let no_id = || Error::invalid("id must be the id of an entry");
+        let answer = match method {
+            "quick.list" => {
+                if !p["folder"].is_null() {
+                    let folder = path(p, "folder")?;
+                    all.retain(|e| PATHS.offers(&folder, e.folder.as_deref(), &self.joined));
+                }
+                return Ok(json!(all));
+            }
+            "quick.save" => {
+                let name = text(p, "name")?.trim();
+                if name.is_empty() || name.chars().count() > 200 || name.contains(char::is_control)
+                {
+                    return Err(Error::invalid("name must be 1 to 200 printable characters"));
+                }
+                let mut entry = Quick {
+                    id: match p["id"] {
+                        Value::Null => 0,
+                        _ => quick_id().ok_or_else(no_id)?,
+                    },
+                    name: name.to_owned(),
+                    text: rules::quick_text(text(p, "text")?).ok_or_else(|| {
+                        Error::invalid("text must be lines and tabs, and not too long")
+                    })?,
+                    folder: match p["folder"] {
+                        Value::Null => None,
+                        _ => Some(path(p, "folder")?),
+                    },
+                    run: flag(p, "run")?,
+                };
+                if !self.store.save_quick(&mut entry)? {
+                    return Err(Error::new("not_found", "no such entry"));
+                }
+                json!(entry)
+            }
+            "quick.remove" => {
+                self.store.remove_quick(quick_id().ok_or_else(no_id)?)?;
+                json!({})
+            }
+            _ => {
+                let ids: Vec<i64> = serde_json::from_value(p["ids"].clone())
+                    .map_err(|_| Error::invalid("ids must be a list of ids"))?;
+                let mut given = ids.clone();
+                let mut there: Vec<i64> = all.iter().map(|e| e.id).collect();
+                given.sort_unstable();
+                there.sort_unstable();
+                if given != there {
+                    return Err(Error::invalid("ids must name each entry once"));
+                }
+                self.store.order_quick(&ids)?;
+                json!({})
+            }
+        };
+        let quick = self.store.quick()?;
+        self.events
+            .push(event("quick.updated", json!({ "quick": quick })));
+        Ok(answer)
+    }
+
+    /// Runs an entry in a chat, or in a new chat of a folder.
+    fn run_quick(&mut self, hub: &Arc<Hub>, p: &Value) -> Result<Value, Error> {
+        let mut all = self.store.quick()?.into_iter();
+        let entry = all
+            .find(|e| p["id"].as_i64() == Some(e.id))
+            .ok_or_else(|| Error::new("not_found", "no such entry"))?;
+        if !p["chat"].is_null() {
+            let id = chat_id(p)?;
+            self.put_in(hub, id, &entry)?;
+            return self.info(id);
+        }
+        let mut folder = path(p, "folder")?;
+        // One for a folder further in, or put together with this one, runs there.
+        if let Some(own) = &entry.folder
+            && !PATHS.within(&folder, own)
+        {
+            folder = own.clone();
+        }
+        let size = size(p)?;
+        // Nothing would keep its lines apart, and no prompt will be reported.
+        let reports = shell::reports_prompts();
+        if !reports && entry.text.contains('\n') {
+            return Err(unmarked());
+        }
+        let info = self.new_chat(hub, folder, size)?;
+        let id = self.last_chat;
+        self.chat(id)?.waiting = Some(entry);
+        if !reports {
+            self.put_in_soon(hub, id, Duration::from_secs(1));
+        }
+        Ok(info)
+    }
+
+    /// Puts the entry a new chat waits for in, once its prompt stands.
+    fn put_in_soon(&mut self, hub: &Arc<Hub>, id: u32, after: Duration) {
+        let Some(entry) = self.chats.get_mut(&id).and_then(|c| c.waiting.take()) else {
+            return;
+        };
+        let hub = hub.clone();
+        thread::spawn(move || {
+            thread::sleep(after);
+            let mut state = hub.lock();
+            // The window asks the user, as it does before such a paste.
+            if state
+                .put_in(&hub, id, &entry)
+                .is_err_and(|e| e.code == "unmarked")
+            {
+                let data = json!({ "chat": id, "text": entry.text });
+                state.events.push(event("quick.held", data));
+            }
+            state.publish();
+        });
+    }
+
+    /// Puts the text of an entry into a chat, marked as pasted where the program
+    /// in front asks for that. Enter follows only for one that is set to run, at
+    /// a prompt the shell has reported, or with an agent that asks nothing: what
+    /// else is in front, such as an editor or a question, only gets the text.
+    fn put_in(&mut self, hub: &Arc<Hub>, id: u32, entry: &Quick) -> Result<(), Error> {
+        let chat = self.chat(id)?;
+        if chat.exited {
+            return Err(Error::new("not_found", "this chat has ended"));
+        }
+        let prompt = chat.agent.is_none() && chat.integrated && !chat.running && !chat.pty.busy();
+        let agent = chat.agent.as_ref();
+        let enter = entry.run && agent.map_or(prompt, |a| a.status != Status::NeedsYou);
+        let marked = chat.scanner.marks_pastes();
+        // Unmarked, each line runs as it arrives. A shell may, when it is to run.
+        if !marked && entry.text.contains('\n') && !(enter && prompt) {
+            return Err(unmarked());
+        }
+        // A terminal sends the lines of a paste ended as Enter is.
+        let text = entry.text.replace('\n', "\r");
+        let bytes = if marked {
+            format!("\x1b[200~{text}\x1b[201~")
+        } else {
+            text
+        };
+        self.typed(id, bytes.into_bytes());
+        if enter {
+            let hub = hub.clone();
+            // Apart from the paste, or some agents take it for a part of it.
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(150));
+                let mut state = hub.lock();
+                let agent = state.chats.get(&id).and_then(|c| c.agent.as_ref());
+                // It may have asked something meanwhile, which Enter would answer.
+                let asks = agent.is_some_and(|a| a.status == Status::NeedsYou);
+                if !asks && state.typed(id, b"\r".to_vec()) {
+                    state.publish();
+                }
+            });
+        }
+        Ok(())
+    }
+
+    /// Sends input to a shell. `true` when the chat has changed by it.
+    fn typed(&mut self, id: u32, data: Vec<u8>) -> bool {
+        let Ok(chat) = self.chat(id) else {
+            return false;
+        };
+        if chat.exited {
+            return false;
+        }
+        // Without the integration, Enter is the only sign of a command.
+        let entered =
+            !chat.integrated && !chat.touched && data.iter().any(|&c| c == b'\r' || c == b'\n');
+        chat.record.at = now();
+        let agent = chat.agent.as_mut();
+        let changed = agent.is_some_and(|a| a.input(&data, Instant::now()));
+        chat.pty.write(data);
+        if entered {
+            chat.touched = true;
+            self.save(id);
+        }
+        entered || changed
     }
 }
 
@@ -1207,22 +1398,7 @@ impl Hub {
 
     pub fn input(&self, id: u32, data: Vec<u8>) {
         let mut state = self.lock();
-        let Ok(chat) = state.chat(id) else { return };
-        if chat.exited {
-            return;
-        }
-        // Without the integration, Enter is the only sign of a command.
-        let entered =
-            !chat.integrated && !chat.touched && data.iter().any(|&c| c == b'\r' || c == b'\n');
-        chat.record.at = now();
-        let agent = chat.agent.as_mut();
-        let changed = agent.is_some_and(|a| a.input(&data, Instant::now()));
-        chat.pty.write(data);
-        if entered {
-            chat.touched = true;
-            state.save(id);
-        }
-        if entered || changed {
+        if state.typed(id, data) {
             state.publish();
         }
     }

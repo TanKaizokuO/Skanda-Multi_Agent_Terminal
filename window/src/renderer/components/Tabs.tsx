@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Chat } from '../../shared/protocol'
-import { closeChat, folderItems, moveChat, newTab, select, splitItems, terminals } from '../actions'
+import { closeChat, folderItems, moveChat, newTab, plusMenu, select, splitItems, terminals } from '../actions'
 import { mates, numbers, shownIn } from '../groups'
 import { useKey } from '../keys'
 import { baseName } from '../paths'
@@ -43,7 +43,7 @@ export function Tabs() {
           <Tab key={chat.id} chat={chat} at={at} tabs={tabs} selected={chat.id === current} number={same.get(chat.id)} />
         ))}
       </nav>
-      <button type="button" className="iconbtn newtab" title={`New chat in ${name} (${hereKey})`} aria-label={`New chat in ${name}`} onClick={() => void newTab(folder)}>
+      <button type="button" className="iconbtn newtab" title={`New chat in ${name} (${hereKey})`} aria-label={`New chat in ${name}`} onClick={() => void newTab(folder)} onContextMenu={(e) => void plusMenu(e, folder, () => void newTab(folder))}>
         <Icon name="plus" />
       </button>
     </>

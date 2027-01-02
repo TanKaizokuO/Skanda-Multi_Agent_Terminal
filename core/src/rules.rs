@@ -198,6 +198,15 @@ impl Paths {
             .collect()
     }
 
+    /// Is a saved entry for `own` one of those of `folder`? It is in its folder
+    /// and all inside it, and folders put together count as one.
+    pub fn offers(self, folder: &str, own: Option<&str>, joined: &[Join]) -> bool {
+        own.is_none_or(|own| {
+            let scopes = self.together(own, joined);
+            scopes.iter().any(|s| self.within(folder, s))
+        })
+    }
+
     /// The shell to show instead of opening another one in `folder`:
     /// `(id, cwd, touched, exited)`.
     pub fn reusable<'a>(
@@ -365,6 +374,19 @@ pub fn on_exit(signalled: bool, code: u32, touched: bool) -> ExitAction {
         ExitAction::Close
     }
 }
+
+/// The text of a saved entry as it is kept: lines end in `\n`, and none at the
+/// end, which would run it where pastes are not marked. `None` for nothing, and
+/// for other control characters, which could end a paste early or act as keys.
+pub fn quick_text(text: &str) -> Option<String> {
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let text = text.trim_end();
+    let strange = |c: char| c.is_control() && c != '\n' && c != '\t';
+    (!text.is_empty() && text.len() <= QUICK_LIMIT && !text.contains(strange))
+        .then(|| text.to_owned())
+}
+
+const QUICK_LIMIT: usize = 64 << 10;
 
 /// Is `new` the same set of folders as `old`, in any order?
 pub fn is_reorder(new: &[String], old: &[String]) -> bool {
@@ -652,5 +674,26 @@ mod tests {
         assert_eq!(found(&[old]), old);
         assert_eq!(found(&[]), r"C:\Windows\System32\cmd.exe");
         assert_eq!(windows_shell(|_| None, |_| false), "cmd.exe");
+    }
+
+    #[test]
+    fn an_entry_is_offered_in_its_folder_and_all_that_is_one_with_it() {
+        let joined = Unix.join(&[], "/b", "/a").unwrap();
+        let offers = |folder, own| Unix.offers(folder, own, &joined);
+        assert!(offers("/x", None));
+        assert!(offers("/x", Some("/x")) && offers("/x/src", Some("/x")));
+        assert!(!offers("/x", Some("/x/src")) && !offers("/xy", Some("/x")));
+        // Put together: both ways, and inside either.
+        assert!(offers("/a", Some("/b")) && offers("/b/src", Some("/a")));
+        assert!(!offers("/c", Some("/a")) && !offers("/c", Some("/b")));
+    }
+
+    #[test]
+    fn the_text_of_an_entry_ends_no_paste_and_no_line() {
+        assert_eq!(quick_text("a\r\nb\rc\td\n\n").unwrap(), "a\nb\nc\td");
+        for bad in ["", " \n", "a\x1b[201~", "a\0", "a\x07", "a\u{9b}"] {
+            assert_eq!(quick_text(bad), None, "{bad:?}");
+        }
+        assert_eq!(quick_text(&"x".repeat(QUICK_LIMIT + 1)), None);
     }
 }

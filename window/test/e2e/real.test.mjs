@@ -1,6 +1,6 @@
 /** The same basics against the real core and real shells. Skipped when the core is not built. */
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, afterEach, before, test } from 'node:test'
 import { appEnv, cleanUp, coreClient, dragFiles, launch, makeSandbox, onScreen, realCore, resize, screen, startDisplay, waitFor } from './harness.mjs'
@@ -255,6 +255,38 @@ test('endless output can be interrupted and does not pile up', { skip }, async (
   await run('echo stopped-now')
   await onScreen(page, 'stopped-now\n')
   assert.ok(Date.now() - pressed < 3000, 'Ctrl+C was not felt')
+})
+
+const save = (entry) => page.evaluate((e) => window.app.request('quick.save', e), entry)
+const pick = async (name) => {
+  await page.keyboard.press('Control+Shift+K')
+  await page.keyboard.type(name)
+  await page.locator('.sw .hrow.on .kind', { hasText: 'Saved' }).waitFor()
+  await page.keyboard.press('Enter')
+}
+
+test('a saved git status runs at the prompt of its folder', { skip }, async () => {
+  const folder = join(sb.main, '2048_Game')
+  await run(`cd ${folder} && git init -q . && clear`)
+  await page.locator('#topline .path', { hasText: '2048_Game' }).waitFor()
+  assert.equal((await save({ name: 'status', text: 'git status', folder, run: true })).ok, true)
+  await pick('status')
+  await onScreen(page, 'No commits yet')
+})
+
+test('three lines reach an agent that marks pastes as one message', { skip }, async () => {
+  const bin = join(sb.home, 'bin')
+  const got = join(sb.home, 'got')
+  const sent = '\x1b[200~one\rtwo\rthree\x1b[201~\r'
+  mkdirSync(bin, { recursive: true })
+  // Stands in for Claude Code: asks for marked pastes, and keeps what it is given.
+  writeFileSync(join(bin, 'claude'), `#!/bin/sh\nstty raw -echo\nprintf '\\033[?2004hready'\nhead -c ${sent.length} >'${got}'\nprintf '\\033[?2004l'\nstty sane\n`, { mode: 0o755 })
+  await run(`clear && export PATH=${bin}:$PATH && claude`)
+  await onScreen(page, 'ready')
+  assert.equal((await save({ name: 'review', text: 'one\ntwo\nthree', run: true })).ok, true)
+  await pick('review')
+  await waitFor(() => existsSync(got) && readFileSync(got, 'utf8').length === sent.length, 'the message')
+  assert.equal(readFileSync(got, 'utf8'), sent)
 })
 
 test('leaving the shell removes the chat', { skip }, async () => {
