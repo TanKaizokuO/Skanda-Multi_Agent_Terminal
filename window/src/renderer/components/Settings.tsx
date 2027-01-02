@@ -9,6 +9,7 @@ import { AccountSettings } from './Accounts'
 import { Icon } from './Icon'
 import { Scrim } from './Overlays'
 import { SavedEntries } from './SavedEntries'
+import { TerminalLook } from './TerminalLook'
 import { ToolSettings } from './Tools'
 
 const THEMES = [
@@ -71,6 +72,7 @@ export function Settings() {
             ))}
           </span>
         </div>
+        <TerminalLook />
         <div className="set">
           <span>
             Notifications

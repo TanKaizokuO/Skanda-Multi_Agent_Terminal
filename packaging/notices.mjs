@@ -18,7 +18,13 @@ const crates = run('core', 'cargo', 'metadata', '--format-version', '1', '--lock
 const packages = Object.entries(run('window', 'pnpm', 'licenses', 'list', '--prod', '--json')).flatMap(([license, list]) =>
   list.map((p) => ({ name: `${p.name} ${p.versions.join(', ')}`, license, by: p.author ?? '', texts: p.paths.flatMap(texts) })),
 )
-const all = [...packages, ...crates].sort((a, b) => a.name.localeCompare(b.name))
+// The terminal's built-in colours, taken over from their authors. Each file starts with its license line.
+const palettes = readdirSync(join(root, 'packaging/palettes')).map((file) => {
+  const [head, ...body] = readFileSync(join(root, 'packaging/palettes', file), 'utf8').split('\n\n')
+  const [license, by = ''] = head.split('\n').map((line) => line.replace(/^\w+: /, ''))
+  return { name: `${file.replace('.txt', '')} terminal colours`, license, by, texts: [body.join('\n\n').trim()] }
+})
+const all = [...packages, ...crates, ...palettes].sort((a, b) => a.name.localeCompare(b.name))
 const seen = new Map()
 const parts = all.map((p) => {
   const body = p.texts.map((t) => {

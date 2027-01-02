@@ -33,6 +33,7 @@ pnpm scene         # repaints the blurred ridge behind the glass
 - `src/preload`: the only bridge the sandboxed page has.
 - `src/renderer`: React for everything around the terminals; `terminals.ts` owns xterm, outside React.
   Output of each chat waits for itself (`main/flow.ts`), so one that floods does not hold up the others.
+  `theme.ts` holds the palettes, `themes.ts` reads theme files, `fonts.ts` finds the computer's fonts.
   `layout.ts` holds how the panes share the room, as plain values that the page remembers.
   `documents.ts` holds the open files and their CodeMirror editors, outside React. It is loaded, like the list of
   files, only when first used, so keep it out of static imports.

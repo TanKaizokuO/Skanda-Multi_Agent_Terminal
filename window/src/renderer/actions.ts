@@ -6,6 +6,8 @@ import { alone, boxes, boxOf, chatPane, close, filePane, has, kept, living, MOST
 import { cleanPaste, pastedLines, quotePath } from './paste'
 import { baseName } from './paths'
 import { get, set, type MenuItem } from './store'
+import type { Palette } from './theme'
+import { freeName, IMPORTED_MAX, parseTheme, ThemeError, type Choice } from './themes'
 import { Terminals } from './terminals'
 
 const app = window.app
@@ -392,6 +394,8 @@ export async function start(): Promise<void> {
   const chosen = hello.theme
   set({ theme: chosen, maximized: hello.maximized, notifications: hello.notifications, editors: hello.editors })
   terminals.setFontSize(get().fontSize)
+  terminals.setFont(get().font)
+  terminals.setPalettes(get().palettes, get().themes)
   connection(hello.connection)
 }
 
@@ -483,6 +487,49 @@ export function folderItems(path: string): MenuItem[] {
     { label: `Open in ${manager}`, run: open(null) },
     ...get().editors.map(({ id, name }) => ({ label: `Open in ${name}`, run: open(id) })),
   ]
+}
+
+export function setFont(font: string): void {
+  set({ font: font.trim() })
+  terminals.setFont(get().font)
+}
+
+function applyPalettes(palettes: Choice, themes: Palette[]): void {
+  set({ palettes, themes })
+  terminals.setPalettes(palettes, themes)
+}
+
+const side = (dark: boolean) => (dark ? 'dark' : 'light')
+
+/** The palette for light or for dark terminals; without a name the app's own colours. */
+export function choosePalette(dark: boolean, name: string | undefined): void {
+  applyPalettes({ ...get().palettes, [side(dark)]: name }, get().themes)
+}
+
+/** Reads a theme file the user picks, keeps it and chooses it. Says what happened, or '' when nothing did. */
+export async function importTheme(): Promise<{ ok: boolean; message: string }> {
+  const picked = await app.importTheme()
+  if (!picked) return { ok: true, message: '' }
+  const no = (why: string) => ({ ok: false, message: `${picked.name} was not imported. ${why}` })
+  if ('error' in picked) return no(picked.error)
+  let read: Palette
+  try {
+    read = parseTheme(picked.text, picked.name)
+  } catch (error) {
+    if (error instanceof ThemeError) return no(error.message)
+    throw error
+  }
+  const { themes } = get()
+  if (themes.length >= IMPORTED_MAX) return no(`${IMPORTED_MAX} imported themes are the most. Remove one first.`)
+  const theme = { ...read, name: freeName(read.name, themes) }
+  applyPalettes({ ...get().palettes, [side(theme.dark)]: theme.name }, [...themes, theme])
+  return { ok: true, message: `${theme.name} is now the ${side(theme.dark)} terminal colours.` }
+}
+
+export function removeTheme(name: string): void {
+  const { palettes, themes } = get()
+  const kept = (chosen: string | undefined) => (chosen === name ? undefined : chosen)
+  applyPalettes({ light: kept(palettes.light), dark: kept(palettes.dark) }, themes.filter((t) => t.name !== name))
 }
 
 export function setFontSize(size: number): void {
