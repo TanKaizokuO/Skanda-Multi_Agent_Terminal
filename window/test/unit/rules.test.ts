@@ -152,6 +152,8 @@ describe('what the page may ask for', () => {
     expect(checkRequest('folder.pin', { path: 'relative' })).toBeNull()
     expect(checkRequest('chat.reorder', { chats: [1, 'x'] })).toBeNull()
     expect(checkRequest('chat.rename', { chat: 1, title: 'a\x1b]0;x' })).toBeNull()
+    expect(checkRequest('tools.offer', { groups: [] })).toBeNull()
+    expect(checkRequest('tools.permit', { chat: 1, group: 'chats', answer: 'yes' })).toBeNull()
   })
 })
 

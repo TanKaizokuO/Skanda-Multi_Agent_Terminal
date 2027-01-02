@@ -22,14 +22,17 @@ type Chat = { id: number; order: number /* place in the list; the id until moved
   load: number | null /* percent of the whole processor, while heavy and steady */; createdAt: number; lastUsedAt: number }
 type HistoryItem = { key: string; title: string; folder: string; agent: string | null; closedAt: number; outside: boolean }
 type Join = { path: string; into: string } /* `path` is shown as part of `into`; never more than one deep */
-type State = { mainFolder: string | null; pinned: string[]; joined: Join[]; chats: Chat[]; home: string }
+type State = { mainFolder: string | null; pinned: string[]; joined: Join[]; chats: Chat[]; home: string; tools: Tools }
+type Tools = { groups: { id: string; name: string; about: string; on: boolean }[]
+  asks: { chat: number; group: string }[] /* wait for the user */
+  answers: { chat: number; group: string; allow: boolean }[] }
 ```
 Paths are absolute. Times are Unix milliseconds.
 
 ## Requests
 | method | params | result |
 |---|---|---|
-| `hello` | `{protocol: 1}` | `{protocol, version}`; must be first |
+| `hello` | `{protocol: 1, events?}` | `{protocol, version}`; must be first. With `events: false` no events are sent to this client |
 | `state.get` | | `State` |
 | `settings.setMainFolder` | `{path}` | `State` |
 | `chat.create` | `{folder?, cols, rows}` | `Chat`; default is the main folder, always a new shell |
@@ -49,10 +52,14 @@ Paths are absolute. Times are Unix milliseconds.
 | `history.open` | `{key, cols, rows}` | `Chat` |
 | `copy.keep` | `{chat, mark?}` | `Chat`; `conflict` with one file per line, and nothing changed, when both sides changed the same lines and `mark` is not true |
 | `copy.discard` | `{chat}` | `Chat` |
+| `tools.offer` | `{groups: string[] \| null}` | ; this window can ask the user about tools, and carries out those groups itself. `null` takes that back |
+| `tools.permit` | `{chat, group, answer}` | ; `allow` or `never` is kept for the chat, `ask` refuses what waits now and asks the next time |
+| `tools.switch` | `{group, on}` | ; for all chats |
+| `tool.answer` | `{call, content}` or `{call, error}` | ; the window's answer to the event `tool.call` |
 | `core.shutdown` | `{force}` | refuses with `busy` when agents work and `force` is false. Used chats stay open for the next start |
 
 ## Agents
-The shell integration starts Claude Code with `--settings <data folder>/shell/claude.json`. Its hooks run `core --hook`, which passes on the event, the session id, the folder, the tool's name and how a session started (`source`), never what was typed or answered:
+The shell integration starts Claude Code with `--settings <data folder>/shell/claude.json` and `--mcp-config=<data folder>/shell/tools.json` (see Tools). Its hooks run `core --hook`, which passes on the event, the session id, the folder, the tool's name and how a session started (`source`), never what was typed or answered:
 
 | method | params | result |
 |---|---|---|
@@ -69,7 +76,22 @@ The shell integration starts Claude Code with `--settings <data folder>/shell/cl
 
 `history.open` of a chat with an `agent` types the command that brings its conversation back. At its start the core opens every used chat of the last run again, and does the same for agents that were running.
 
+### Tools
+`core --tools` is an MCP server over standard input and output. An agent starts it; it passes every call on to the running core, which it finds through `SKANDA_SOCKET` and `SKANDA_CHAT`. No port is opened. Claude Code gets it beside the user's own servers, unless the user gives `--strict-mcp-config`. Without those variables, or without a core, it connects but has no tools.
+
+| method | params | result |
+|---|---|---|
+| `tool.list` | | `{tools}` as in MCP, of the groups that are on |
+| `tool.call` | `{key, tool, arguments}` | `{content}` as in MCP, once the user has allowed it and it is done |
+| `tool.cancel` | `{call}`: the id of that request | |
+
+Groups and tools are listed in `core/src/tools.rs`. A group can be off until the user switches it on, and its "allow" can end after a time. The first use of a group in a chat waits for the user as long as it takes; the chat is `needs_you` meanwhile. It fails at once with `no_window` while no window has sent `tools.offer`, as an older window never does, and with `refused` when the user says no.
+
+Some tools the core carries out. Any other goes to one window that offers the group, as the event `tool.call {call, chat, group, tool, arguments}`. A window that closes ends the call, and one that does not answer within the time limit of that tool fails it with `timeout`.
+
+`SKANDA_CHAT` says which chat asks, but any program of the same user can claim it, or connect to the socket and answer in the user's place. The question protects against an agent that does more than the user wants, not against the user's own programs.
+
 ## Events
-`chat.updated {chat: Chat}`, `chat.removed {chat: id}`, `pinned.updated {pinned}`, `joined.updated {joined}`, `history.changed {}`.
+`chat.updated {chat: Chat}`, `chat.removed {chat: id}`, `pinned.updated {pinned}`, `joined.updated {joined}`, `history.changed {}`, `tools.updated {tools: Tools}`. `tool.call` goes only to the window that has to carry it out.
 
 Several windows may connect. Events go to all; output goes only to attached ones. A slow window must never block a shell or another window.

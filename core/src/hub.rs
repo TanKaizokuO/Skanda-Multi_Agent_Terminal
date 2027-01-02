@@ -1,5 +1,7 @@
 //! The one place that holds state: chats, folders, connected windows.
 
+mod calls;
+
 use crate::agent::{self, Agent, Status};
 use crate::client::Client;
 use crate::copy::{self, Copy, Kept};
@@ -65,6 +67,8 @@ struct Chat {
     viewed: bool,
     /// The agent in front of the shell.
     agent: Option<Agent>,
+    /// The user has to say whether its agent may use a tool.
+    asks: bool,
     /// Files changed in its separate copy, when last looked at.
     changed_files: usize,
     /// Percent of the whole processor, while it is heavy and steady.
@@ -94,6 +98,7 @@ impl Chat {
             agent: self.agent.as_ref().map(|a| a.id),
             status: match &self.agent {
                 _ if self.exited => "exited",
+                _ if self.asks => "needs_you",
                 Some(agent) => agent.status.name(),
                 None => "shell",
             },
@@ -146,6 +151,7 @@ struct State {
     /// Where separate copies are made.
     copies: PathBuf,
     hub: Weak<Hub>,
+    tools: calls::Desk,
     /// Events waiting until the response to the current request is queued.
     events: Vec<Value>,
     stopping: bool,
@@ -246,7 +252,7 @@ impl State {
         let chats: Vec<Info> = self.chats.iter().map(|(&id, c)| c.info(id)).collect();
         json!({
             "mainFolder": self.main_folder, "pinned": self.pinned, "joined": self.joined,
-            "chats": chats, "home": self.home,
+            "chats": chats, "home": self.home, "tools": self.tools_view(),
         })
     }
 
@@ -284,7 +290,7 @@ impl State {
     fn broadcast(&self, value: &Value) {
         let frame = json_frame(value);
         for client in self.clients.values() {
-            if client.greeted.load(Ordering::Relaxed) {
+            if client.greeted.load(Ordering::Relaxed) && !client.quiet.load(Ordering::Relaxed) {
                 client.push_control(frame.clone());
             }
         }
@@ -361,6 +367,7 @@ impl State {
             running: false,
             viewed: false,
             agent: None,
+            asks: false,
             changed_files: 0,
             load: None,
             first,
@@ -401,6 +408,7 @@ impl State {
     fn retire(&mut self, id: u32) -> Option<JoinHandle<()>> {
         self.save(id);
         let chat = self.chats.remove(&id)?;
+        self.end_calls(|call| call.chat == id, "The chat was closed.");
         complain(self.store.close_chat(&chat.record.key, now()));
         self.clients.values().for_each(|c| c.discard(id));
         self.events
@@ -590,7 +598,7 @@ impl State {
         Ok(())
     }
 
-    /// Every request except `chat.attach` and `core.shutdown`.
+    /// Every request except `chat.attach`, `tool.call` and `core.shutdown`.
     fn call(
         &mut self,
         hub: &Arc<Hub>,
@@ -607,6 +615,7 @@ impl State {
                     ));
                 }
                 client.greeted.store(true, Ordering::Relaxed);
+                client.quiet.store(p["events"] == false, Ordering::Relaxed);
                 Ok(json!({ "protocol": PROTOCOL, "version": env!("CARGO_PKG_VERSION") }))
             }
             "state.get" => Ok(self.view()),
@@ -708,6 +717,8 @@ impl State {
             }
             "folder.pin" | "folder.unpin" | "folder.reorder" => self.pin(method, p),
             "folder.join" | "folder.split" => self.join(method, p),
+            "tool.list" | "tool.cancel" | "tool.answer" | "tools.offer" | "tools.permit"
+            | "tools.switch" => self.tools_call(client, method, p),
             "history.list" => self.history(p),
             "history.open" => {
                 let (key, size) = (text(p, "key")?, size(p)?);
@@ -845,6 +856,7 @@ impl Hub {
             socket,
             copies: scripts.with_file_name("copies"),
             hub: Weak::new(),
+            tools: calls::Desk::default(),
             scripts,
             events: Vec::new(),
             stopping: false,
@@ -1075,6 +1087,8 @@ impl Hub {
         for chat in state.chats.values_mut() {
             chat.viewers.remove(&id);
         }
+        state.tools_left(id);
+        state.publish();
     }
 
     /// Handles one JSON message. `false` means it was not a request.
@@ -1093,6 +1107,11 @@ impl Hub {
             reply(Err(Error::new("hello_required", "hello must come first")));
         } else if method == "chat.attach" {
             if let Err(e) = state.attach(self, client, id, params) {
+                reply(Err(e));
+            }
+        } else if method == "tool.call" {
+            // Answered later if the user or a window has to do something first.
+            if let Err(e) = state.tool_call(client, id, params) {
                 reply(Err(e));
             }
         } else if method == "core.shutdown" {

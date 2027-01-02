@@ -1039,7 +1039,7 @@ fn fake_claude(dir: &Dir) {
     let bin = dir.folder("bin");
     let script = r#"#!/bin/sh
 hook=$(sed 's/.*"command":"\([^"]*\)".*/\1/' "$2")
-echo "args:$3:$4 in $PWD"
+echo "args:$4:$5 in $PWD"
 while read -r event session tool source; do
   [ "$event" = quit ] && exit
   printf '{"hook_event_name":"%s","session_id":"%s","cwd":"%s","tool_name":"%s","source":"%s","prompt":"secret"}' \
@@ -1183,14 +1183,19 @@ fn every_shell_starts_claude_with_our_settings() {
         #[cfg(windows)]
         std::fs::write(
             format!(r"{bin}\claude.cmd"),
-            "@echo first:%~1 last:%~3 %~4\r\n",
+            // cmd also splits at the `=`, which real programs do not.
+            "@echo first:%~1 tools:%~3 last:%~5 %~6\r\n@echo bare:%~1\r\n",
         )
         .unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let file = format!("{bin}/claude");
-            std::fs::write(&file, "#!/bin/sh\necho \"first:$1 last:$3 $4\"\n").unwrap();
+            std::fs::write(
+                &file,
+                "#!/bin/sh\necho \"first:$1 tools:${3%%=*} last:$4 $5\"\necho \"bare:$1\"\n",
+            )
+            .unwrap();
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
             // See the test of the user's Zsh files.
             let env = "skip_global_compinit=1\n";
@@ -1213,10 +1218,14 @@ fn every_shell_starts_claude_with_our_settings() {
             w.prompts(chat, 3);
         }
         w.input(chat, "claude 'fix it' now\r");
-        w.saw(chat, "first:--settings last:fix it now");
+        w.saw(chat, "first:--settings tools:--mcp-config last:fix it now");
         // The user's own stay as they are.
-        w.input(chat, "claude --settings x 1 2\r");
-        w.saw(chat, "first:--settings last:1 2");
+        w.input(chat, "claude --settings x --strict-mcp-config 1 2\r");
+        let last = if cfg!(windows) { "2" } else { "1 2" };
+        let line = format!("first:--settings tools:--strict-mcp-config last:{last}");
+        w.saw(chat, &line);
+        w.input(chat, "claude --settings x\r");
+        w.saw(chat, "bare:--mcp-config");
     }
 }
 
@@ -1336,4 +1345,286 @@ fn a_second_agent_works_in_a_copy() {
     assert_eq!(std::fs::read_to_string(file(&folder)).unwrap(), "two\n");
     let left = std::fs::read_dir(dir.data().join("copies")).unwrap();
     assert_eq!(left.count(), 0);
+}
+
+/// An agent's end of `core --tools`.
+struct Mcp {
+    server: std::process::Child,
+    said: std::sync::mpsc::Receiver<Value>,
+}
+
+impl Mcp {
+    /// As an agent in the chat with this key starts it.
+    fn start(dir: &Dir, key: &str) -> Self {
+        use std::io::BufRead;
+        use std::process::{Command, Stdio};
+        let mut server = Command::new(env!("CARGO_BIN_EXE_core"))
+            .arg("--tools")
+            .env("SKANDA_SOCKET", dir.socket())
+            .env("SKANDA_CHAT", key)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = std::io::BufReader::new(server.stdout.take().unwrap());
+        let (send, said) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in out.lines().map_while(Result::ok) {
+                let _ = send.send(serde_json::from_str(&line).unwrap());
+            }
+        });
+        Self { server, said }
+    }
+
+    fn send(&mut self, message: &Value) {
+        use std::io::Write;
+        writeln!(self.server.stdin.as_mut().unwrap(), "{message}").unwrap();
+    }
+
+    fn ask(&mut self, id: u64, method: &str, params: Value) {
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+    }
+
+    fn call(&mut self, id: u64, tool: &str, arguments: Value) {
+        self.ask(
+            id,
+            "tools/call",
+            json!({"name": tool, "arguments": arguments}),
+        );
+    }
+
+    fn answer(&mut self, id: u64) -> Value {
+        let message = self.said.recv_timeout(LIMIT).unwrap();
+        assert_eq!(message["id"], json!(id), "{message}");
+        message
+    }
+
+    /// The text of a tool's result, and whether it failed.
+    fn result(&mut self, id: u64) -> (String, bool) {
+        let result = self.answer(id)["result"].clone();
+        let text = result["content"][0]["text"].as_str().unwrap().to_owned();
+        (text, result["isError"] == true)
+    }
+}
+
+impl Drop for Mcp {
+    fn drop(&mut self) {
+        let _ = self.server.kill();
+        let _ = self.server.wait();
+    }
+}
+
+fn key_of(window: &mut Window, chat: u64) -> String {
+    let state = window.ok("state.get", json!({}));
+    let mut chats = state["chats"].as_array().unwrap().iter();
+    let chat = chats.find(|c| c["id"] == json!(chat)).unwrap();
+    chat["key"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn an_agent_uses_tools_once_the_user_allows_them() {
+    let dir = Dir::new();
+    let (one, two) = (dir.folder("one"), dir.folder("two"));
+    let core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let (chat, other) = (w.chat(&one), w.chat(&two));
+    let key = key_of(&mut w, chat);
+    let mut agent = Mcp::start(&dir, &key);
+
+    // What Claude Code tries first; the error sends it on to `initialize`.
+    agent.ask(1, "server/discover", json!({}));
+    assert_eq!(agent.answer(1)["error"]["code"], json!(-32601));
+    agent.ask(2, "initialize", json!({"protocolVersion": "2025-06-18"}));
+    let hello = agent.answer(2)["result"].clone();
+    assert_eq!(hello["protocolVersion"], "2025-06-18");
+    assert_eq!(hello["serverInfo"]["name"], "skanda");
+    agent.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    agent.ask(3, "tools/list", json!({}));
+    let tools = agent.answer(3)["result"]["tools"].clone();
+    let names: Vec<&Value> = tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| &t["name"])
+        .collect();
+    assert_eq!(names, ["list_chats", "read_chat"]);
+    assert_eq!(tools[1]["inputSchema"]["type"], "object");
+
+    // This window is too old to ask the user.
+    let start = std::time::Instant::now();
+    agent.call(4, "list_chats", json!({}));
+    let (why, failed) = agent.result(4);
+    assert!(failed && why.contains("No Skanda window is open"), "{why}");
+    assert!(start.elapsed().as_secs() < 5);
+
+    // The first use asks, and both calls wait for the one answer.
+    w.ok("tools.offer", json!({"groups": []}));
+    agent.call(5, "list_chats", json!({}));
+    w.field(chat, "status", json!("needs_you"));
+    agent.call(6, "read_chat", json!({"chat": other}));
+    agent.ask(7, "ping", json!({}));
+    agent.answer(7);
+    let asks = w.ok("state.get", json!({}))["tools"]["asks"].clone();
+    assert_eq!(asks, json!([{"chat": chat, "group": "chats"}]));
+    let allow = json!({"chat": chat, "group": "chats", "answer": "allow"});
+    w.ok("tools.permit", allow);
+    let (list, failed) = agent.result(5);
+    assert!(!failed);
+    let list: Value = serde_json::from_str(&list).unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 2);
+    assert_eq!(
+        (&list[0]["you"], &list[0]["folder"]),
+        (&json!(true), &json!(one))
+    );
+    assert_eq!(list[0]["status"], "shell", "the question is answered");
+    let read: Value = serde_json::from_str(&agent.result(6).0).unwrap();
+    assert_eq!(read["currentFolder"], json!(two));
+    w.field(chat, "status", json!("shell"));
+    agent.call(8, "read_chat", json!({"chat": 999}));
+    assert_eq!(agent.result(8), ("no such chat".into(), true));
+
+    // The answer is for that chat alone, and no means no.
+    let key_two = key_of(&mut w, other);
+    let mut second = Mcp::start(&dir, &key_two);
+    second.call(1, "list_chats", json!({}));
+    w.field(other, "status", json!("needs_you"));
+    let never = json!({"chat": other, "group": "chats", "answer": "never"});
+    w.ok("tools.permit", never);
+    assert!(second.result(1).1);
+    second.call(2, "list_chats", json!({}));
+    let (why, failed) = second.result(2);
+    assert!(failed && why.contains("never allows"), "{why}");
+    let answers = w.ok("state.get", json!({}))["tools"]["answers"].clone();
+    assert_eq!(
+        answers,
+        json!([{"chat": chat, "group": "chats", "allow": true},
+               {"chat": other, "group": "chats", "allow": false}])
+    );
+
+    // A question goes away with the agent's interest, and with the agent.
+    let again = json!({"chat": other, "group": "chats", "answer": "ask"});
+    w.ok("tools.permit", again);
+    second.call(3, "list_chats", json!({}));
+    w.field(other, "status", json!("needs_you"));
+    second.send(
+        &json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                        "params": {"requestId": 3}}),
+    );
+    w.field(other, "status", json!("shell"));
+    second.call(4, "list_chats", json!({}));
+    w.field(other, "status", json!("needs_you"));
+    drop(second);
+    w.field(other, "status", json!("shell"));
+
+    // Switched off for all, whatever was answered. The window may close now.
+    w.ok("tools.switch", json!({"group": "chats", "on": false}));
+    agent.call(9, "list_chats", json!({}));
+    let (why, failed) = agent.result(9);
+    assert!(failed && why.contains("switched these tools off"), "{why}");
+    agent.ask(10, "tools/list", json!({}));
+    assert_eq!(agent.answer(10)["result"]["tools"], json!([]));
+    w.ok("tools.switch", json!({"group": "chats", "on": true}));
+    w.input(chat, &format!("{}\r", SH.nothing()));
+    w.field(chat, "untouched", json!(false));
+    drop(w);
+    agent.call(11, "list_chats", json!({}));
+    assert!(!agent.result(11).1, "allowed, and the core does it alone");
+
+    // The answer stays with the chat after a restart. Until then: nobody.
+    drop(core);
+    agent.call(12, "list_chats", json!({}));
+    let (why, failed) = agent.result(12);
+    assert!(failed && why.contains("not running"), "{why}");
+    let _core = Core::start(&dir, &shell());
+    let mut agent = Mcp::start(&dir, &key);
+    agent.call(1, "list_chats", json!({}));
+    assert!(!agent.result(1).1);
+}
+
+/// With a group that only tests have: strong, and carried out by a window.
+#[test]
+fn a_window_carries_out_tools_or_the_call_fails_in_time() {
+    let dir = Dir::new();
+    let mut command = command(&dir, &shell());
+    command.env("CORE_TEST_TOOLS", "1");
+    let _core = Core::spawn(&dir, command);
+    let mut w = Window::new(&dir);
+    let chat = w.chat(&dir.folder("a"));
+    let key = key_of(&mut w, chat);
+    let mut agent = Mcp::start(&dir, &key);
+    w.ok("tools.offer", json!({"groups": []}));
+
+    agent.call(1, "test_window", json!({}));
+    let (why, _) = agent.result(1);
+    assert!(
+        why.contains("switched these tools off"),
+        "off at first: {why}"
+    );
+    w.ok("tools.switch", json!({"group": "test", "on": true}));
+    let allow = json!({"chat": chat, "group": "test", "answer": "allow"});
+    w.ok("tools.permit", allow.clone());
+    agent.call(2, "test_window", json!({}));
+    let (why, _) = agent.result(2);
+    assert!(why.contains("No Skanda window"), "not offered: {why}");
+
+    w.ok("tools.offer", json!({"groups": ["test"]}));
+    let passed_on = |w: &Window| {
+        let mut events = w.events.iter().rev();
+        events
+            .find(|e| e["event"] == "tool.call")
+            .map(|e| e["data"].clone())
+    };
+    w.ok("tools.permit", allow.clone());
+    agent.call(3, "test_window", json!({"a": 1}));
+    w.until("the call", |w| passed_on(w).is_some());
+    let call = passed_on(&w).unwrap();
+    assert_eq!(
+        (&call["chat"], &call["tool"], &call["arguments"]),
+        (&json!(chat), &json!("test_window"), &json!({"a": 1}))
+    );
+    // Another client cannot answer for the window.
+    let forged = json!({"call": call["call"], "error": "forged"});
+    Window::new(&dir).ok("tool.answer", forged);
+    let content = json!([{"type": "text", "text": "done"}]);
+    w.ok(
+        "tool.answer",
+        json!({"call": call["call"], "content": content}),
+    );
+    assert_eq!(agent.result(3), ("done".into(), false));
+
+    // A window that hangs, and one that closes.
+    w.ok("tools.permit", allow.clone());
+    let start = std::time::Instant::now();
+    agent.call(4, "test_window", json!({}));
+    let (why, failed) = agent.result(4);
+    assert!(failed && why.contains("in time"), "{why}");
+    assert!(start.elapsed().as_secs() < 5);
+    w.ok(
+        "tools.permit",
+        json!({"chat": chat, "group": "test", "answer": "ask"}),
+    );
+    agent.call(5, "test_window", json!({}));
+    w.field(chat, "status", json!("needs_you"));
+    w.ok("tools.offer", json!({"groups": null}));
+    let (why, failed) = agent.result(5);
+    assert!(failed && why.contains("No Skanda window"), "{why}");
+
+    // Allowed for two seconds only.
+    w.ok("tools.offer", json!({"groups": ["test"]}));
+    w.ok("tools.permit", allow);
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    agent.call(6, "test_window", json!({}));
+    w.field(chat, "status", json!("needs_you"));
+}
+
+#[test]
+fn an_agent_outside_the_app_gets_no_tools() {
+    let dir = Dir::new();
+    let mut agent = Mcp::start(&dir, "");
+    agent.ask(1, "initialize", json!({}));
+    agent.answer(1);
+    agent.ask(2, "tools/list", json!({}));
+    assert_eq!(agent.answer(2)["result"]["tools"], json!([]));
+    agent.call(3, "list_chats", json!({}));
+    assert!(agent.result(3).1);
 }

@@ -1,0 +1,339 @@
+//! Tools that agents use to work with the app: which there are, whether a chat
+//! may use them, and `core --tools`, the MCP server an agent starts. That
+//! server only passes calls on to the running core; see `hub/calls.rs`.
+
+use crate::agent::read_message;
+use crate::os;
+use crate::proto::{MAX_FRAME, json_frame};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::io::{self, BufRead, Read, Write};
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
+
+/// Tools that the user allows or refuses together.
+pub struct Group {
+    pub id: &'static str,
+    /// Both are shown to the user. The name also follows "Let the agent".
+    pub name: &'static str,
+    pub about: &'static str,
+    /// Strong ones are off until the user switches them on in Settings.
+    pub off: bool,
+    /// How long an "Allow" lasts. Without it, for as long as there is the chat.
+    pub lasts: Option<Duration>,
+}
+
+/// Who carries out a tool.
+pub enum By {
+    Core,
+    /// A window that offers the group, within this time.
+    Window(Duration),
+}
+
+pub struct Tool {
+    pub name: &'static str,
+    pub group: &'static Group,
+    pub by: By,
+    /// Changes nothing, which agents like to know.
+    pub reads: bool,
+    /// For the agent.
+    pub about: &'static str,
+    /// The JSON schema of its arguments.
+    pub input: fn() -> Value,
+}
+
+static CHATS: Group = Group {
+    id: "chats",
+    name: "See your chats",
+    about: "The names, folders and states of all open chats. Never what is on their screens.",
+    off: false,
+    lasts: None,
+};
+
+/// Has every trait that `chats` lacks, for the tests of the core.
+static TEST: Group = Group {
+    id: "test",
+    name: "Test",
+    about: "Only in tests.",
+    off: true,
+    lasts: Some(Duration::from_secs(2)),
+};
+
+static GROUPS: [&Group; 2] = [&CHATS, &TEST];
+
+static TOOLS: [Tool; 3] = [
+    Tool {
+        name: "list_chats",
+        group: &CHATS,
+        by: By::Core,
+        reads: true,
+        about: "List the chats open in Skanda, the terminal app this session runs in: id, title, \
+                folder, agent and status (shell, working, needs_you, idle, finished or exited). \
+                `you` marks the chat this session runs in.",
+        input: || json!({ "type": "object", "properties": {} }),
+    },
+    Tool {
+        name: "read_chat",
+        group: &CHATS,
+        by: By::Core,
+        reads: true,
+        about: "Read the state of one chat open in Skanda: what `list_chats` says, and its current \
+                folder, times of start and last use (Unix milliseconds), processor load in percent \
+                while that is high, and the number of changed files if it works in a separate copy. \
+                What is on its screen cannot be read.",
+        input: || {
+            json!({ "type": "object", "required": ["chat"], "properties": {
+                "chat": { "type": "integer", "description": "The id that list_chats gives" },
+            } })
+        },
+    },
+    Tool {
+        name: "test_window",
+        group: &TEST,
+        by: By::Window(Duration::from_secs(1)),
+        reads: false,
+        about: "Only in tests.",
+        input: || json!({ "type": "object" }),
+    },
+];
+
+fn there(group: &Group) -> bool {
+    group.id != TEST.id || (cfg!(debug_assertions) && std::env::var_os("CORE_TEST_TOOLS").is_some())
+}
+
+pub fn groups() -> impl Iterator<Item = &'static Group> {
+    GROUPS.into_iter().filter(|g| there(g))
+}
+
+pub fn tools() -> impl Iterator<Item = &'static Tool> {
+    TOOLS.iter().filter(|t| there(t.group))
+}
+
+/// The user's answer for one chat and one group. Kept with the chat.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Permit {
+    pub allow: bool,
+    /// Unix milliseconds.
+    pub until: Option<i64>,
+}
+
+impl Permit {
+    pub fn new(group: &Group, allow: bool, now: i64) -> Self {
+        let lasts = group.lasts.filter(|_| allow);
+        Self {
+            allow,
+            until: lasts.map(|d| now + d.as_millis() as i64),
+        }
+    }
+
+    pub fn stands(&self, now: i64) -> bool {
+        self.until.is_none_or(|until| now < until)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Off,
+    Never,
+    Ask,
+    Allowed,
+}
+
+/// May a chat use a group? `on` is the switch in Settings, once it was used.
+pub fn verdict(group: &Group, on: Option<bool>, permit: Option<&Permit>, now: i64) -> Verdict {
+    if !on.unwrap_or(!group.off) {
+        return Verdict::Off;
+    }
+    match permit.filter(|p| p.stands(now)) {
+        None => Verdict::Ask,
+        Some(Permit { allow: true, .. }) => Verdict::Allowed,
+        Some(_) => Verdict::Never,
+    }
+}
+
+/// The MCP configuration that Claude Code gets beside the user's own servers.
+/// It names what the server has to know, so that it does not depend on how
+/// much of its environment an agent passes on.
+pub fn config(program: &Path) -> Value {
+    json!({ "mcpServers": { "skanda": {
+        "type": "stdio", "command": program, "args": ["--tools"],
+        "env": { "SKANDA_CHAT": "${SKANDA_CHAT}", "SKANDA_SOCKET": "${SKANDA_SOCKET}" },
+    } } })
+}
+
+/// Versions of MCP in which the little used here is the same.
+const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+/// What the agent is waiting for: its id of the request, and whether that is a
+/// call. By the id the core was given. `None` once the core has gone.
+type Waiting = Mutex<Option<HashMap<u64, (Value, bool)>>>;
+
+fn lock(waiting: &Waiting) -> MutexGuard<'_, Option<HashMap<u64, (Value, bool)>>> {
+    waiting.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn say(id: &Value, name: &str, body: &Value) {
+    let mut out = io::stdout().lock();
+    // One that no longer listens has ended, and so will this.
+    let _ = writeln!(out, "{}", json!({ "jsonrpc": "2.0", "id": id, name: body }));
+    let _ = out.flush();
+}
+
+/// Passes an answer of the core on. An agent reads why a call failed only when
+/// that comes as the text of a result.
+fn answer((id, call): &(Value, bool), result: Result<&Value, &str>) {
+    match result {
+        Ok(result) => say(id, "result", result),
+        Err(why) if *call => say(
+            id,
+            "result",
+            &json!({ "content": [{ "type": "text", "text": why }], "isError": true }),
+        ),
+        Err(why) => say(id, "error", &json!({ "code": -32603, "message": why })),
+    }
+}
+
+const GONE: &str = "Skanda is not running, or this agent was not started in one of its chats.";
+
+fn answers(mut core: impl Read, waiting: &Waiting) {
+    while let Some(message) = read_message(&mut core) {
+        let asked = message["id"].as_u64();
+        let asked = asked.and_then(|id| lock(waiting).as_mut()?.remove(&id));
+        if let Some(asked) = asked {
+            let why = message["error"]["message"].as_str().unwrap_or(GONE);
+            answer(&asked, message.get("result").ok_or(why));
+        }
+    }
+    let left = lock(waiting).take().unwrap_or_default();
+    left.values().for_each(|asked| answer(asked, Err(GONE)));
+}
+
+/// `core --tools`: speaks MCP over standard input and output until the agent
+/// closes it. Each call goes to the running core, which asks the user.
+pub fn serve() {
+    let key = std::env::var("SKANDA_CHAT").unwrap_or_default();
+    let socket = std::env::var_os("SKANDA_SOCKET");
+    let core = socket.and_then(|s| os::connect(Path::new(&s)).ok());
+    let core = core.map(Arc::new);
+    let waiting = Arc::new(Mutex::new(core.is_some().then(HashMap::new)));
+    let mut last = 0;
+    let send = |id: u64, method: &str, params: Value| {
+        let Some(core) = &core else { return };
+        let frame = json_frame(&json!({ "id": id, "method": method, "params": params }));
+        // When this fails, the thread below sees the end of the connection.
+        let _ = (&**core).write_all(&frame);
+    };
+    if let Some(core) = core.clone() {
+        let waiting = waiting.clone();
+        thread::spawn(move || answers(&*core, &waiting));
+    }
+    send(0, "hello", json!({ "protocol": 1, "events": false }));
+    for line in io::stdin().lock().split(b'\n') {
+        let Ok(line) = line else { break };
+        if line.trim_ascii().is_empty() {
+            continue;
+        }
+        let Ok(message) = serde_json::from_slice::<Value>(&line) else {
+            say(
+                &Value::Null,
+                "error",
+                &json!({ "code": -32700, "message": "not JSON" }),
+            );
+            continue;
+        };
+        let (method, p) = (
+            message["method"].as_str().unwrap_or_default(),
+            &message["params"],
+        );
+        let Some(id) = message.get("id") else {
+            if method == "notifications/cancelled" {
+                let asked = lock(&waiting).as_mut().and_then(|all| {
+                    let (&n, _) = all.iter().find(|(_, (id, _))| *id == p["requestId"])?;
+                    all.remove(&n).map(|_| n)
+                });
+                if let Some(call) = asked {
+                    last += 1;
+                    send(last, "tool.cancel", json!({ "call": call }));
+                }
+            }
+            continue;
+        };
+        let (call, method, params) = match method {
+            "initialize" => {
+                let wanted = p["protocolVersion"].as_str().unwrap_or_default();
+                let version = VERSIONS.iter().find(|v| **v == wanted);
+                let about = json!({
+                    "protocolVersion": version.unwrap_or(&VERSIONS[0]),
+                    "capabilities": { "tools": {} },
+                    "serverInfo": { "name": "skanda", "version": env!("CARGO_PKG_VERSION") },
+                });
+                say(id, "result", &about);
+                continue;
+            }
+            "ping" => {
+                say(id, "result", &json!({}));
+                continue;
+            }
+            "tools/list" => (false, "tool.list", json!({})),
+            "tools/call" => (
+                true,
+                "tool.call",
+                json!({ "key": key, "tool": p["name"], "arguments": p["arguments"] }),
+            ),
+            _ => {
+                let error = json!({ "code": -32601, "message": "no such method" });
+                say(id, "error", &error);
+                continue;
+            }
+        };
+        let asked = (id.clone(), call);
+        if line.len() > MAX_FRAME / 2 {
+            answer(&asked, Err("These arguments are too long."));
+            continue;
+        }
+        last += 1;
+        if let Some(all) = lock(&waiting).as_mut() {
+            all.insert(last, asked);
+        } else {
+            // Outside Skanda there are no tools, which is no failure.
+            let nothing = json!({ "tools": [] });
+            answer(&asked, if call { Err(GONE) } else { Ok(&nothing) });
+            continue;
+        }
+        send(last, method, params);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_strong_group_is_off_at_first_and_allowed_for_a_while() {
+        let of = |on, permit: Option<&Permit>, now| verdict(&TEST, on, permit, now);
+        let yes = Permit::new(&TEST, true, 1000);
+        let no = Permit::new(&TEST, false, 1000);
+        assert_eq!(of(None, Some(&yes), 1000), Verdict::Off);
+        assert_eq!(of(Some(true), None, 1000), Verdict::Ask);
+        assert_eq!(of(Some(true), Some(&yes), 2999), Verdict::Allowed);
+        assert_eq!(of(Some(true), Some(&yes), 3000), Verdict::Ask);
+        assert_eq!(of(Some(true), Some(&no), i64::MAX), Verdict::Never);
+    }
+
+    #[test]
+    fn an_ordinary_group_asks_once_for_each_chat() {
+        let of = |on, permit: Option<&Permit>| verdict(&CHATS, on, permit, i64::MAX - 1);
+        assert_eq!(of(None, None), Verdict::Ask);
+        assert_eq!(
+            of(None, Some(&Permit::new(&CHATS, true, 0))),
+            Verdict::Allowed
+        );
+        assert_eq!(
+            of(Some(false), Some(&Permit::new(&CHATS, true, 0))),
+            Verdict::Off
+        );
+    }
+}

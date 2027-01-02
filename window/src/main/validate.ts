@@ -41,6 +41,8 @@ const SHAPES: Record<Method, Record<string, Check>> = {
   'history.open': { key: text, ...size },
   'copy.keep': { ...chat, mark: optional((v) => typeof v === 'boolean') },
   'copy.discard': chat,
+  'tools.permit': { ...chat, group: text, answer: (v) => v === 'ask' || v === 'allow' || v === 'never' },
+  'tools.switch': { group: text, on: (v) => typeof v === 'boolean' },
 }
 
 export function checkRequest(method: unknown, params: unknown): Record<string, unknown> | null {

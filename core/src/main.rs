@@ -12,6 +12,7 @@ mod rules;
 mod shell;
 mod store;
 mod term;
+mod tools;
 
 use std::io;
 use std::path::PathBuf;
@@ -97,6 +98,10 @@ fn main() -> ExitCode {
         Some("--place") => {
             let name = words.next().unwrap_or_default();
             agent::place(&name, &words.collect::<Vec<_>>());
+            return ExitCode::SUCCESS;
+        }
+        Some("--tools") => {
+            tools::serve();
             return ExitCode::SUCCESS;
         }
         _ => {}

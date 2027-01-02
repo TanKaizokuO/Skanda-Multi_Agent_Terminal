@@ -2,9 +2,10 @@
 
 use crate::copy::Copy;
 use crate::rules::Join;
+use crate::tools::Permit;
 use rusqlite::{Connection, OptionalExtension, Result, params};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 /// What else is known of a chat. Kept as JSON, so that it can grow.
@@ -22,6 +23,8 @@ pub struct More {
     pub place: u32,
     /// The separate copy its agent works in.
     pub copy: Option<Copy>,
+    /// What the user answered about each group of tools, by its id.
+    pub tools: BTreeMap<String, Permit>,
 }
 
 /// An open chat, or a closed one in the history.
@@ -117,6 +120,25 @@ impl Store {
         self.db.execute(
             "INSERT OR REPLACE INTO settings VALUES ('main_folder', ?1)",
             [path],
+        )?;
+        Ok(())
+    }
+
+    /// The switch of a group of tools, once the user has touched it.
+    pub fn tools_on(&self, group: &str) -> Result<Option<bool>> {
+        self.db
+            .query_row(
+                "SELECT value = 'on' FROM settings WHERE name = 'tools.' || ?1",
+                [group],
+                |r| r.get(0),
+            )
+            .optional()
+    }
+
+    pub fn set_tools_on(&self, group: &str, on: bool) -> Result<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO settings VALUES ('tools.' || ?1, ?2)",
+            [group, if on { "on" } else { "off" }],
         )?;
         Ok(())
     }

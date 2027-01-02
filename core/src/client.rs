@@ -51,6 +51,8 @@ enum Next {
 pub struct Client {
     pub id: u64,
     pub greeted: AtomicBool,
+    /// It wants only answers, no events.
+    pub quiet: AtomicBool,
     queue: Mutex<Queue>,
     changed: Condvar,
     close: Box<dyn Fn() + Send + Sync>,
@@ -61,6 +63,7 @@ impl Client {
         Self {
             id,
             greeted: AtomicBool::new(false),
+            quiet: AtomicBool::new(false),
             queue: Mutex::default(),
             changed: Condvar::new(),
             close,

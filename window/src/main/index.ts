@@ -27,6 +27,7 @@ import { agentAtWork, notice } from './attention'
 import { CoreError, CoreLink } from './core'
 import { editors, openFolder } from './editors'
 import { getPrefs, isTheme, lastBounds, loadPrefs, savePrefs } from './prefs'
+import { carriers, carryOut } from './tools'
 import { checkRequest } from './validate'
 
 /** Output sent to the page and not yet drawn, above which the core is held back. */
@@ -45,7 +46,7 @@ protocol.registerSchemesAsPrivileged([
 
 /** What tests read instead of the desktop: nothing is shown or opened while testing. */
 const recorded = { notifications: [] as { title: string; body: string }[], links: [] as string[], folders: [] as unknown[] }
-if (testing) Object.assign(globalThis, { recorded })
+if (testing) Object.assign(globalThis, { recorded, carriers })
 
 let window: BrowserWindow | null = null
 let port: MessagePortMain | null = null
@@ -85,8 +86,10 @@ function makeLink(): CoreLink {
     },
     onEvent: coreEvent,
     onStatus(status: Connection) {
-      if (status.state === 'connected') void readChats()
-      else chats.clear()
+      if (status.state === 'connected') {
+        void readChats()
+        if (port) offerTools(true)
+      } else chats.clear()
       send({ event: 'app.connection', data: status })
     },
   })
@@ -101,7 +104,16 @@ async function readChats(): Promise<void> {
   }
 }
 
+/** Tells the core that there is a page that can ask the user about tools, or none any more. An older core does not know this. */
+function offerTools(on: boolean): void {
+  link.request('tools.offer', { groups: on ? Object.keys(carriers) : null }).catch(() => {})
+}
+
 function coreEvent(event: CoreEvent): void {
+  if (event.event === 'tool.call') {
+    void carryOut(event.data).then((answer) => link.request('tool.answer', answer)).catch(() => {})
+    return
+  }
   if (event.event === 'chat.updated') {
     const { chat } = event.data
     const text = notice(chats.get(chat.id), chat)
@@ -168,6 +180,7 @@ function invoke(channel: string, handle: (...args: unknown[]) => unknown): void 
 function registerIpc(): void {
   invoke('ready', () => {
     openPort(window!)
+    offerTools(true)
     const { theme, notifications } = getPrefs()
     return { connection: link.status, theme, notifications, maximized: window!.isMaximized(), editors: testing ? [{ id: 'code', name: 'VS Code' }] : editors() }
   })
@@ -273,7 +286,9 @@ function createWindow(): void {
     event.preventDefault()
     send({ event: 'app.confirmClose', data: {} })
   })
+  win.webContents.on('render-process-gone', () => offerTools(false))
   win.on('closed', () => {
+    offerTools(false)
     window = null
     port?.close()
     port = null

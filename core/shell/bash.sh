@@ -45,15 +45,20 @@ _ta_preexec() {
   _ta_send C "$line"
 }
 
-# Coding agents: Claude Code is asked to report what it does, and a second
-# agent in a repository starts in a copy of it.
+# Coding agents: Claude Code is asked to report what it does and gets the
+# tools of this app, and a second agent in a repository starts in a copy of it.
 _ta_agent() {
-  local name=$1 dir arg own=
+  local name=$1 dir arg own= strict=
   shift
   dir=$("$SKANDA_CORE" --place "$name" "$@" 2>/dev/null)
   for arg in "$@"; do
-    case $arg in --settings | --settings=*) own=1 ;; esac
+    case $arg in
+      --settings | --settings=*) own=1 ;;
+      --strict-mcp-config) strict=1 ;;
+    esac
   done
+  # With a space instead of the =, it would take the words after it as well.
+  if [[ $name == claude && -z $strict ]]; then set -- "--mcp-config=$SKANDA_TOOLS" "$@"; fi
   if [[ $name == claude && -z $own ]]; then set -- --settings "$SKANDA_HOOKS" "$@"; fi
   if [[ -n $dir ]]; then
     (CDPATH= builtin cd -- "$dir" >/dev/null && command "$name" "$@")

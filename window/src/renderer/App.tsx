@@ -5,6 +5,7 @@ import { Find } from './components/Find'
 import { Overlays } from './components/Overlays'
 import { Sidebar } from './components/Sidebar'
 import { TitleBar } from './components/TitleBar'
+import { Question } from './components/Tools'
 import { TopLine } from './components/TopLine'
 import { mac } from './keys'
 import { useView } from './store'
@@ -39,6 +40,7 @@ function Main() {
     <main id="main" className={hidden ? 'wide' : ''}>
       {ready && (chat || hidden) && <TopLine />}
       <Find />
+      <Question />
       <div id="terms" ref={host} hidden={!chat} />
       {chosen && !chat && connected && <NoChats />}
       {!connected && <div className="waiting">{ready ? 'Reconnecting…' : ''}</div>}
