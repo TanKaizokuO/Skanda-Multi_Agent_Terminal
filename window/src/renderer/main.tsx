@@ -29,7 +29,8 @@ if (window.app.testing) {
   window.__test = {
     view: get,
     report: () => terminals.report(),
-    terminal: () => terminals.active,
+    terminal: (chat?: number) => (chat === undefined ? terminals.active : terminals.terminal(chat)),
+    pictures: (chat: number) => terminals.pictures(chat),
     screen: (chat?: number) => {
       const term = chat === undefined ? terminals.active : terminals.terminal(chat)
       if (!term) return ''

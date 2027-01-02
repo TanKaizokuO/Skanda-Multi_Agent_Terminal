@@ -4,6 +4,7 @@
  * here passes through React.
  */
 import { FitAddon } from '@xterm/addon-fit'
+import type { ImageAddon } from '@xterm/addon-image'
 import { SearchAddon, type ISearchOptions } from '@xterm/addon-search'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebLinksAddon } from '@xterm/addon-web-links'
@@ -11,6 +12,7 @@ import { WebglAddon } from '@xterm/addon-webgl'
 import { Terminal } from '@xterm/xterm'
 import type { FromCore, ToCore } from '../shared/bridge'
 import type { Method, Requests } from '../shared/protocol'
+import { addImages } from './images'
 import { WHOLE, type Box } from './layout'
 import { copiedText } from './paste'
 import { DARK, FONT, FONT_SIZE, LIGHT, LINE_HEIGHT } from './theme'
@@ -33,6 +35,7 @@ type Entry = {
   term: Terminal
   fit: FitAddon
   search: SearchAddon
+  images: ImageAddon
   element: HTMLDivElement
   webgl: WebglAddon | null
   /** The size the core was last told. */
@@ -242,6 +245,8 @@ export class Terminals {
     entry.attached = false
     entry.told = null
     entry.term.reset()
+    // The terminal's own reset does not reach the pictures. The replay's does, but is not here yet.
+    entry.images.reset()
     return entry
   }
 
@@ -286,6 +291,7 @@ export class Terminals {
     })
     term.open(element)
     quietScrollbar(term)
+    const images = addImages(term)
     // Ctrl+Backspace would arrive as Ctrl+H and delete one letter. As Ctrl+W it deletes the word,
     // in shells and in agents.
     // Shift+Enter would arrive as Enter and send the message. As Ctrl+J it starts a new line in
@@ -299,7 +305,7 @@ export class Terminals {
       if (event.type === 'keydown') term.input(sent)
       return false
     })
-    const entry: Entry = { chat, term, fit, search, element, webgl: null, told: null, attached: false, owed: 0, queue: [] }
+    const entry: Entry = { chat, term, fit, search, images, element, webgl: null, told: null, attached: false, owed: 0, queue: [] }
     try {
       const webgl = new WebglAddon()
       // A lost graphics context leaves xterm's own slower renderer in its place.
@@ -479,6 +485,11 @@ export class Terminals {
 
   focus(): void {
     if (!this.elsewhere?.()) this.current?.term.focus()
+  }
+
+  /** For tests: the memory of the pictures of a terminal, in MB. */
+  pictures(chat: number): number {
+    return this.pool.find((e) => e.chat === chat)?.images.storageUsage ?? 0
   }
 
   /** For tests, which read other panes too. */

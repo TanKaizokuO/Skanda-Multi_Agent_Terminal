@@ -49,6 +49,7 @@ Use "folder", "chat", "separate copy", "Orchestrator" (the agent that splits a t
     - Codex reports no limit, so nothing is offered for it. How much of a limit is left, other agents, and whether an account is signed in are not part of the app.
     - Removing an account asks first, and only takes it off the list: its folder stays, and the app says where. Chats that have used it keep it.
     - Some providers limit the use of several accounts. Settings says that this is the responsibility of the user.
+20. Pictures: a program can show them in the terminal with Sixel or the iTerm2 protocol (PNG, JPEG, GIF; not the Kitty protocol). Any program may, so there are limits: 4 MB of data (3 MB for a PNG, JPEG or GIF file) and 8 million dots for one picture, and 32 MB of pictures for one terminal, where the oldest then make room and a pattern marks their place. A picture over a limit is left out and the text goes on. Many large ones are taken in one after another, so that the window stays usable. A picture comes back with its chat as long as the whole of it is in the output that is kept (4 MB); never is part of one printed as text. Old output asks the terminal nothing. The page's policy allows WebAssembly for this (`'wasm-unsafe-eval'`), and still no `eval`.
 
 ## Architecture
 - `core/` Rust background program. Owns shells, folders, history, search, separate copies and every rule above.
