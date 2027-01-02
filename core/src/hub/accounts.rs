@@ -1,7 +1,8 @@
 //! Accounts of the user with Claude Code and Codex. An account is a folder of
 //! its own in which that program keeps its sign-in, its settings and its
 //! conversations. All that is done here is to name the folder when the program
-//! starts: nothing in it is ever opened, and nothing of it is ever deleted.
+//! starts: nothing of it is ever deleted, and nothing in it is opened but the
+//! conversation of a chat that is shown as a talk, which is only read.
 
 use super::{Error, Hub, State, chat_id, flag, no_chat, now, text, title};
 use crate::agent::{self, Status};
@@ -258,6 +259,9 @@ impl State {
         if !chat.integrated {
             return Err(no_integration());
         }
+        if chat.changes_view() {
+            return Err(Error::new("busy", "this chat is about to go on"));
+        }
         let mut more = chat.record.more.clone();
         more.accounts.insert("claude".into(), account.to_owned());
         let line = resume(&more).ok_or_else(|| {
@@ -268,10 +272,10 @@ impl State {
         chat.limited = false;
         let mut ended = true;
         if chat.agent.is_none() {
-            self.typed(id, format!("{line}\r").into_bytes());
+            self.go_on(id, line);
         } else {
             chat.first = Some(line);
-            ended = chat.pty.end_front();
+            ended = chat.pty.end_front(false);
         }
         self.save(id);
         Ok(ended)

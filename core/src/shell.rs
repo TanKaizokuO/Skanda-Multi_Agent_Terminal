@@ -104,6 +104,11 @@ pub fn reports_prompts() -> bool {
     !matches!(kind(&os::user_shell()), Kind::Cmd | Kind::Other)
 }
 
+/// Can a program be started there with named pipes in place of the terminal?
+pub fn takes_pipes() -> bool {
+    cfg!(unix) && matches!(kind(&os::user_shell()), Kind::Zsh | Kind::Bash | Kind::Fish)
+}
+
 /// Runs the integration after the user's profile. Read as text, so that the
 /// execution policy for script files does not apply to it.
 const POWERSHELL: &str =
@@ -391,13 +396,14 @@ impl Pty {
     }
 
     /// Hangs up the program in front of the shell, which then shows its prompt
-    /// again. `false` where that is not possible.
-    pub fn end_front(&self) -> bool {
+    /// again. `false` where that is not possible. With `force` it is killed.
+    #[cfg_attr(windows, expect(unused_variables))]
+    pub fn end_front(&self, force: bool) -> bool {
         #[cfg(unix)]
         if self.busy()
             && let Some(front) = self.master.process_group_leader()
         {
-            os::signal_group(front, false);
+            os::signal_group(front, force);
             return true;
         }
         false

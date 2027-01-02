@@ -34,6 +34,8 @@ pub struct More {
     pub accounts: BTreeMap<String, String>,
     /// Where Claude Code keeps the conversation.
     pub transcript: Option<String>,
+    /// It is shown as a talk and not as a terminal.
+    pub talk: bool,
 }
 
 /// An open chat, or a closed one in the history.

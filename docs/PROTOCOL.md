@@ -22,7 +22,8 @@ type Chat = { id: number; order: number /* place in the list; the id until moved
   load: number | null /* percent of the whole processor, while heavy and steady */; createdAt: number; lastUsedAt: number;
   orchestrator: boolean; parent: string | null /* for a worker, the `key` of its Orchestrator, which may be closed */
   accounts: Record<string, string> /* agent to account at its next start here; without an entry, the one for new chats */
-  account: string | null /* the one its agent was started with */; limited: boolean /* a limit has stopped its agent */ }
+  account: string | null /* the one its agent was started with */; limited: boolean /* a limit has stopped its agent */;
+  view: 'terminal' | 'talk' /* see Talks */ }
 type Account = { id: string; agent: 'claude' | 'codex'; name: string; folder: string }
 type Accounts = { list: Account[]; chosen: { claude: string; codex: string } /* for new chats */; switch: boolean }
 type HistoryItem = { key: string; title: string; folder: string; agent: string | null; closedAt: number; outside: boolean }
@@ -98,6 +99,13 @@ Paths are absolute. Times are Unix milliseconds. An account is named by its `id`
 | `account.switch` | `{on}` | ; whether a chat changes its account by itself after a limit |
 | `account.open` | `{id, cols, rows}` | `Chat`; a new one in the main folder that starts the agent with this account, to sign in |
 | `chat.setAccount` | `{chat, agent, account, resume?}` | `{chat: Chat, ended: boolean}`; see Accounts |
+| `chat.setView` | `{chat, view}` | `Chat`; goes on with the same conversation in the other view, see Talks |
+| `talk.attach` | `{chat}` | `TalkState & TalkPart`: the last items. From then on this window gets the events of the talk |
+| `talk.detach` | `{chat}` | |
+| `talk.older` | `{chat, before}` | `TalkPart`: the items before the one with this `n` |
+| `talk.send` | `{chat, text}` | ; a message of the user, at most 256 KiB |
+| `talk.answer` | `{chat, request, allow, words?, answers?}` | ; the user's answer to one request |
+| `talk.interrupt` | `{chat}` | ; stops the turn, and the talk stays open |
 | `core.shutdown` | `{force}` | refuses with `busy` when agents work and `force` is false. Used chats stay open for the next start |
 
 ## Files
@@ -149,11 +157,49 @@ The shell integration starts Claude Code with `--settings <data folder>/shell/cl
 `history.open` of a chat with an `agent` types the command that brings its conversation back. At its start the core opens every used chat of the last run again, and does the same for agents that were running.
 
 ### Accounts
-`core --place` prints the folder to run in on the first line, and `VARIABLE=folder` on the second when the chat has an account. The shell integration sets that variable for the agent alone. A core that does not know `agent.account` gives no second line, and the agent starts as ever. The core opens nothing in the folder of an account.
+`core --place` prints the folder to run in on the first line, and `VARIABLE=folder` on the second when the chat has an account. The shell integration sets that variable for the agent alone. A core that does not know `agent.account` gives no second line, and the agent starts as ever. The core opens nothing in the folder of an account, except that it reads the conversation of a chat that is shown as a talk.
 
 `transcript` is where Claude Code keeps the conversation, which also tells the account it is in. `limit` comes with the event `StopFailure` and its error `rate_limit`: `certain` when the message begins as Claude Code words a limit of the user ("You've hit your …"), `possible` for the rest, and missing when it says that it is not the user's limit. Both set `limited`, which the next message clears. Only `certain` changes an account by itself, 1 s later, and never while the user has typed something.
 
 `chat.setAccount` counts from the next start. With `resume`, Claude Code only, it ends the agent and types `claude --resume <transcript> --fork-session` once the prompt is back: a conversation that goes on in the new account and leaves the old one's as it was. `ended` is false on Windows, where the user has to leave the agent; the rest is the same. Errors: `busy` while it works, `no_agent` for another agent, `no_conversation` before the first message, `refused` in a shell without the integration.
+
+### Talks
+A chat with Claude Code can be shown as a talk in place of its terminal: `view` is `talk`. A chat from a core without `view` is a `terminal`, and a core from before these methods answers `unknown_method`; the window then offers no talk.
+
+```ts
+type TalkState = { state: 'starting' | 'open' | 'ended'; why: string | null /* for the user, when it has ended */ }
+type TalkPart = { items: TalkItem[] /* oldest first */; more: boolean /* ask `talk.older` */; shortened: boolean /* the beginning is not held any more */ }
+type TalkItem = { n: number /* grows, and stays the same for an item */; kind: 'user' | 'text' | 'thinking' | 'tool' | 'ask' | 'note'; text: string;
+  cut?: true /* something in it was too long */; open?: true /* more text is to come */; again?: number /* how often the same note came again */;
+  state?: 'running' | 'done' | 'failed' | 'stopped' /* tool */ | 'waiting' | 'allowed' | 'refused' | 'withdrawn' /* ask */;
+  tool?: string; about?: string /* one line */; input?: string /* JSON with line breaks */; result?: string; call?: string /* the same for a tool and the request about it */;
+  request?: string; questions?: { question: string; header: string | null; options: { label: string; description: string | null }[]; many: boolean }[];
+  answers?: Record<string, string | string[]>; helper?: true /* a helper of the agent asks */ }
+```
+A field that is not listed for an item is left out. `text` holds what the user or the agent said (Markdown), for a `note` a line of Skanda, and for an `ask` the words that went with the answer. All of it comes from a program: it is data, can hold anything, and must never be shown as HTML.
+
+**How it runs.** The core types a fixed line at the prompt of the chat's own shell, as it does to bring a conversation back: `claude --resume <id> --print --input-format stream-json --output-format stream-json --include-partial-messages --verbose --permission-prompt-tool stdio`, with two named pipes as its input and output. They are in `<data folder>/talks`, which only the user can open, and go when the agent does. So the account, the separate copy, the hooks and the tools are those of any start, and the line holds nothing the user wrote. What goes wrong at the start stands in the terminal, which can still be attached; input to it is dropped while there is a talk.
+
+**Change of view.** `chat.setView` ends Claude Code and starts it in the other view once the prompt is back, so the two never run at the same time. An agent that stays is hung up after 3 s and killed 7 s later. The `Chat` of the answer has the new `view` already, and a talk is `starting` until it is `open`. With `view: "talk"` a talk that has ended is continued. Errors, with nothing changed: `busy` (it works, or something else is still running or about to start), `asks`, `draft` (something typed in the terminal was not sent), `no_conversation` (before the first message), `no_agent` (another agent), `refused` (Windows, PowerShell or a shell without the integration, and the Orchestrator and its workers).
+
+**Messages.** The core keeps the last 4,000 items and at most 16 MiB of them, in memory only. Of one text it keeps 64 KiB, of a tool's input 8 KiB, of its result 16 KiB, of the input in a request 256 KiB. An answer holds at most 200 items and about 1 MiB. Earlier messages come from the last 16 MiB of Claude Code's own file, `transcript`, which is only read; its form is not documented, so what is not known in it is left out. What helpers of the agent say is not passed on, only the tool that started them. Anything else of an unknown kind becomes a `note` with that kind. Lines over 16 MiB and lines that are not JSON are skipped. Message text never gets into the database, the log or an error.
+
+**Events**, only to a window that has sent `talk.attach`:
+
+| event | data | |
+|---|---|---|
+| `talk.item` | `{chat, item}` | a new item, or a changed one in full: same `n` |
+| `talk.text` | `{chat, n, text}` | goes to the end of the text of item `n`; at most every 50 ms |
+| `talk.state` | `{chat, state, why}` | |
+| `talk.reset` | `{chat, state, why, items, more, shortened}` | takes the place of all the window has of this talk. Sent when earlier messages have been read, and to a window that was too slow, whose queue is dropped like that of terminal output |
+
+Events about one that `talk.older` has not given yet can come, and the window leaves them out. `talk.detach` or the end of the connection stops them; the agent goes on.
+
+**Requests.** An `ask` with `state: "waiting"` is a tool that Claude Code will not use before `talk.answer` names its `request`. `allow: true` passes the input on unchanged. `allow: false` refuses, with `words` for the agent if the user gave some. With `questions` the answer is `allow: true` and `answers`, by the text of the question: a label or free text, or a list where `many`; or `words` in place of them. The first answer counts: any other, also of another window, is `answered`, and an unknown one `not_found`. When `cut` is set on an `ask`, the user does not see all that would be allowed, and the window has to say so. Requests are refused when the turn is stopped or the talk ends. `withdrawn` means that Claude Code does not ask any more. There is no "always allow".
+
+Other errors: `no_talk` in a chat with another view, `ended`, `busy` while it is starting or takes nothing in, `idle` for `talk.interrupt` when it does not work, `invalid_params`.
+
+`status` follows the talk: `working` from a message to the end of the turn, `needs_you` while a request waits and after a turn that failed, `finished`, and `idle` after `chat.seen` or a stopped turn. While a talk is `ended` the chat is `shell`. `quick.run` and `pull.send` send the text as a message; for an entry that is not to `run`, `quick.run` is refused with `talk`, and the window puts the text into its own field. `chat.setAccount` with `resume`, `history.open` and a restart bring a talk back as a talk.
 
 ### Tools
 `core --tools` is an MCP server over standard input and output. An agent starts it; it passes every call on to the running core, which it finds through `SKANDA_SOCKET` and `SKANDA_CHAT`. No port is opened. Claude Code gets it beside the user's own servers, unless the user gives `--strict-mcp-config`. Without those variables, or without a core, it connects but has no tools.
@@ -208,6 +254,6 @@ News about workers is sent to the Orchestrator as a message, when its agent rest
 A core older than this has no group `orchestrator` in `tools`, and the window then shows no entry for it.
 
 ## Events
-`chat.updated {chat: Chat}`, `chat.removed {chat: id}`, `pinned.updated {pinned}`, `joined.updated {joined}`, `awake.updated {awake}`, `history.changed {}`, `quick.updated {quick: Quick[]}`, `quick.held {chat: id, text}` (the window asks before it pastes), `tools.updated {tools: Tools}`, `control.acted {chat: id}` (an agent did something on the desktop; what is only in `control.actions`), `accounts.updated {accounts: Accounts}`, `account.switched {chat: id, account}` (a chat has changed its account by itself after a limit). `tool.call` goes only to the window that has to carry it out.
+`chat.updated {chat: Chat}`, `chat.removed {chat: id}`, `pinned.updated {pinned}`, `joined.updated {joined}`, `awake.updated {awake}`, `history.changed {}`, `quick.updated {quick: Quick[]}`, `quick.held {chat: id, text}` (the window asks before it pastes), `tools.updated {tools: Tools}`, `control.acted {chat: id}` (an agent did something on the desktop; what is only in `control.actions`), `accounts.updated {accounts: Accounts}`, `account.switched {chat: id, account}` (a chat has changed its account by itself after a limit). `tool.call` goes only to the window that has to carry it out. For the four of a talk see Talks.
 
 Several windows may connect. Events go to all; output goes only to attached ones. A slow window must never block a shell or another window.

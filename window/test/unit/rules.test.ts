@@ -82,6 +82,30 @@ describe('an Orchestrator and its workers', () => {
   })
 })
 
+describe('a talk', () => {
+  it('is asked for only in the ways the core knows', () => {
+    expect(checkRequest('chat.setView', { chat: 1, view: 'talk', more: 1 })).toEqual({ chat: 1, view: 'talk' })
+    expect(checkRequest('chat.setView', { chat: 1, view: 'chat' })).toBeNull()
+    expect(checkRequest('talk.attach', { chat: -1 })).toBeNull()
+    expect(checkRequest('talk.older', { chat: 1, before: 1.5 })).toBeNull()
+    expect(checkRequest('talk.interrupt', { chat: 1 })).toEqual({ chat: 1 })
+  })
+  it('takes any text of the user, up to a size', () => {
+    const text = 'a\n\x1b[31m\0é'
+    expect(checkRequest('talk.send', { chat: 1, text })).toEqual({ chat: 1, text })
+    expect(checkRequest('talk.send', { chat: 1, text: ' \n' })).toBeNull()
+    expect(checkRequest('talk.send', { chat: 1, text: 'é'.repeat(140_000) })).toBeNull()
+  })
+  it('gives an answer that names its request', () => {
+    const answer = { chat: 1, request: 'r1', allow: true, answers: { 'Which?': ['a', 'b'], 'And?': 'c' } }
+    expect(checkRequest('talk.answer', answer)).toEqual(answer)
+    expect(checkRequest('talk.answer', { ...answer, allow: 'yes' })).toBeNull()
+    expect(checkRequest('talk.answer', { chat: 1, allow: true })).toBeNull()
+    expect(checkRequest('talk.answer', { ...answer, answers: { 'Which?': 1 } })).toBeNull()
+    expect(checkRequest('talk.answer', { ...answer, answers: ['a'] })).toBeNull()
+  })
+})
+
 describe('folders put together', () => {
   const chats = [
     chat(1, '/h/p/a', { title: 'Claude' }), chat(2, '/h/p/b', { title: 'Claude' }),
