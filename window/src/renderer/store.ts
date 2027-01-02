@@ -39,13 +39,15 @@ export type View = {
   /** Letters the user has changed. */
   keys: Partial<Record<ActionId, string>>
   notifications: boolean
+  /** Programs in a terminal may put text on the clipboard. */
+  programsCopy: boolean
   editors: Editor[]
   /** `asked` counts how often it was opened. */
   find: { query: string; at: number; count: number; asked: number } | null
 }
 
 /** Remembered for the next start. */
-const KEPT = ['sidebarWidth', 'sidebarHidden', 'folded', 'fontSize', 'keys'] as const
+const KEPT = ['sidebarWidth', 'sidebarHidden', 'folded', 'fontSize', 'keys', 'programsCopy'] as const
 const saved = readPrefs()
 
 let view: View = {
@@ -70,6 +72,7 @@ let view: View = {
   fontSize: saved.fontSize ?? FONT_SIZE,
   keys: saved.keys ?? {},
   notifications: true,
+  programsCopy: saved.programsCopy ?? true,
   editors: [],
   find: null,
 }

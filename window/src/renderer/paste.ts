@@ -18,3 +18,18 @@ export function quotePath(path: string, platform: NodeJS.Platform): string | nul
   // Single quotes keep those as they are in PowerShell. cmd does not know them, so what it would act on is refused.
   return /[&|<>^]/.test(path) ? null : `'${path.replace(/['\u2018-\u201b]/g, '$&$&')}'`
 }
+
+/**
+ * The text a program asks to have on the clipboard, from what follows `52;` in OSC 52: `c;<base64>`, or
+ * `;<base64>` as tmux writes it. Null for anything else: a question, another selection, or more than 1 MiB.
+ */
+export function copiedText(data: string): string | null {
+  const [, to, encoded] = /^([^;]*);([A-Za-z0-9+/=]+)$/.exec(data) ?? []
+  if (encoded === undefined || (to && !to.includes('c'))) return null
+  try {
+    const bytes = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))
+    return bytes.length > 1 << 20 ? null : new TextDecoder().decode(bytes)
+  } catch {
+    return null
+  }
+}

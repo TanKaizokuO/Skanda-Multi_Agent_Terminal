@@ -168,6 +168,31 @@ test('a full-screen program: vim', { skip: skip || (!existsSync('/usr/bin/vim') 
   assert.equal(readFileSync(join(sb.main, 'Nakama/edit.txt'), 'utf8'), 'typed into vim\n')
 })
 
+const clipboard = () => app.evaluate(({ clipboard }) => clipboard.readText())
+const ownClipboard = () => app.evaluate(({ clipboard }) => clipboard.writeText('mine'))
+
+test('a program in the shell copies with OSC 52', { skip }, async () => {
+  await ownClipboard()
+  await run("printf '\\e]52;c;aGk=\\a'")
+  await waitFor(async () => (await clipboard()) === 'hi', 'the copy')
+})
+
+test('old output does not copy again when its chat is first shown', { skip }, async () => {
+  const here = await page.evaluate(() => window.__test.view().current)
+  await ownClipboard()
+  // A chat made and used by another window, so this one has never shown it.
+  const core = await coreClient(sb.socket)
+  const chat = await core.request('chat.create', { folder: join(sb.main, 'Nakama'), cols: 80, rows: 24 })
+  core.input(chat.id, "printf '\\e]52;c;b2xk\\a'; echo printed-$((1+1)); touch printed\n")
+  await waitFor(() => existsSync(join(sb.main, 'Nakama/printed')), 'the old output')
+  core.close()
+  await page.locator(`#topline .tab[data-chat="${chat.id}"] .open`).click()
+  await onScreen(page, 'printed-2\n')
+  assert.equal(await clipboard(), 'mine')
+  await run('exit')
+  await page.waitForFunction((id) => window.__test.view().current === id, here)
+})
+
 test('closing and reopening the window leaves the shell alive', { skip }, async () => {
   await run('clear; KEPT=still-$((40+2))')
   await run('echo before-close')

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { chooseMainFolder, closeOverlays, setFontSize, setNotifications, setTheme } from '../actions'
+import { chooseMainFolder, closeOverlays, setFontSize, setNotifications, setProgramsCopy, setTheme } from '../actions'
 import { ACTIONS, FIXED, keyLabel, mac, setKey, type Action } from '../keys'
 import { tilde } from '../paths'
 import { useView } from '../store'
@@ -18,6 +18,7 @@ export function Settings() {
   const theme = useView((v) => v.theme)
   const size = useView((v) => v.fontSize)
   const notifications = useView((v) => v.notifications)
+  const programsCopy = useView((v) => v.programsCopy)
   return (
     <Scrim label="Settings" className="settings">
       <header>
@@ -66,6 +67,13 @@ export function Settings() {
             <small>When an agent finishes or needs you, and Skanda is not in front</small>
           </span>
           <button type="button" role="switch" className="switch" aria-label="Notifications" aria-checked={notifications} onClick={() => setNotifications(!notifications)} />
+        </div>
+        <div className="set">
+          <span>
+            Copying by programs
+            <small>Programs in a terminal may put text on the clipboard. They can never read it.</small>
+          </span>
+          <button type="button" role="switch" className="switch" aria-label="Copying by programs" aria-checked={programsCopy} onClick={() => setProgramsCopy(!programsCopy)} />
         </div>
         <h3>Keys</h3>
         {ACTIONS.map((action) => (
