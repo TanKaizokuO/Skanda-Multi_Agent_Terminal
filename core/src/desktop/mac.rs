@@ -588,10 +588,11 @@ mod tests {
 
     #[test]
     fn a_picture_keeps_its_colours_and_its_top() {
-        // Blue, green, red: red and green above, blue and white below.
+        // Blue, green, red: red and green above, blue and white below. macOS
+        // draws nothing where the fourth is 0, though it says it skips it.
         let mut dots = [
-            0u8, 0, 255, 0, 0, 255, 0, 0, //
-            255, 0, 0, 0, 255, 255, 255, 0,
+            0u8, 0, 255, 255, 0, 255, 0, 255, //
+            255, 0, 0, 255, 255, 255, 255, 255,
         ];
         // SAFETY: a constant, and room for 2 rows of 8 bytes that outlives both.
         let image = unsafe {

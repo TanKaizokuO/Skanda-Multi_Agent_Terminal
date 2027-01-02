@@ -1,0 +1,63 @@
+name: Try
+on:
+  push:
+    branches: [try-mac-desktop]
+permissions:
+  contents: read
+concurrency:
+  group: try-mac-desktop
+  cancel-in-progress: true
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      RUSTUP_TOOLCHAIN: "1.96.0"
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.96.0 --profile minimal
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            core/target
+          key: try-${{ runner.os }}-${{ runner.arch }}-1.96.0-${{ github.sha }}
+          restore-keys: |
+            try-${{ runner.os }}-${{ runner.arch }}-1.96.0-
+            core-${{ runner.os }}-${{ runner.arch }}-1.96.0-
+      - run: cargo build --locked --example mac_window && cargo test --locked --no-run --bin core --test desktop
+      - if: github.run_number == 1 && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            core/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - if: always()
+        run: |
+          perl -pi -e 's|let \(signalled, code\)|eprintln!("EXIT {status:?}");\n$&|' src/shell.rs
+          git diff src/shell.rs
+          cargo test --locked --no-run --test desktop
+          cargo test -q --locked --test desktop -- --ignored --nocapture stress_cold 2>&1 | cut -c1-500 | head -120
+          cargo test -q --locked --test desktop -- --ignored --nocapture stress_busy 2>&1 | cut -c1-500 | tail -60
+          sleep 5; ls -la ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports || true
+          for f in $(ls -t ~/Library/Logs/DiagnosticReports/core*.ips | head -3); do echo "REPORT $f"; python3 - "$f" <<'P' || true
+          import json,sys
+          t=open(sys.argv[1]).read().split("\n",1)[1]; d=json.loads(t)
+          print(d.get("exception"),d.get("termination"),d.get("asi"))
+          im=d["usedImages"]; th=[x for x in d["threads"] if x.get("triggered")][0]
+          for fr in th["frames"][:25]: print("  ",im[fr["imageIndex"]].get("name"),fr.get("symbol"))
+          P
+          done

@@ -98,6 +98,17 @@ objc2-screen-capture-kit = { version = "0.3", default-features = false, features
     "objc2-core-graphics",
 ] }
 
+# What the window of the tests needs besides (`examples/mac_window.rs`).
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "NSEvent",
+    "NSSecureTextField",
+    "NSText",
+    "NSTextField",
+    "NSTextView",
+    "block2",
+] }
+
 [target.'cfg(windows)'.dependencies]
 interprocess = "2.4"
 widestring = "1"
