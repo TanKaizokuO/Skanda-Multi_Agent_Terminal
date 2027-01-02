@@ -40,7 +40,8 @@ Any program of the same user can claim to be a chat by setting `SKANDA_CHAT`.
 Asking the user is therefore no defence against the user's own programs.
 
 A tool is added in `src/tools.rs`, and carried out in `src/hub/calls.rs` or by
-the window (`../window/src/main/tools.ts`).
+the window (`../window/src/main/tools.ts`). Those of the Orchestrator are in
+`src/hub/workers.rs`.
 
 ## Test
 

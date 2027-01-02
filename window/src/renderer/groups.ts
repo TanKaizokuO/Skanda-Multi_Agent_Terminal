@@ -28,11 +28,20 @@ export function groups(state: State): Group[] {
   const named = (path: string): Folder => ({ path, label: label(path, listed, state.home) })
   return [...map].map(([path, chats]) => ({
     ...named(path),
-    chats,
+    chats: led(chats),
     pinned: pinned.has(path),
     parts: joined.filter((j) => j.into === path).map((j) => named(j.path)),
   }))
 }
+
+/** The open workers of a chat. */
+export const workersOf = (chats: Chat[], { key }: Chat): Chat[] => chats.filter((c) => c.parent === key)
+
+/** The open Orchestrator that started `chat`, if one did. */
+export const leadOf = (chats: Chat[], chat: Chat): Chat | undefined => (chat.parent ? chats.find((c) => c.key === chat.parent) : undefined)
+
+/** The same chats, each worker below its Orchestrator. */
+const led = (chats: Chat[]): Chat[] => chats.filter((c) => !leadOf(chats, c)).flatMap((c) => [c, ...workersOf(chats, c)])
 
 /** The small text beside a chat: where it is, when that is not the folder it is listed under. */
 export function whereIn(group: Group, { folder, cwd }: Chat, home: string): string | null {

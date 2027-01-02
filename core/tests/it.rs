@@ -2364,3 +2364,350 @@ fn what_has_no_log_is_said_and_nothing_goes_to_a_question() {
     let send = json!({"chat": chat, "text": "one\ntwo"});
     assert_eq!(w.call("pull.send", send), Err("busy".into()));
 }
+
+/// A stand-in that takes messages as Claude Code does, as one paste and Enter.
+/// It prints each message, and does what the lines say: `write <file>`,
+/// `ask <tool>`, `hold` for no end, `say <answer>`.
+#[cfg(unix)]
+fn obeying_claude(dir: &Dir) {
+    fake_claude(dir);
+    let script = r#"#!/bin/sh
+hook=$(sed 's/.*"command":"\([^"]*\)".*/\1/' "$2")
+esc=$(printf '\033')
+report() {
+  printf '{"hook_event_name":"%s","session_id":"11-aa","cwd":"%s","tool_name":"%s","source":"","last_assistant_message":"%s"}' \
+    "$1" "$PWD" "$2" "$3" | sh -c "$hook"
+}
+stty -echo
+printf '\033[?2004h'
+report SessionStart
+echo ready
+text=
+while IFS= read -r line; do
+  [ "$line" = quit ] && exit
+  case $line in
+  "$esc[200~"*) text= ;;
+  esac
+  text="$text${line#"$esc[200~"}
+"
+  case $line in
+  *"$esc[201~") ;;
+  *) continue ;;
+  esac
+  report UserPromptSubmit
+  printf 'got: %s' "$text"
+  answer=
+  held=
+  while read -r what rest; do
+    rest=${rest%"$esc[201~"}
+    case $what in
+    write) echo made >"$rest" ;;
+    say) answer=$rest ;;
+    hold) held=1 ;;
+    ask)
+      report PermissionRequest "$rest"
+      read -r _ </dev/tty
+      report PostToolUse "$rest"
+      ;;
+    esac
+  done <<END
+$text
+END
+  [ "$held" ] || report Stop '' "$answer"
+  echo "answered: $answer"
+done
+"#;
+    std::fs::write(format!("{}/bin/claude", dir.home()), script).unwrap();
+}
+
+/// A repository with one commit.
+#[cfg(unix)]
+fn repository(dir: &Dir) -> String {
+    let folder = dir.folder("app");
+    std::fs::write(format!("{folder}/old.txt"), "old\n").unwrap();
+    git(&folder, &["init", "-q"]);
+    git(&folder, &["add", "."]);
+    git(&folder, &["commit", "-qm", "one"]);
+    folder
+}
+
+#[cfg(unix)]
+struct Lead {
+    chat: u64,
+    key: String,
+    tools: Mcp,
+    asked: u64,
+}
+
+#[cfg(unix)]
+impl Lead {
+    fn start(dir: &Dir, w: &mut Window, folder: &str) -> Self {
+        let mut params = size();
+        params["folder"] = json!(folder);
+        let chat = w.ok("orchestrator.start", params);
+        assert_eq!(chat["orchestrator"], true);
+        let (id, key) = (chat["id"].as_u64().unwrap(), chat["key"].as_str().unwrap());
+        w.attach(id);
+        w.saw(id, "ready");
+        w.field(id, "status", json!("idle"));
+        Self {
+            chat: id,
+            key: key.to_owned(),
+            tools: Mcp::start(dir, key),
+            asked: 0,
+        }
+    }
+
+    /// The result of a tool, or why it was refused.
+    fn uses(&mut self, tool: &str, arguments: Value) -> Result<Value, String> {
+        self.asked += 1;
+        self.tools.call(self.asked, tool, arguments);
+        match self.tools.result(self.asked) {
+            (why, true) => Err(why),
+            (text, false) => Ok(serde_json::from_str(&text).unwrap()),
+        }
+    }
+
+    /// Starts a worker, and gives its chat and its key.
+    fn worker(&mut self, w: &mut Window, task: &str) -> (u64, String) {
+        let started = self
+            .uses("start_worker", json!({"name": "A part", "task": task}))
+            .unwrap();
+        let key = started["worker"].as_str().unwrap().to_owned();
+        let has = |c: &Value| c["key"] == *key;
+        w.until("the chat of the worker", |w| w.chats.values().any(has));
+        let id = *w.chats.iter().find(|(_, c)| has(c)).unwrap().0;
+        assert_eq!(w.chats[&id]["parent"], self.key);
+        (id, key)
+    }
+
+    fn statuses(&mut self) -> Vec<Value> {
+        let list = self.uses("list_workers", json!({})).unwrap();
+        let all = list["workers"].as_array().unwrap().iter();
+        all.map(|w| w["status"].clone()).collect()
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn one_task_ends_as_three_workers_with_changes_of_their_own() {
+    let dir = Dir::new();
+    obeying_claude(&dir);
+    let folder = repository(&dir);
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let mut lead = Lead::start(&dir, &mut w, &folder);
+    let names = ["a.txt", "b.txt", "c.txt"];
+    let workers = names.map(|n| lead.worker(&mut w, &format!("write {n}\nsay made {n}")));
+    for ((id, key), name) in workers.iter().zip(names) {
+        w.field(*id, "copy", json!({"filesChanged": 1, "ready": true}));
+        w.field(*id, "status", json!("finished"));
+        // It stands with its Orchestrator, not in the folder of its copy.
+        assert_eq!(w.chats[id]["folder"], json!(folder));
+        let read = lead.uses("read_worker", json!({"worker": key})).unwrap();
+        assert_eq!(read["report"], format!("made {name}"));
+    }
+    // Nothing is in the folder of the user before they say so, and then one part.
+    let there = |name: &str| std::path::Path::new(&format!("{folder}/{name}")).exists();
+    assert!(!names.iter().any(|name| there(name)));
+    w.ok("copy.keep", json!({"chat": workers[1].0}));
+    assert_eq!(names.map(there), [false, true, false]);
+
+    // Three that have finished are still there: one more, and no fifth.
+    let (fourth, _) = lead.worker(&mut w, "hold");
+    w.field(fourth, "status", json!("working"));
+    let fifth = json!({"name": "Fifth", "task": "hold"});
+    let why = lead.uses("start_worker", fifth.clone()).unwrap_err();
+    assert!(why.contains("You have 4 workers"), "{why}");
+    let stopped = lead.uses("stop_worker", json!({"worker": workers[0].1}));
+    assert_eq!(stopped.unwrap()["changedFilesToKeep"], 1);
+    lead.uses("start_worker", fifth).unwrap();
+}
+
+/// The tools start programs without a question, so no other chat may have them.
+#[cfg(unix)]
+#[test]
+fn only_the_orchestrator_leads_workers() {
+    let dir = Dir::new();
+    obeying_claude(&dir);
+    let folder = repository(&dir);
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    w.ok("tools.offer", json!({"groups": []}));
+    let mut lead = Lead::start(&dir, &mut w, &folder);
+    let (_, worker) = lead.worker(&mut w, "hold");
+    let plain = w.chat(&folder);
+    let plain = key_of(&mut w, plain);
+    let mut other = Lead::start(&dir, &mut w, &folder);
+    for (key, leads) in [(&lead.key, true), (&worker, false), (&plain, false)] {
+        let mut agent = Mcp::start(&dir, key);
+        agent.ask(1, "tools/list", json!({}));
+        let tools = agent.answer(1)["result"]["tools"].to_string();
+        assert_eq!(tools.contains("start_worker"), leads);
+        if !leads {
+            agent.call(2, "start_worker", json!({"name": "x", "task": "x"}));
+            let (why, failed) = agent.result(2);
+            assert!(failed && why.contains("Only the Orchestrator"), "{why}");
+        }
+    }
+    // Nor does one reach the workers of another.
+    assert!(other.statuses().is_empty());
+    let why = other.uses("stop_worker", json!({"worker": worker}));
+    assert!(why.unwrap_err().contains("no such worker"));
+    // Switched off in the settings, there is none to start.
+    w.ok(
+        "tools.switch",
+        json!({"group": "orchestrator", "on": false}),
+    );
+    let mut params = size();
+    params["folder"] = json!(folder);
+    let refused = w.call("orchestrator.start", params);
+    assert_eq!(refused, Err("refused".into()));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_orchestrator_hears_of_its_workers_and_writes_to_them() {
+    let dir = Dir::new();
+    obeying_claude(&dir);
+    let folder = repository(&dir);
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let mut lead = Lead::start(&dir, &mut w, &folder);
+    let (id, key) = lead.worker(&mut w, "ask Bash\nsay first");
+    w.attach(id);
+    w.field(id, "status", json!("needs_you"));
+    let words = json!({"worker": key, "text": "say second"});
+    let why = lead.uses("message_worker", words.clone()).unwrap_err();
+    assert!(why.contains("only the user can give"), "{why}");
+    w.saw(lead.chat, "needs the user.");
+    // The user answers, in the chat of the worker.
+    w.input(id, "1\r");
+    w.saw(id, "answered: first");
+    w.saw(lead.chat, "has finished.");
+
+    lead.uses("message_worker", words).unwrap();
+    w.saw(id, "got: Message of the Orchestrator:");
+    w.saw(id, "answered: second");
+    let read = lead.uses("read_worker", json!({"worker": key})).unwrap();
+    assert_eq!(read["report"], "second");
+}
+
+#[cfg(unix)]
+#[test]
+fn workers_are_stopped_one_by_one_all_at_once_or_with_their_orchestrator() {
+    let dir = Dir::new();
+    obeying_claude(&dir);
+    let folder = repository(&dir);
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let mut lead = Lead::start(&dir, &mut w, &folder);
+    let gone = |w: &mut Window, id: u64| {
+        w.until("the end of a chat", |w| !w.chats.contains_key(&id));
+    };
+    // Without changes its chat goes into the history, with some it waits.
+    let (empty, key) = lead.worker(&mut w, "hold");
+    w.field(empty, "status", json!("working"));
+    lead.uses("stop_worker", json!({"worker": key})).unwrap();
+    gone(&mut w, empty);
+    let (made, _) = lead.worker(&mut w, "write a.txt\nsay done");
+    let (held, _) = lead.worker(&mut w, "write b.txt\nhold");
+    for id in [made, held] {
+        w.attach(id);
+        w.saw(id, "answered: ");
+    }
+    w.ok("workers.stop", json!({"chat": lead.chat}));
+    for id in [made, held] {
+        w.field(id, "status", json!("exited"));
+        w.field(id, "copy", json!({"filesChanged": 1, "ready": true}));
+    }
+    assert_eq!(lead.statuses(), ["ended", "ended"]);
+    w.ok("copy.keep", json!({"chat": held}));
+    assert!(std::path::Path::new(&format!("{folder}/b.txt")).exists());
+
+    // One at work keeps its Orchestrator from a silent end.
+    let (last, _) = lead.worker(&mut w, "hold");
+    let mut close = json!({"chat": lead.chat, "force": false});
+    assert_eq!(w.call("chat.close", close.clone()), Err("busy".into()));
+    (close["force"], close["workers"]) = (json!(true), json!("stop"));
+    w.ok("chat.close", close);
+    gone(&mut w, last);
+    gone(&mut w, lead.chat);
+
+    // Or they go on without it.
+    let mut lead = Lead::start(&dir, &mut w, &folder);
+    let (last, _) = lead.worker(&mut w, "hold");
+    w.field(last, "status", json!("working"));
+    w.ok("chat.close", json!({"chat": lead.chat, "force": true}));
+    gone(&mut w, lead.chat);
+    assert_eq!(w.chats[&last]["status"], "working");
+}
+
+/// Nothing keeps the edits of two agents apart there.
+#[cfg(unix)]
+#[test]
+fn outside_git_one_worker_works_at_a_time() {
+    let dir = Dir::new();
+    obeying_claude(&dir);
+    let folder = dir.folder("notes");
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let mut lead = Lead::start(&dir, &mut w, &folder);
+    let (first, key) = lead.worker(&mut w, "write a.txt\nsay done");
+    w.field(first, "status", json!("finished"));
+    assert!(std::path::Path::new(&format!("{folder}/a.txt")).exists());
+    let next = json!({"name": "Next", "task": "hold"});
+    let why = lead.uses("start_worker", next.clone()).unwrap_err();
+    assert!(why.contains("not in a Git repository"), "{why}");
+    lead.uses("stop_worker", json!({"worker": key})).unwrap();
+    lead.uses("start_worker", next).unwrap();
+
+    // A repository without a commit has nothing to copy.
+    let empty = dir.folder("empty");
+    git(&empty, &["init", "-q"]);
+    let mut lead = Lead::start(&dir, &mut w, &empty);
+    let task = json!({"name": "Any", "task": "hold"});
+    let why = lead.uses("start_worker", task).unwrap_err();
+    assert!(why.contains("at least one commit"), "{why}");
+    assert!(lead.statuses().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn workers_belong_to_their_orchestrator_after_a_restart() {
+    let dir = Dir::new();
+    obeying_claude(&dir);
+    let folder = repository(&dir);
+    let mut core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let mut lead = Lead::start(&dir, &mut w, &folder);
+    w.input(lead.chat, "\u{1b}[200~say hello\u{1b}[201~\r");
+    w.saw(lead.chat, "answered: hello");
+    let (id, key) = lead.worker(&mut w, "write a.txt\nsay done");
+    w.field(id, "copy", json!({"filesChanged": 1, "ready": true}));
+    w.ok("core.shutdown", json!({"force": true}));
+    assert!(core.wait().success());
+
+    let _core = Core::start(&dir, &shell());
+    let mut w = Window::new(&dir);
+    let state = w.ok("state.get", json!({}));
+    let chats = state["chats"].as_array().unwrap();
+    let of = |key: &str| chats.iter().find(|c| c["key"] == key).unwrap();
+    assert_eq!(of(&lead.key)["orchestrator"], true);
+    assert_eq!(of(&key)["parent"], lead.key);
+    lead.tools = Mcp::start(&dir, &lead.key);
+    let list = lead.uses("list_workers", json!({})).unwrap();
+    assert_eq!(list["workers"][0]["worker"], key);
+    // Its conversation is there again, in its copy, and its task is not sent twice.
+    let id = of(&key)["id"].as_u64().unwrap();
+    w.attach(id);
+    w.saw(id, "ready");
+    lead.uses(
+        "message_worker",
+        json!({"worker": key, "text": "write b.txt\nsay more"}),
+    )
+    .unwrap();
+    w.saw(id, "answered: more");
+    w.field(id, "copy", json!({"filesChanged": 2, "ready": true}));
+    assert!(!String::from_utf8_lossy(&w.output[&id]).contains("You are a worker."));
+}

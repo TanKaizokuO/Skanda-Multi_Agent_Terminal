@@ -366,6 +366,19 @@ export function newHere(): Promise<void> {
   return core && chat ? newIn(shownIn(core, chat.folder)) : newChat()
 }
 
+/** Starts an agent that splits a task between workers, in the folder on screen. */
+export async function startOrchestrator(): Promise<void> {
+  const { core } = get()
+  const chat = chatById(get().current)
+  const folder = core && (chat ? shownIn(core, chat.folder) : core.mainFolder)
+  if (!folder) return
+  const lead = await call('orchestrator.start', { folder, ...sizeIn(folder) })
+  if (lead) fold(folder, false)
+  await show(lead)
+}
+
+export const stopWorkers = (chat: number): void => void call('workers.stop', { chat })
+
 export const openFolder = async (path: string): Promise<void> =>
   show(await call('folder.open', { path, ...sizeIn(path) }))
 
@@ -380,10 +393,10 @@ export async function goToFolder(path: string): Promise<void> {
 export const openHistory = async ({ key, folder }: Pick<HistoryItem, 'key' | 'folder'>): Promise<void> =>
   show(await call('history.open', { key, ...sizeIn(folder) }))
 
-/** Asks first when that would stop something. */
-export async function closeChat(id: number | null, force = false): Promise<void> {
+/** Asks first when that would stop something. The workers of an Orchestrator go on, unless they are to stop too. */
+export async function closeChat(id: number | null, force = false, workers?: 'stop'): Promise<void> {
   if (id === null) return
-  const reply = await app.request('chat.close', { chat: id, ...(force ? { force } : {}) })
+  const reply = await app.request('chat.close', { chat: id, ...(force ? { force } : {}), ...(workers ? { workers } : {}) })
   if (reply.ok || reply.code === 'disconnected' || reply.code === 'not_found') return
   if (reply.code === 'busy') set({ dialog: { type: 'stop', chat: id }, menu: null, details: false })
   else toast(sentence(reply.message))

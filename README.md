@@ -141,6 +141,10 @@ Skanda follows your system's dark or light setting. The button at the top right 
   of the chat's folder, its checks and its review. The log of a failed check can go to the agent, after you have read it.
   For this, and for nothing else, Skanda reaches the network, through your `gh`: at most once a minute and once more
   when an agent stops, and not while the window is hidden.
+- **One task, several agents.** The Orchestrator in the sidebar is an agent that splits a big task and gives the parts to
+  up to four workers. You see each worker as a chat under it, answer the ones that ask, and decide what to keep: every
+  worker has a separate copy, and nothing reaches your folder without **Keep changes**. Outside Git there is one worker at
+  a time, in the folder itself. Only Claude Code for now, and every worker uses your plan.
 - **Agents can work with Skanda.** Claude Code gets Skanda's own tools, beside your other MCP servers. For now they list
   your open chats and read the state of one, never what is on its screen. The first use in a chat asks you, and you can
   take your answer back or switch the tools off in Settings. To give them to another agent that knows MCP, add a server

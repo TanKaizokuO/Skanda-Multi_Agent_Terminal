@@ -45,7 +45,8 @@ export function ToolSettings() {
           <div className="set">
             <span>
               {group.name}
-              <small className="long">{group.about} Each chat asks first.</small>
+              <small className="long">{group.about}
+                {group.id !== 'orchestrator' && ' Each chat asks first.'}</small>
             </span>
             <button type="button" role="switch" className="switch" aria-label={group.name} aria-checked={group.on} onClick={() => void switchTools(group.id, !group.on)} />
           </div>

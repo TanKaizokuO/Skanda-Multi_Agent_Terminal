@@ -18,6 +18,10 @@ export type Chat = {
   load?: number | null
   createdAt: number
   lastUsedAt: number
+  /** Started as the Orchestrator. Missing from an older core, as `parent` is. */
+  orchestrator?: boolean
+  /** For a worker, the `key` of the Orchestrator that started it, which may be closed. */
+  parent?: string | null
 }
 
 export type HistoryItem = {
@@ -98,8 +102,11 @@ export type Requests = {
   'chat.resize': [{ chat: number; cols: number; rows: number }, unknown]
   'chat.rename': [{ chat: number; title: string }, Chat]
   'chat.reorder': [{ chats: number[] }, unknown]
-  /** Refused with `busy` while something runs in it, unless forced. */
-  'chat.close': [{ chat: number; force?: boolean }, unknown]
+  /** Refused with `busy` while something runs in it or in its workers, unless forced. Without `workers` they go on. */
+  'chat.close': [{ chat: number; force?: boolean; workers?: 'stop' }, unknown]
+  /** Only for a core that has the tool group `orchestrator`, as the one below. */
+  'orchestrator.start': [{ folder: string; cols: number; rows: number }, Chat]
+  'workers.stop': [{ chat: number }, unknown]
   'folder.pin': [{ path: string }, { pinned: string[] }]
   'folder.unpin': [{ path: string }, { pinned: string[] }]
   'folder.reorder': [{ pinned: string[] }, { pinned: string[] }]

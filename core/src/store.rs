@@ -25,6 +25,10 @@ pub struct More {
     pub copy: Option<Copy>,
     /// What the user answered about each group of tools, by its id.
     pub tools: BTreeMap<String, Permit>,
+    /// It was started as the Orchestrator and may have workers.
+    pub orchestrator: bool,
+    /// The key of the Orchestrator that started this chat as a worker.
+    pub parent: Option<String>,
 }
 
 /// An open chat, or a closed one in the history.

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { answerClose, closeChat, closeOverlays, confirmPaste, discardChanges, keepChanges } from '../actions'
+import { workersOf } from '../groups'
 import { baseName, tilde } from '../paths'
 import { set, useView, type MenuItem } from '../store'
 import { Mark } from './Mark'
@@ -55,6 +56,35 @@ function Dialogs() {
   if (dialog.type === 'stop') {
     const chat = core.chats.find((c) => c.id === dialog.chat)
     if (!chat) return null
+    const workers = workersOf(core.chats, chat).filter((c) => c.agent)
+    if (workers.length) {
+      return (
+        <Scrim label="Close chat">
+          <h2>Close {chat.title}?</h2>
+          <p>What should happen to its workers? Changes in separate copies wait in their chats either way.</p>
+          <ul>
+            {workers.map((c) => (
+              <li key={c.id}>
+                <Mark chat={c} />
+                {c.title}
+                {c.status === 'needs_you' && <span className="faint"> · waiting for your answer</span>}
+              </li>
+            ))}
+          </ul>
+          <div className="acts">
+            <button type="button" className="btn" onClick={closeOverlays}>
+              Cancel
+            </button>
+            <button type="button" className="btn" onClick={() => (closeOverlays(), void closeChat(chat.id, true, 'stop'))}>
+              Stop them
+            </button>
+            <button type="button" className="btn primary" autoFocus onClick={() => (closeOverlays(), void closeChat(chat.id, true))}>
+              Keep them running
+            </button>
+          </div>
+        </Scrim>
+      )
+    }
     return (
       <Scrim label="Close chat">
         <h2>Close {chat.title}?</h2>

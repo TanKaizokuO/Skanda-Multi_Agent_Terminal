@@ -94,6 +94,9 @@ pub struct Agent {
     asked: bool,
     typed: Option<Instant>,
     stretch: Option<(Instant, Instant)>,
+    /// About how many letters stand in its input, not sent yet. Text put there
+    /// now would go out as one message with them.
+    pub draft: usize,
 }
 
 impl Agent {
@@ -107,12 +110,16 @@ impl Agent {
             asked: false,
             typed: None,
             stretch: None,
+            draft: 0,
         }
     }
 
     /// Takes one of the events that `settings` asks for.
     pub fn event(&mut self, event: &str, tool: &str, helper: bool) {
         self.reports = true;
+        if matches!(event, "SessionStart" | "UserPromptSubmit") {
+            self.draft = 0;
+        }
         let next = match event {
             "SessionStart" if self.status == Status::Working => return,
             "SessionStart" | "Interrupt" => Status::Idle,
@@ -136,6 +143,10 @@ impl Agent {
 
     /// The user typed. `true` when that changes the status.
     pub fn input(&mut self, data: &[u8], now: Instant) -> bool {
+        // Keys that answer a question leave nothing behind.
+        if self.status != Status::NeedsYou {
+            self.draft = drafted(self.draft, data);
+        }
         // What the terminal itself answers, and arrow keys, begin with Escape.
         if data.first() == Some(&0x1b) {
             return false;
@@ -218,9 +229,29 @@ impl Agent {
     }
 }
 
+/// What is left standing in the input of an agent after this was typed. Keys
+/// that are not followed, such as Ctrl+W, leave it too high, which is safe.
+fn drafted(before: usize, data: &[u8]) -> usize {
+    let starts = |&c: &u8| (c >= b' ' && c != 0x7f && c & 0xc0 != 0x80) || c == b'\n';
+    if let Some(pasted) = data.strip_prefix(b"\x1b[200~") {
+        let pasted = pasted.strip_suffix(b"\x1b[201~").unwrap_or(pasted);
+        return before + pasted.iter().filter(|c| starts(c)).count();
+    }
+    if data.first() == Some(&0x1b) {
+        return before;
+    }
+    data.iter().fold(before, |left, c| match c {
+        // Enter, Ctrl+C and Ctrl+U.
+        b'\r' | 3 | 0x15 => 0,
+        8 | 0x7f => left.saturating_sub(1),
+        c => left + usize::from(starts(c)),
+    })
+}
+
 /// The settings file that makes Claude Code run `program` at every event used
-/// above. It is added to the user's own settings and changes none of them.
-pub fn settings(program: &Path) -> Value {
+/// above, and use the tools in `allowed` without a question of its own. It is
+/// added to the user's own settings and changes none of them.
+pub fn settings(program: &Path, allowed: &[String]) -> Value {
     let hook = if cfg!(windows) {
         json!({ "type": "command", "command": program, "args": ["--hook"], "timeout": 5 })
     } else {
@@ -245,7 +276,11 @@ pub fn settings(program: &Path) -> Value {
         }
         hooks.insert(event.into(), json!([entry]));
     }
-    json!({ "hooks": hooks })
+    let mut settings = json!({ "hooks": hooks });
+    if !allowed.is_empty() {
+        settings["permissions"] = json!({ "allow": allowed });
+    }
+    settings
 }
 
 /// Reads one message of the core. `None` once it has gone.
@@ -280,7 +315,8 @@ fn ask(method: &str, params: &Value) -> Option<Value> {
 
 /// `core --hook`: tells the core what Claude Code just did. It prints nothing
 /// and never fails, so that the agent is not disturbed. What the user typed
-/// stays here.
+/// stays here, and so does what it answered, except that of a worker, which its
+/// Orchestrator may read.
 pub fn hook() {
     let mut text = Vec::new();
     let _ = io::stdin().take(64 << 20).read_to_end(&mut text);
@@ -290,14 +326,27 @@ pub fn hook() {
     ) else {
         return;
     };
-    ask(
-        "agent.report",
-        &json!({
-            "key": key, "event": said["hook_event_name"], "session": said["session_id"],
-            "cwd": said["cwd"], "tool": said["tool_name"], "helper": !said["agent_id"].is_null(),
-            "source": said["source"],
-        }),
-    );
+    let mut report = json!({
+        "key": key, "event": said["hook_event_name"], "session": said["session_id"],
+        "cwd": said["cwd"], "tool": said["tool_name"], "helper": !said["agent_id"].is_null(),
+        "source": said["source"],
+    });
+    if std::env::var("SKANDA_ROLE").is_ok_and(|role| role == "worker")
+        && let Some(answer) = said["last_assistant_message"].as_str()
+    {
+        report["answer"] = shortened(answer).into();
+    }
+    ask("agent.report", &report);
+}
+
+/// More than an agent takes from one tool without complaint is of no use.
+const ANSWER_LIMIT: usize = 30_000;
+
+fn shortened(answer: &str) -> String {
+    match answer.char_indices().nth(ANSWER_LIMIT) {
+        Some((end, _)) => format!("{}\n[Cut short by Skanda]", &answer[..end]),
+        None => answer.to_owned(),
+    }
 }
 
 /// `39046842-a3d3-448e-aa0c-a134776c070c`
@@ -378,6 +427,24 @@ mod tests {
         a.event("Stop", "", false);
         assert!(a.input(b"h", now));
         assert_eq!(a.status, Status::Idle);
+    }
+
+    #[test]
+    fn an_unsent_message_is_noticed() {
+        let all = |parts: &[&str]| parts.iter().fold(0, |d, p| drafted(d, p.as_bytes()));
+        assert_eq!(all(&["h", "é", "\x1b[D", "\x1b[I"]), 2);
+        assert_eq!(all(&["h", "i", "\x7f", "\x7f", "\x7f"]), 0);
+        assert_eq!(all(&["fix it", "\r"]), 0);
+        assert_eq!(all(&["fix it", "\n", "\x03"]), 0);
+        // Enter within a paste sends nothing.
+        assert_eq!(all(&["\x1b[200~a\rb\x1b[201~"]), 2);
+    }
+
+    #[test]
+    fn a_long_answer_is_cut_between_letters() {
+        assert_eq!(shortened("é"), "é");
+        let long = shortened(&"é".repeat(ANSWER_LIMIT + 1));
+        assert!(long.starts_with('é') && long.ends_with("é\n[Cut short by Skanda]"));
     }
 
     #[test]
