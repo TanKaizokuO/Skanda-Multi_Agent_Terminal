@@ -23,6 +23,8 @@ const optional =
   (v) =>
     v === undefined || check(v)
 
+const agent: Check = (v) => v === 'claude' || v === 'codex'
+
 const size = { cols: side, rows: side }
 const chat = { chat: id }
 const file = { root: path, path }
@@ -64,6 +66,13 @@ const SHAPES: Record<Method, Record<string, Check>> = {
   'files.list': { ...file, known: optional(version) },
   'files.read': { ...file, known: optional(version) },
   'files.write': { ...file, text: content, version: (v) => v === null || version(v) },
+  'account.add': { agent, name: title },
+  'account.rename': { id: text, name: title },
+  'account.remove': { id: text },
+  'account.choose': { agent, account: text },
+  'account.switch': { on: flag },
+  'account.open': { id: text, ...size },
+  'chat.setAccount': { ...chat, agent, account: text, resume: optional(flag) },
 }
 
 /** The core checks it again, with every link followed. */

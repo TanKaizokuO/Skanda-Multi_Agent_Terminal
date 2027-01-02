@@ -15,6 +15,7 @@ before(async () => {
   writeFileSync(join(sb.main, 'Nakama/notes.txt'), Array.from({ length: 500 }, (_, i) => `note line ${i + 1}`).join('\n') + '\n')
   display = await startDisplay(sb)
   env = appEnv(sb, display, { core: realCore, shell })
+  env.PATH = `${join(sb.home, 'bin')}:${env.PATH ?? process.env.PATH}`
   ;({ app, page, errors } = await launch(sb, env))
   await resize(app, 1440, 900)
 })
@@ -287,6 +288,38 @@ test('three lines reach an agent that marks pastes as one message', { skip }, as
   await pick('review')
   await waitFor(() => existsSync(got) && readFileSync(got, 'utf8').length === sent.length, 'the message')
   assert.equal(readFileSync(got, 'utf8'), sent)
+})
+
+test('an account made in Settings is the one its agent and new chats get', { skip }, async () => {
+  const before = await page.evaluate(() => window.__test.view().current)
+  const bin = join(sb.home, 'bin')
+  mkdirSync(bin, { recursive: true })
+  // Stands in for Claude Code: says which account it was started with.
+  writeFileSync(join(bin, 'claude'), '#!/bin/sh\necho "account:${CLAUDE_CONFIG_DIR##*/}:"\nread -r line\n', { mode: 0o755 })
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await page.keyboard.press('Control+,')
+  await settings.getByRole('button', { name: 'Add an account' }).click()
+  await page.keyboard.type('Work')
+  await page.keyboard.press('Enter')
+  await settings.waitFor({ state: 'detached' })
+  await page.locator('#topline .acct', { hasText: 'Work' }).waitFor()
+  const [{ id }] = await page.evaluate(() => window.__test.view().core.accounts.list)
+  await onScreen(page, `account:${id}:`)
+  const opened = [await page.evaluate(() => window.__test.view().current)]
+
+  // Chosen for new chats, and nothing of it in the shell itself.
+  await page.keyboard.press('Control+,')
+  await settings.getByLabel('Claude Code in new chats').selectOption('Work')
+  await page.waitForFunction((id) => window.__test.view().core.accounts.chosen.claude === id, id)
+  await page.keyboard.press('Escape')
+  await page.locator('.newchat').click()
+  await page.waitForFunction((b) => window.__test.view().current !== b, opened[0])
+  opened.push(await page.evaluate(() => window.__test.view().current))
+  await run('echo "shell:$CLAUDE_CONFIG_DIR:" && claude')
+  await onScreen(page, 'shell::')
+  await onScreen(page, `account:${id}:`)
+  for (const chat of opened) await page.evaluate((chat) => window.app.request('chat.close', { chat, force: true }), chat)
+  await page.waitForFunction((b) => window.__test.view().current === b, before)
 })
 
 test('leaving the shell removes the chat', { skip }, async () => {

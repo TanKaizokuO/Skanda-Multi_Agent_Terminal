@@ -20,7 +20,11 @@ type Chat = { id: number; order: number /* place in the list; the id until moved
   status: 'shell' | 'working' | 'needs_you' | 'idle' | 'finished' | 'exited';
   untouched: boolean; copy: null | { folder: string; filesChanged: number; ready: boolean };
   load: number | null /* percent of the whole processor, while heavy and steady */; createdAt: number; lastUsedAt: number;
-  orchestrator: boolean; parent: string | null /* for a worker, the `key` of its Orchestrator, which may be closed */ }
+  orchestrator: boolean; parent: string | null /* for a worker, the `key` of its Orchestrator, which may be closed */
+  accounts: Record<string, string> /* agent to account at its next start here; without an entry, the one for new chats */
+  account: string | null /* the one its agent was started with */; limited: boolean /* a limit has stopped its agent */ }
+type Account = { id: string; agent: 'claude' | 'codex'; name: string; folder: string }
+type Accounts = { list: Account[]; chosen: { claude: string; codex: string } /* for new chats */; switch: boolean }
 type HistoryItem = { key: string; title: string; folder: string; agent: string | null; closedAt: number; outside: boolean }
 type Join = { path: string; into: string } /* `path` is shown as part of `into`; never more than one deep */
 type Quick = { id: number; name: string; text: string /* line breaks and tabs, no other control characters */;
@@ -29,12 +33,12 @@ type Awake = { mode: 'never' | 'working' | 'always'; problem: string | null /* w
 type Pull = { folder: string /* where `gh` was run */; number: number; title: string; url: string; branch: string;
   state: 'open' | 'draft' | 'merged' | 'closed'; review: 'approved' | 'changes_requested' | 'review_required' | null;
   checks: { name: string /* "workflow / job" */; state: 'passed' | 'failed' | 'running' | 'skipped' }[] }
-type State = { mainFolder: string | null; pinned: string[]; joined: Join[]; chats: Chat[]; home: string; awake: Awake; tools: Tools }
+type State = { mainFolder: string | null; pinned: string[]; joined: Join[]; chats: Chat[]; home: string; awake: Awake; tools: Tools; accounts: Accounts }
 type Tools = { groups: { id: string; name: string; about: string; on: boolean }[]
   asks: { chat: number; group: string }[] /* wait for the user */
   answers: { chat: number; group: string; allow: boolean }[] }
 ```
-Paths are absolute. Times are Unix milliseconds.
+Paths are absolute. Times are Unix milliseconds. An account is named by its `id`, and the normal one by an empty string.
 
 ## Requests
 | method | params | result |
@@ -77,6 +81,13 @@ Paths are absolute. Times are Unix milliseconds.
 | `files.list` | `{root, path, known?}` | `{version, entries: {name, dir, ignored}[], more}`, folders first; see below |
 | `files.read` | `{root, path, known?}` | `{version, text}` |
 | `files.write` | `{root, path, text, version}` | `{version}`; `changed` when the file is not at `version` any more. `version: null` makes a file that is not there |
+| `account.add` | `{agent, name}` | `Account`; makes its folder, which only the user can read |
+| `account.rename` | `{id, name}` | |
+| `account.remove` | `{id}` | ; takes it off the list and deletes nothing |
+| `account.choose` | `{agent, account}` | ; for new chats |
+| `account.switch` | `{on}` | ; whether a chat changes its account by itself after a limit |
+| `account.open` | `{id, cols, rows}` | `Chat`; a new one in the main folder that starts the agent with this account, to sign in |
+| `chat.setAccount` | `{chat, agent, account, resume?}` | `{chat: Chat, ended: boolean}`; see Accounts |
 | `core.shutdown` | `{force}` | refuses with `busy` when agents work and `force` is false. Used chats stay open for the next start |
 
 ## Files
@@ -109,10 +120,11 @@ The shell integration starts Claude Code with `--settings <data folder>/shell/cl
 
 | method | params | result |
 |---|---|---|
-| `agent.report` | `{key, event, session, cwd, tool, helper, source, answer?}` | |
+| `agent.report` | `{key, event, session, cwd, tool, helper, source, transcript, limit?, answer?}` | |
 | `agent.place` | `{key, agent, cwd, old}` | `{folder?}`: where an agent that is about to start has to run, when not here |
+| `agent.account` | `{key, agent, aside}` | `{variable, folder}`, or `{}` for the normal account. With `aside`, as for `codex login`, it settles nothing for the chat |
 
-`core --place` asks for the second one before any known agent starts. The core then makes a separate copy if another agent is in the same repository.
+`core --place` asks for the second one before any known agent starts, and then for `agent.account` (see Accounts). The core then makes a separate copy if another agent is in the same repository.
 
 `copy.ready` is true when files have changed and the agent is not at work. While the agent stays, Keep and Discard leave it its copy; after it has left they delete it.
 
@@ -123,6 +135,13 @@ The shell integration starts Claude Code with `--settings <data folder>/shell/cl
 `awake.mode` is when the core keeps the computer from sleeping, also with no window. `working` holds while the `status` of any chat is `working`; `needs_you` does not count. Linux runs `systemd-inhibit --what=idle:sleep`, macOS `caffeinate -i`, Windows `SetThreadExecutionState`; the lock ends with the core, also one that is killed. When it cannot be taken or is lost, `awake.problem` says why and nothing tries again until `settings.setAwake`. A core older than `awake` sends none.
 
 `history.open` of a chat with an `agent` types the command that brings its conversation back. At its start the core opens every used chat of the last run again, and does the same for agents that were running.
+
+### Accounts
+`core --place` prints the folder to run in on the first line, and `VARIABLE=folder` on the second when the chat has an account. The shell integration sets that variable for the agent alone. A core that does not know `agent.account` gives no second line, and the agent starts as ever. The core opens nothing in the folder of an account.
+
+`transcript` is where Claude Code keeps the conversation, which also tells the account it is in. `limit` comes with the event `StopFailure` and its error `rate_limit`: `certain` when the message begins as Claude Code words a limit of the user ("You've hit your …"), `possible` for the rest, and missing when it says that it is not the user's limit. Both set `limited`, which the next message clears. Only `certain` changes an account by itself, 1 s later, and never while the user has typed something.
+
+`chat.setAccount` counts from the next start. With `resume`, Claude Code only, it ends the agent and types `claude --resume <transcript> --fork-session` once the prompt is back: a conversation that goes on in the new account and leaves the old one's as it was. `ended` is false on Windows, where the user has to leave the agent; the rest is the same. Errors: `busy` while it works, `no_agent` for another agent, `no_conversation` before the first message, `refused` in a shell without the integration.
 
 ### Tools
 `core --tools` is an MCP server over standard input and output. An agent starts it; it passes every call on to the running core, which it finds through `SKANDA_SOCKET` and `SKANDA_CHAT`. No port is opened. Claude Code gets it beside the user's own servers, unless the user gives `--strict-mcp-config`. Without those variables, or without a core, it connects but has no tools.
@@ -161,6 +180,6 @@ News about workers is sent to the Orchestrator as a message, when its agent rest
 A core older than this has no group `orchestrator` in `tools`, and the window then shows no entry for it.
 
 ## Events
-`chat.updated {chat: Chat}`, `chat.removed {chat: id}`, `pinned.updated {pinned}`, `joined.updated {joined}`, `awake.updated {awake}`, `history.changed {}`, `quick.updated {quick: Quick[]}`, `quick.held {chat: id, text}` (the window asks before it pastes), `tools.updated {tools: Tools}`. `tool.call` goes only to the window that has to carry it out.
+`chat.updated {chat: Chat}`, `chat.removed {chat: id}`, `pinned.updated {pinned}`, `joined.updated {joined}`, `awake.updated {awake}`, `history.changed {}`, `quick.updated {quick: Quick[]}`, `quick.held {chat: id, text}` (the window asks before it pastes), `tools.updated {tools: Tools}`, `accounts.updated {accounts: Accounts}`, `account.switched {chat: id, account}` (a chat has changed its account by itself after a limit). `tool.call` goes only to the window that has to carry it out.
 
 Several windows may connect. Events go to all; output goes only to attached ones. A slow window must never block a shell or another window.

@@ -3,6 +3,7 @@ import { answerClose, answerUnsaved, closeChat, closeOverlays, confirmPaste, dis
 import { workersOf } from '../groups'
 import { baseName, tilde } from '../paths'
 import { set, useView, type MenuItem } from '../store'
+import { AccountDialog } from './Accounts'
 import { Mark } from './Mark'
 import { FailuresDialog, PullDetails } from './Pull'
 import { Settings } from './Settings'
@@ -93,6 +94,7 @@ function Dialogs() {
   if (dialog.type === 'failures') return <FailuresDialog chat={dialog.chat} found={dialog.found} />
   if (dialog.type === 'unsaved') return <Unsaved path={dialog.path} />
   if (dialog.type === 'settings') return core.mainFolder ? <Settings /> : null
+  if (dialog.type === 'account') return <AccountDialog chat={dialog.chat} />
   if (dialog.type === 'stop') {
     const chat = core.chats.find((c) => c.id === dialog.chat)
     if (!chat) return null

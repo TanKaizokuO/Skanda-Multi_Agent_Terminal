@@ -77,7 +77,8 @@ function Global:__ta_agent([string] $name, [object[]] $words, [bool] $piped, $li
         return
     }
     $words = @($words | Where-Object { $null -ne $_ })
-    $folder = & $env:SKANDA_CORE --place $name @words 2>$null
+    # The folder to run in, and the variable of the account.
+    $folder, $account = @(& $env:SKANDA_CORE --place $name @words 2>$null)
     # With a space instead of the =, it would take the words after it as well.
     if ($name -eq 'claude' -and $words -notcontains '--strict-mcp-config') {
         $words = @("--mcp-config=$env:SKANDA_TOOLS") + $words
@@ -86,9 +87,16 @@ function Global:__ta_agent([string] $name, [object[]] $words, [bool] $piped, $li
         $words = @('--settings', $env:SKANDA_HOOKS) + $words
     }
     if ($folder) { Push-Location -LiteralPath $folder }
+    if ($account) {
+        $variable, $value = "$account".Split('=', 2)
+        $before = [Environment]::GetEnvironmentVariable($variable)
+        Set-Item -LiteralPath "Env:$variable" $value
+    }
     try {
         if ($piped) { $lines | & $real @words } else { & $real @words }
     } finally {
+        # A variable that is set to nothing is removed.
+        if ($account) { [Environment]::SetEnvironmentVariable($variable, $before) }
         if ($folder) { Pop-Location }
     }
 }

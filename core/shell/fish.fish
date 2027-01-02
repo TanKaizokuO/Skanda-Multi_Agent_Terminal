@@ -23,7 +23,13 @@ if status is-interactive
     function _ta_agent
         set -l name $argv[1]
         set -e argv[1]
-        set -l dir ($SKANDA_CORE --place $name $argv 2>/dev/null)
+        # The folder to run in, and the variable of the account.
+        set -l answer ($SKANDA_CORE --place $name $argv 2>/dev/null)
+        set -l dir $answer[1]
+        set -l start $name
+        if test -n "$answer[2]"
+            set start env $answer[2] $name
+        end
         # With a space instead of the =, it would take the words after it as well.
         if test $name = claude; and not contains -- --strict-mcp-config $argv
             set argv --mcp-config=$SKANDA_TOOLS $argv
@@ -34,12 +40,12 @@ if status is-interactive
         if test -n "$dir"
             set -l here $PWD
             builtin cd -- $dir; or return
-            command $name $argv
+            command $start $argv
             set -l result $status
             builtin cd -- $here
             return $result
         end
-        command $name $argv
+        command $start $argv
     end
     for name in (string split ' ' -- $SKANDA_AGENTS)
         if not functions -q $name

@@ -23,7 +23,19 @@ export type Chat = {
   orchestrator?: boolean
   /** For a worker, the `key` of the Orchestrator that started it, which may be closed. */
   parent?: string | null
+  /** The account of each agent at its next start here, by `AgentId`; empty is the normal one. Missing from an older core, as the two below are. */
+  accounts?: Record<string, string>
+  /** The one its agent runs with now. */
+  account?: string | null
+  /** A limit has stopped its agent. */
+  limited?: boolean
 }
+
+/** The agents that can have several accounts. */
+export type AgentId = 'claude' | 'codex'
+export type Account = { id: string; agent: AgentId; name: string; folder: string }
+/** `chosen` is the account for new chats, empty for the normal one. With `switch` a chat changes by itself after a limit. */
+export type Accounts = { list: Account[]; chosen: Record<AgentId, string>; switch: boolean }
 
 export type HistoryItem = {
   key: string
@@ -77,8 +89,8 @@ export type ToolCall = { call: number; chat: number; group: string; tool: string
 /** What a tool gives back, as in MCP. `data` is base64. */
 export type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
 
-/** `joined`, `awake` and `tools` are missing from a core older than them, which may still be running. */
-export type State = { mainFolder: string | null; pinned: string[]; joined?: Join[]; chats: Chat[]; home: string; awake?: Awake; tools?: Tools }
+/** `joined`, `awake`, `tools` and `accounts` are missing from a core older than them, which may still be running. */
+export type State = { mainFolder: string | null; pinned: string[]; joined?: Join[]; chats: Chat[]; home: string; awake?: Awake; tools?: Tools; accounts?: Accounts }
 
 export type CoreEvent =
   | { event: 'chat.updated'; data: { chat: Chat } }
@@ -88,6 +100,9 @@ export type CoreEvent =
   | { event: 'history.changed'; data: Record<string, never> }
   | { event: 'awake.updated'; data: { awake: Awake } }
   | { event: 'tools.updated'; data: { tools: Tools } }
+  | { event: 'accounts.updated'; data: { accounts: Accounts } }
+  /** A chat goes on with another account after a limit, because the user allows that. */
+  | { event: 'account.switched'; data: { chat: number; account: string } }
   | { event: 'tool.call'; data: ToolCall }
   | { event: 'quick.updated'; data: { quick: Quick[] } }
   /** A new chat did not get its entry: its lines would each have run as they arrived. */
@@ -144,5 +159,16 @@ export type Requests = {
   'files.read': [{ root: string; path: string; known?: string }, { version: string; text?: string }]
   /** Refused with `changed` when the file is no longer at `version`; null expects none there. */
   'files.write': [{ root: string; path: string; text: string; version: string | null }, { version: string }]
+  /** Only for a core that sends `accounts`, as the ones below. */
+  'account.add': [{ agent: AgentId; name: string }, Account]
+  'account.rename': [{ id: string; name: string }, unknown]
+  /** Takes it off the list. Its folder stays. */
+  'account.remove': [{ id: string }, unknown]
+  'account.choose': [{ agent: AgentId; account: string }, unknown]
+  'account.switch': [{ on: boolean }, unknown]
+  /** A new chat that starts the agent with this account, to sign in there. */
+  'account.open': [{ id: string; cols: number; rows: number }, Chat]
+  /** For the next start, or with `resume` at once. `ended` is false where the user has to leave the agent first. */
+  'chat.setAccount': [{ chat: number; agent: AgentId; account: string; resume?: boolean }, { chat: Chat; ended: boolean }]
 }
 export type Method = keyof Requests

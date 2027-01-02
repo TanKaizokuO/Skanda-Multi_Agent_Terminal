@@ -1,6 +1,6 @@
 /** Everything the user can do, and what the window does with what the core says. */
 import type { AppEvent, Connection, Theme } from '../shared/bridge'
-import type { Awake, Chat, HistoryItem, Join, Method, Quick, Requests, State } from '../shared/protocol'
+import type { AgentId, Awake, Chat, HistoryItem, Join, Method, Quick, Requests, State } from '../shared/protocol'
 import { mates, moved, neighbour, partOf, recent, reordered, shownIn } from './groups'
 import { alone, boxes, boxOf, chatPane, close, filePane, has, kept, living, MOST, nudge, panes, put, resize, same, split, toward, type Layout, type Pane, type Side } from './layout'
 import { cleanPaste, pastedLines, quotePath } from './paste'
@@ -349,6 +349,14 @@ function onEvent(event: AppEvent): void {
     case 'tools.updated':
       if (core) set({ core: { ...core, tools: event.data.tools } })
       break
+    case 'accounts.updated':
+      if (core) set({ core: { ...core, accounts: event.data.accounts } })
+      break
+    case 'account.switched': {
+      const title = chatById(event.data.chat)?.title ?? 'A chat'
+      toast(`${title} hit a usage limit. It goes on with ${accountName(event.data.account)}.`)
+      break
+    }
     case 'history.changed':
       void loadHistory()
       break
@@ -637,6 +645,43 @@ export async function permitTools(chat: number, group: string, answer: 'ask' | '
 }
 
 export const switchTools = (group: string, on: boolean): Promise<unknown> => call('tools.switch', { group, on })
+
+/** The name of an account; one that was taken off the list has none any more. */
+export const accountName = (id: string): string =>
+  id === '' ? 'your normal account' : (get().core?.accounts?.list.find((a) => a.id === id)?.name ?? 'a removed account')
+
+/** Adds an account and opens a chat where its agent asks to sign in. */
+export async function addAccount(agent: AgentId, name: string): Promise<void> {
+  const account = await call('account.add', { agent, name })
+  if (account) await signIn(account.id)
+}
+
+export async function signIn(id: string): Promise<void> {
+  const chat = await call('account.open', { id, ...sizeIn(get().core?.mainFolder ?? '') })
+  if (chat) closeOverlays()
+  await show(chat)
+}
+
+export const renameAccount = async (id: string, name: string): Promise<boolean> => !!(await call('account.rename', { id, name }))
+
+export const removeAccount = (id: string): void => void call('account.remove', { id })
+
+export const chooseAccount = (agent: AgentId, account: string): void => void call('account.choose', { agent, account })
+
+export const switchAccounts = (on: boolean): void => void call('account.switch', { on })
+
+/** The account of an agent in one chat: from its next start, or with `resume` at once and with the same conversation. */
+export async function setAccount(chat: number, agent: AgentId, account: string, resume?: boolean): Promise<void> {
+  const reply = await call('chat.setAccount', { chat, agent, account, ...(resume && { resume }) })
+  if (!reply) return
+  upsert(reply.chat)
+  closeOverlays()
+  if (!reply.ended) toast(`Leave Claude Code with /exit. Its conversation then goes on with ${accountName(account)}.`)
+}
+
+/** The account line in the menu of a chat, once there are accounts. */
+export const accountItems = (chat: Chat): MenuItem[] =>
+  get().core?.accounts?.list.length ? [{ label: 'Account…', run: () => set({ dialog: { type: 'account', chat: chat.id } }) }] : []
 
 export function closeOverlays(): void {
   const { dialog } = get()

@@ -574,6 +574,127 @@ test('an agent asks to use tools: allowed in its chat, asked again from Settings
   await page.keyboard.press('Escape')
 })
 
+test('accounts: added, signed in to, chosen, renamed and taken off the list in Settings', async () => {
+  const before = await current()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  const accounts = async () => (await core.request('state.get')).accounts
+  const last = async (method) => (await calls()).findLast((c) => c.method === method)?.params
+  const add = async (name, agent) => {
+    await page.keyboard.press('Control+,')
+    await settings.getByRole('button', { name: 'Add an account' }).click()
+    await page.keyboard.type(name)
+    await settings.getByLabel('Agent', { exact: true }).selectOption(agent)
+    await page.keyboard.press('Enter')
+    await settings.waitFor({ state: 'detached' })
+  }
+  await page.keyboard.press('Control+,')
+  await settings.getByText('You are responsible').waitFor()
+  assert.equal(await settings.getByLabel('Claude Code in new chats').count(), 0)
+  await page.keyboard.press('Escape')
+
+  // A chat opens in which the agent asks for the sign-in, and it says which account it has.
+  await add('Work', 'claude')
+  const [work] = (await accounts()).list
+  await page.waitForFunction((b) => window.__test.view().current !== b, before)
+  const opened = await current()
+  await page.locator('#topline .acct', { hasText: 'Work' }).waitFor()
+  assert.equal((await last('account.open')).id, work.id)
+  await add('Client', 'codex')
+  await waitFor(async () => (await accounts()).list.length === 2, 'the second account')
+  const second = await current()
+
+  await page.keyboard.press('Control+,')
+  const choose = settings.getByLabel('Claude Code in new chats')
+  assert.equal(await choose.inputValue(), '')
+  assert.deepEqual(await choose.locator('option').allTextContents(), ['Your normal account', 'Work'])
+  await choose.selectOption('Work')
+  await waitFor(async () => (await accounts()).chosen.claude === work.id, 'the choice')
+  assert.equal((await accounts()).chosen.codex, '')
+
+  await settings.getByRole('button', { name: 'Rename Work' }).click()
+  await page.keyboard.press('Control+A')
+  await page.keyboard.type('Office')
+  await page.keyboard.press('Enter')
+  await settings.getByRole('button', { name: 'Rename Office' }).waitFor()
+  // The keyboard stays in the row.
+  await page.waitForFunction(() => document.activeElement?.closest('[data-account]'))
+
+  const auto = settings.getByRole('switch', { name: 'Change account after a usage limit' })
+  assert.equal(await auto.getAttribute('aria-checked'), 'false')
+  await auto.click()
+  await settings.getByRole('switch', { name: 'Change account after a usage limit', checked: true }).waitFor()
+  await auto.click()
+  await settings.getByRole('switch', { name: 'Change account after a usage limit', checked: false }).waitFor()
+
+  // It asks first, and says what is deleted and where the rest stays.
+  await settings.getByRole('button', { name: 'Remove Office' }).click()
+  const ask = settings.getByRole('group', { name: 'Remove account' })
+  const words = await ask.innerText()
+  assert.ok(words.includes('Nothing is deleted') && words.includes(work.id), words)
+  await ask.getByRole('button', { name: 'Cancel' }).click()
+  assert.equal(await last('account.remove'), undefined)
+  await settings.getByRole('button', { name: 'Remove Office' }).click()
+  await ask.getByRole('button', { name: 'Remove' }).click()
+  await settings.getByRole('button', { name: 'Remove Office' }).waitFor({ state: 'detached' })
+  assert.deepEqual(await last('account.remove'), { id: work.id })
+  assert.equal((await accounts()).chosen.claude, '')
+
+  // An older core has none of this.
+  const now = await accounts()
+  await core.request('test.emit', { event: 'accounts.updated', data: {} })
+  await settings.getByText('Restart the computer to use several accounts').waitFor()
+  await core.request('test.emit', { event: 'accounts.updated', data: { accounts: now } })
+  await settings.getByRole('button', { name: 'Remove Client' }).waitFor()
+  await page.keyboard.press('Escape')
+  for (const chat of [opened, second]) await core.request('chat.close', { chat, force: true })
+  await row('third').click()
+})
+
+test('after a limit another account is offered, and one chat can have its own', async () => {
+  const { id: work } = await core.request('account.add', { agent: 'claude', name: 'Work' })
+  const { id } = (await chats()).find((c) => c.title === 'third')
+  const other = (await chats()).find((c) => c.id !== id && !c.agent).id
+  const was = (await chats()).filter((c) => c.id === id || c.id === other)
+  const question = page.getByRole('alertdialog', { name: 'A limit was reached' })
+  const last = async () => (await calls()).findLast((c) => c.method === 'chat.setAccount')?.params
+  const hit = (chat) => core.request('test.patch', { chat, patch: { agent: 'claude', limited: true, account: '' } })
+  await row('third').click()
+  await hit(other)
+  await hit(id)
+  await question.getByText('with your normal account').waitFor()
+  // What is typed goes to the terminal, and answers nothing.
+  await run('cd .')
+  await onScreen(page, 'cd .')
+  assert.equal(await last(), undefined)
+  await question.getByRole('button', { name: 'Stay' }).click()
+  await question.waitFor({ state: 'detached' })
+  // The next limit asks again.
+  await core.request('test.patch', { chat: id, patch: { limited: false } })
+  await hit(id)
+  await question.getByRole('button', { name: 'Use Work' }).click()
+  await question.waitFor({ state: 'detached' })
+  assert.deepEqual(await last(), { chat: id, agent: 'claude', account: work, resume: true })
+  await page.locator('#topline .acct', { hasText: 'Work' }).waitFor()
+
+  await row('third').click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Account…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Account of this chat' })
+  assert.equal(await dialog.getByLabel('Account for Claude Code').inputValue(), work)
+  await dialog.getByLabel('Account for Claude Code').selectOption('')
+  await dialog.getByRole('button', { name: 'From the next start' }).click()
+  await dialog.waitFor({ state: 'detached' })
+  assert.deepEqual(await last(), { chat: id, agent: 'claude', account: '' })
+  // The agent that runs keeps its account.
+  await page.locator('#topline .acct', { hasText: 'Work' }).waitFor()
+
+  await core.request('test.emit', { event: 'account.switched', data: { chat: id, account: '' } })
+  const said = page.getByText('third hit a usage limit. It goes on with your normal account.')
+  await said.waitFor()
+  await said.waitFor({ state: 'detached' })
+  for (const { id, agent } of was) await core.request('test.patch', { chat: id, patch: { agent, limited: false, account: null, accounts: {} } })
+  for (const a of (await core.request('state.get')).accounts.list) await core.request('account.remove', { id: a.id })
+})
+
 test('the window offers to ask, carries out a tool and says why one failed', async () => {
   assert.deepEqual((await calls()).find((c) => c.method === 'tools.offer').params, { groups: [] })
   await app.evaluate(() => {

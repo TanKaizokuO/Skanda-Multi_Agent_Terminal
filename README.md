@@ -147,6 +147,11 @@ Skanda follows your system's dark or light setting. The button at the top right 
   up to four workers. You see each worker as a chat under it, answer the ones that ask, and decide what to keep: every
   worker has a separate copy, and nothing reaches your folder without **Keep changes**. Outside Git there is one worker at
   a time, in the folder itself. Only Claude Code for now, and every worker uses your plan.
+- **Several accounts.** Add accounts for Claude Code and Codex under *Settings*, choose the one for new chats, or
+  right-click a chat to give it another. You sign in inside a chat, through the agent, and Skanda never reads a sign-in.
+  Your settings, memory, hooks and MCP servers stay with your normal account. When a limit stops Claude Code, Skanda offers
+  to go on with another account and the same conversation, or does it by itself if you switch that on. Codex does not report
+  its limits. Check the terms of your provider: some limit the use of several accounts.
 - **Agents can work with Skanda.** Claude Code gets Skanda's own tools, beside your other MCP servers. For now they list
   your open chats and read the state of one, never what is on its screen. The first use in a chat asks you, and you can
   take your answer back or switch the tools off in Settings. To give them to another agent that knows MCP, add a server
