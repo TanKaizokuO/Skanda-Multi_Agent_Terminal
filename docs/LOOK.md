@@ -7,7 +7,7 @@ Chosen by the owner on 2026-12-27. Reference: `mock/looks/glass.html`, dark them
 - **At most one live blur at a time**, only for a menu, the switcher or a dialog.
 - **Status:** amber dot = needs you. Green tick = finished, ready to keep or discard. Slow arc = working. Pin mark = pinned folder. Three small bars with a percentage = keeps the processor busy; grey, because it asks nothing of the user.
 - **Motion:** 120 to 220 ms, transform and opacity only, never delays input, and clicks always land while something moves. Respects reduced motion.
-- **Terminal content is drawn by the shell and the agent.** The app sets the font, spacing, padding and the 16-colour palette; it does not restyle what an agent prints. The highlighted question in the mock is therefore not reproduced inside the terminal: a question shows through the amber dot and the amber line under the top line.
+- **Terminal content is drawn by the shell and the agent.** The app sets the font, spacing, padding and the 16-colour palette; it does not restyle what an agent prints. The highlighted question in the mock is therefore not reproduced inside the terminal: a question shows through the amber dot and the amber line under the top line. Only a question of the app itself, whether an agent may use its tools, has a box over the terminal.
 - Fonts: Inter and JetBrains Mono, bundled with their licences.
 
 ## Keys

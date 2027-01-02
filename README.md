@@ -133,6 +133,12 @@ Skanda follows your system's dark or light setting. The button at the top right 
 - **Two agents, one repository.** A second agent in the same Git repository gets a separate copy, made from the last
   commit and without files Git ignores (such as `.env` or `node_modules`). Then press *Keep changes* or *Discard*. Kept
   changes arrive as uncommitted edits, and where both sides changed the same lines Skanda asks first.
+- **Agents can work with Skanda.** Claude Code gets Skanda's own tools, beside your other MCP servers. For now they list
+  your open chats and read the state of one, never what is on its screen. The first use in a chat asks you, and you can
+  take your answer back or switch the tools off in Settings. To give them to another agent that knows MCP, add a server
+  with the command that `echo "$SKANDA_CORE"` prints in a chat and the argument `--tools`, and let it pass on the
+  variables `SKANDA_CHAT` and `SKANDA_SOCKET`. Your own programs can claim to be any chat, so the question does not
+  protect you from them.
 
 ## Keys
 

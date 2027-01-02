@@ -67,8 +67,8 @@ if ($Global:__ta_readline) {
     }
 }
 
-# Coding agents: Claude Code is asked to report what it does, and a second
-# agent in a repository starts in a copy of it.
+# Coding agents: Claude Code is asked to report what it does and gets the
+# tools of this app, and a second agent in a repository starts in a copy of it.
 function Global:__ta_agent([string] $name, [object[]] $words, [bool] $piped, $lines) {
     $real = Get-Command $name -CommandType Application, ExternalScript -ErrorAction Ignore |
         Select-Object -First 1
@@ -78,6 +78,10 @@ function Global:__ta_agent([string] $name, [object[]] $words, [bool] $piped, $li
     }
     $words = @($words | Where-Object { $null -ne $_ })
     $folder = & $env:SKANDA_CORE --place $name @words 2>$null
+    # With a space instead of the =, it would take the words after it as well.
+    if ($name -eq 'claude' -and $words -notcontains '--strict-mcp-config') {
+        $words = @("--mcp-config=$env:SKANDA_TOOLS") + $words
+    }
     if ($name -eq 'claude' -and -not ($words -match '^--settings(=|$)')) {
         $words = @('--settings', $env:SKANDA_HOOKS) + $words
     }

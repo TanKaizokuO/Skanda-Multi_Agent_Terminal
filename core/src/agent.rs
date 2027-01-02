@@ -248,6 +248,16 @@ pub fn settings(program: &Path) -> Value {
     json!({ "hooks": hooks })
 }
 
+/// Reads one message of the core. `None` once it has gone.
+pub fn read_message(core: &mut impl Read) -> Option<Value> {
+    let mut head = [0; 5];
+    core.read_exact(&mut head).ok()?;
+    let length = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize;
+    let mut body = vec![0; length.checked_sub(1)?];
+    core.read_exact(&mut body).ok()?;
+    serde_json::from_slice(&body).ok()
+}
+
 /// Sends one request to the running core and returns its answer.
 fn ask(method: &str, params: &Value) -> Option<Value> {
     let socket = PathBuf::from(std::env::var_os("SKANDA_SOCKET")?);
@@ -261,12 +271,7 @@ fn ask(method: &str, params: &Value) -> Option<Value> {
     ))
     .ok()?;
     loop {
-        let mut head = [0; 5];
-        core.read_exact(&mut head).ok()?;
-        let length = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize;
-        let mut body = vec![0; length.checked_sub(1)?];
-        core.read_exact(&mut body).ok()?;
-        let message: Value = serde_json::from_slice(&body).ok()?;
+        let message = read_message(&mut core)?;
         if message["id"] == 1 {
             return message.get("result").cloned();
         }

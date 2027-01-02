@@ -207,6 +207,12 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 .find .count { min-width: 62px; padding: 0 6px; text-align: right; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 /* ---------- terminal: solid, never blurred ---------- */
+/* An agent asks to use tools. Below the box that finds text. */
+.question { position: absolute; top: 56px; right: 14px; z-index: 3; width: min(400px, calc(100% - 28px)); padding: 15px 17px 13px; border-radius: 13px; background: var(--raise); border: 1px solid var(--edge2); border-top-color: var(--rim); box-shadow: var(--s3); animation: drop .14s var(--ease); }
+.find + .question { top: 102px; }
+.question h2 { margin: 0 0 5px; font-size: 14.5px; font-weight: 600; line-height: 1.4; }
+.question p { margin: 0 0 13px; color: var(--muted); line-height: 1.5; }
+.question .acts { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 #terms { flex: 1; min-height: 0; position: relative; }
 .term { position: absolute; inset: 14px 4px 10px 20px; }
 .term.dropping { border-radius: 8px; outline: 1.5px solid var(--amber-fill); outline-offset: 2px; }
@@ -294,6 +300,7 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 .set:last-child { border-bottom: 0; }
 .set > span:first-child { min-width: 0; }
 .set small { display: block; font-size: 12.5px; font-weight: 400; color: var(--faint); overflow: hidden; text-overflow: ellipsis; }
+.set small.long { white-space: normal; }
 .set .btn { flex: none; }
 .set.key { min-height: 34px; padding: 4px 0; font-weight: 400; color: var(--muted); }
 .picks { display: flex; gap: 5px; flex: none; }

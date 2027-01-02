@@ -142,6 +142,9 @@ function onEvent(event: AppEvent): void {
       if (core) set({ core: { ...core, joined: event.data.joined } })
       void loadHistory()
       break
+    case 'tools.updated':
+      if (core) set({ core: { ...core, tools: event.data.tools } })
+      break
     case 'history.changed':
       void loadHistory()
       break
@@ -391,6 +394,14 @@ export async function discardChanges(id: number): Promise<void> {
   const chat = await call('copy.discard', { chat: id })
   if (chat) upsert(chat)
 }
+
+/** The user's word on a group of tools for the agent of a chat. */
+export async function permitTools(chat: number, group: string, answer: 'ask' | 'allow' | 'never'): Promise<void> {
+  await call('tools.permit', { chat, group, answer })
+  if (!get().dialog) terminals.focus()
+}
+
+export const switchTools = (group: string, on: boolean): Promise<unknown> => call('tools.switch', { group, on })
 
 export function closeOverlays(): void {
   const { dialog } = get()

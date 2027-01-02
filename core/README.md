@@ -19,6 +19,21 @@ to it over a local socket (a named pipe on Windows), see `../docs/PROTOCOL.md`.
 pass must be yours and 0700. zsh, bash and PowerShell report their folder and
 commands; cmd its folder only. No profile file is changed.
 
+## Tools for agents
+
+`core --tools` is an MCP server over standard input and output, which passes
+calls on to the running core. Claude Code gets it by itself in a chat. Any other
+agent that knows MCP can be given the command `core` with the argument
+`--tools`; `$SKANDA_CORE` in a chat is the full path. It needs the variables
+`SKANDA_CHAT` and `SKANDA_SOCKET` of the chat. Some agents pass on only the
+variables they are told to. Outside a chat it has no tools.
+
+Any program of the same user can claim to be a chat by setting `SKANDA_CHAT`.
+Asking the user is therefore no defence against the user's own programs.
+
+A tool is added in `src/tools.rs`, and carried out in `src/hub/calls.rs` or by
+the window (`../window/src/main/tools.ts`).
+
 ## Test
 
     cargo test

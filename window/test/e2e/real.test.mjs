@@ -209,6 +209,36 @@ test('closing and reopening the window leaves the shell alive', { skip }, async 
   assert.equal(shellsOfCore().core.pid, before.core.pid, 'the same core')
 })
 
+test('an agent may list the chats once the user allows it, and not while no window is open', { skip }, async () => {
+  // What an agent does in a chat; `read` keeps it there until Enter.
+  const call = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_chats"}}'
+  writeFileSync(join(sb.home, 'ask.sh'), `{ echo '${call}'; read -r _; } | "$SKANDA_CORE" --tools\n`)
+  const question = page.getByRole('alertdialog', { name: 'An agent asks' })
+  const use = () => run('clear; sh ~/ask.sh')
+  await use()
+  await question.getByRole('button', { name: 'Not now' }).click()
+  await onScreen(page, 'The user did not allow this')
+  await page.keyboard.press('Enter')
+
+  await use()
+  await question.waitFor()
+  await app.close()
+  const again = await launch(sb, env)
+  ;({ app, page } = again)
+  errors.push(...again.errors)
+  await onScreen(page, 'No Skanda window is open')
+  await page.keyboard.press('Enter')
+
+  await use()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Allow for this chat' }).click()
+  await onScreen(page, 'folder')
+  await page.keyboard.press('Enter')
+  await use()
+  await onScreen(page, 'folder')
+  assert.equal(await page.getByRole('alertdialog').count(), 0, 'asked once for each chat')
+  await page.keyboard.press('Enter')
+})
+
 test('endless output can be interrupted and does not pile up', { skip }, async () => {
   await run('yes')
   await onScreen(page, 'y\ny\ny')

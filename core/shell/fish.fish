@@ -18,12 +18,16 @@ if status is-interactive
         _ta_send C "$argv[1]"
     end
 
-    # Coding agents: Claude Code is asked to report what it does, and a second
-    # agent in a repository starts in a copy of it.
+    # Coding agents: Claude Code is asked to report what it does and gets the
+    # tools of this app, and a second agent in a repository starts in a copy of it.
     function _ta_agent
         set -l name $argv[1]
         set -e argv[1]
         set -l dir ($SKANDA_CORE --place $name $argv 2>/dev/null)
+        # With a space instead of the =, it would take the words after it as well.
+        if test $name = claude; and not contains -- --strict-mcp-config $argv
+            set argv --mcp-config=$SKANDA_TOOLS $argv
+        end
         if test $name = claude; and not string match -qr -- '^--settings(=|$)' $argv
             set argv --settings $SKANDA_HOOKS $argv
         end

@@ -524,6 +524,58 @@ test('needs-you shows a mark and sends one notification when the window is not i
   assert.equal((await recorded()).notifications[0].title, 'third needs you')
 })
 
+test('an agent asks to use tools: allowed in its chat, asked again from Settings, and switched off', async () => {
+  const all = await chats()
+  const { id } = all.find((c) => c.title === 'third')
+  const other = all.find((c) => c.id !== id).id
+  const question = page.getByRole('alertdialog', { name: 'An agent asks' })
+  const permits = async () => (await calls()).filter((c) => c.method === 'tools.permit').map((c) => c.params)
+  await row('third').click()
+  await core.request('test.ask', { chat: id })
+  await question.waitFor()
+  // What is typed meanwhile goes to the terminal, and answers nothing.
+  await run('cd .')
+  await onScreen(page, 'cd .')
+  assert.deepEqual(await permits(), [])
+  await question.getByRole('button', { name: 'Allow for this chat' }).click()
+  await question.waitFor({ state: 'detached' })
+  assert.deepEqual(await permits(), [{ chat: id, group: 'chats', answer: 'allow' }])
+  // One in a chat that is not on screen waits there.
+  await core.request('test.ask', { chat: other })
+  await waitFor(() => page.evaluate(() => window.__test.view().core.tools.asks.length === 1), 'the question')
+  assert.equal(await question.count(), 0)
+  await core.request('tools.permit', { chat: other, group: 'chats', answer: 'ask' })
+
+  await page.keyboard.press('Control+,')
+  await page.getByRole('button', { name: 'Ask again in third' }).click()
+  await page.getByRole('button', { name: 'Ask again in third' }).waitFor({ state: 'detached' })
+  await page.getByRole('switch', { name: 'See your chats' }).click()
+  await page.getByRole('switch', { name: 'See your chats', checked: false }).waitFor()
+  assert.deepEqual((await calls()).findLast((c) => c.method === 'tools.switch').params, { group: 'chats', on: false })
+  await page.keyboard.press('Escape')
+})
+
+test('the window offers to ask, carries out a tool and says why one failed', async () => {
+  assert.deepEqual((await calls()).find((c) => c.method === 'tools.offer').params, { groups: [] })
+  await app.evaluate(() => {
+    globalThis.carriers.stand = async (tool, args) => {
+      if (tool === 'bad') throw new Error('It broke.')
+      return [{ type: 'text', text: `${tool} ${args.a}` }]
+    }
+  })
+  const call = { chat: 1, arguments: { a: 2 } }
+  for (const [n, group, tool] of [[1, 'stand', 'good'], [2, 'stand', 'bad'], [3, 'toString', 'x']]) {
+    await core.request('test.emit', { event: 'tool.call', data: { ...call, call: n, group, tool } })
+  }
+  const answers = async () => (await calls()).filter((c) => c.method === 'tool.answer').map((c) => c.params).sort((a, b) => a.call - b.call)
+  await waitFor(async () => (await answers()).length === 3, 'the answers')
+  assert.deepEqual(await answers(), [
+    { call: 1, content: [{ type: 'text', text: 'good 2' }] },
+    { call: 2, error: 'It broke.' },
+    { call: 3, error: 'This window does not have that tool.' },
+  ])
+})
+
 test('a chat that keeps the processor busy shows how much, also when its folder is folded', async () => {
   const { id, folder: path } = (await chats()).find((c) => c.title === 'third')
   const load = row('third').locator('.load')

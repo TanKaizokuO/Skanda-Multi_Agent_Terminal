@@ -25,6 +25,9 @@ Use "folder", "chat", "separate copy". Never show "project", "worktree" or a bra
 11. Closing the window while agents work asks: keep running, stop, or cancel.
 12. Settings: main folder, text size, theme, notifications, whether programs may copy, and the letters of the app's keys. A program in the chat on screen may put text on the clipboard (OSC 52) unless that is switched off, and the app says when one did. No program can read the clipboard, and old output copies nothing. The window comes back with the size and place it had. A folder can be opened in the file manager or in an installed editor; the app itself shows no files.
 13. Files and folders dropped on the terminal are typed at the cursor as quoted paths, and nothing runs. A drop with a line break or another control character in a name is refused.
+14. Agent tools: an agent can work with the app through tools it is offered (MCP). Claude Code gets them by itself, beside the user's own servers; other agents can be pointed at the same command by hand. Tools come in groups. The first time an agent uses a group, its chat needs the user, and a box in that chat asks: allow for this chat, not now, or never. The box never takes the keyboard. The answer is kept with the chat and can be taken back in Settings, where a group can also be switched off for all chats. Strong groups are off until the user switches them on, and allowed only for a limited time. A refused agent is told so.
+    The first group sees the names, folders and states of the open chats, never what is on their screens.
+    The question guards against an agent that does more than the user wants. It is no defence against the user's own programs, which can claim to be any chat.
 
 ## Architecture
 - `core/` Rust background program. Owns shells, folders, history, search, separate copies and every rule above.
@@ -35,4 +38,4 @@ Use "folder", "chat", "separate copy". Never show "project", "worktree" or a bra
 Typing-ready under 1 s from launch. Key press to screen under 20 ms. Chat switch under 50 ms. History search under 100 ms. Large output never freezes the window.
 
 ## Privacy
-Everything stays on the user's computer. No telemetry, no accounts, no network calls by the app itself. The socket and data folder are readable only by the user. Terminal output and typed input are never written to logs.
+Everything stays on the user's computer. No telemetry, no accounts, no network calls by the app itself. Agent tools use the same socket and open no port; what a tool returns goes to the agent that asked, and so to the service behind that agent. The socket and data folder are readable only by the user. Terminal output and typed input are never written to logs.

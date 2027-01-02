@@ -59,14 +59,18 @@ if [[ -o interactive ]]; then
     unfunction _ta_keys
     _ta_precmd
   }
-  # Coding agents: Claude Code is asked to report what it does, and a second
-  # agent in a repository starts in a copy of it.
+  # Coding agents: Claude Code is asked to report what it does and gets the
+  # tools of this app, and a second agent in a repository starts in a copy of it.
   typeset -g _ta_agents=$SKANDA_AGENTS
   _ta_agent() {
     emulate -L zsh
     local name=$1 dir
     shift
     dir=$("$SKANDA_CORE" --place $name "$@" 2>/dev/null)
+    # With a space instead of the =, it would take the words after it as well.
+    if [[ $name == claude && -z ${(M)@:#--strict-mcp-config} ]]; then
+      set -- "--mcp-config=$SKANDA_TOOLS" "$@"
+    fi
     if [[ $name == claude && -z ${(M)@:#--settings(|=*)} ]]; then
       set -- --settings "$SKANDA_HOOKS" "$@"
     fi

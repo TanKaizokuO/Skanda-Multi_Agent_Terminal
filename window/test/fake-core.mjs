@@ -26,6 +26,7 @@ chmodSync(dirname(socketPath), 0o700)
 const store = join(dataDir, 'fake.json')
 const saved = existsSync(store) ? JSON.parse(readFileSync(store, 'utf8')) : {}
 const state = { mainFolder: saved.mainFolder ?? null, pinned: saved.pinned ?? [], joined: saved.joined ?? [], history: saved.history ?? [] }
+const tools = { groups: [{ id: 'chats', name: 'See your chats', about: 'The names, folders and states of all open chats.', on: true }], asks: [], answers: [] }
 const save = () => writeFileSync(store, JSON.stringify(state))
 
 const chats = new Map()
@@ -56,7 +57,7 @@ const view = (c) => ({
   id: c.id, order: c.order, key: c.key, title: c.title, titleSet: c.titleSet, folder: c.agent ? c.home : listing(c.cwd), cwd: c.cwd,
   agent: c.agent, status: c.status, untouched: c.untouched, copy: c.copy, load: c.load, createdAt: c.createdAt, lastUsedAt: c.lastUsedAt,
 })
-const fullState = () => ({ mainFolder: state.mainFolder, pinned: state.pinned, joined: state.joined, chats: [...chats.values()].map(view), home: homedir() })
+const fullState = () => ({ mainFolder: state.mainFolder, pinned: state.pinned, joined: state.joined, chats: [...chats.values()].map(view), home: homedir(), tools })
 const changed = (c) => emit('chat.updated', { chat: view(c) })
 
 class Refused extends Error {
@@ -272,6 +273,20 @@ const methods = {
     return finishCopy(p.chat)
   },
   'copy.discard': (p) => finishCopy(p.chat),
+  'tools.offer': () => ({}),
+  'tool.answer': () => ({}),
+  'tools.permit': ({ chat, group, answer }) => {
+    const others = (all) => all.filter((a) => a.chat !== chat || a.group !== group)
+    tools.asks = others(tools.asks)
+    tools.answers = [...others(tools.answers), ...(answer === 'ask' ? [] : [{ chat, group, allow: answer === 'allow' }])]
+    emit('tools.updated', { tools })
+    return {}
+  },
+  'tools.switch': ({ group, on }) => {
+    tools.groups.find((g) => g.id === group).on = on
+    emit('tools.updated', { tools })
+    return {}
+  },
 
   // Only tests use these.
   'test.patch': (p) => {
@@ -289,6 +304,15 @@ const methods = {
     state.history.push(...p.items.map((h, i) => ({ key: randomUUID(), agent: 'claude', closedAt: Date.now() - (i + 1) * 3600e3, outside: false, title: basename(h.folder), ...h })))
     save()
     emit('history.changed', {})
+    return {}
+  },
+  'test.ask': (p) => {
+    tools.asks.push({ chat: p.chat, group: 'chats' })
+    emit('tools.updated', { tools })
+    return {}
+  },
+  'test.emit': (p) => {
+    emit(p.event, p.data)
     return {}
   },
   'test.calls': () => calls,

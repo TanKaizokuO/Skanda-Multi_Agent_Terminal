@@ -5,6 +5,7 @@ use crate::hub::Hub;
 use crate::os;
 use crate::proto::Error;
 use crate::term;
+use crate::tools;
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -53,10 +54,15 @@ pub fn install_scripts(data_dir: &Path) -> io::Result<PathBuf> {
         file.write_all(text.as_bytes())?;
     }
     let program = program(&dir)?;
-    let settings = agent::settings(PROGRAM.get_or_init(|| program)).to_string();
-    let mut file = os::private_file(&dir.join("claude.json"))?;
-    file.set_len(0)?;
-    file.write_all(settings.as_bytes())?;
+    let program = PROGRAM.get_or_init(|| program);
+    for (name, value) in [
+        ("claude.json", agent::settings(program)),
+        ("tools.json", tools::config(program)),
+    ] {
+        let mut file = os::private_file(&dir.join(name))?;
+        file.set_len(0)?;
+        file.write_all(value.to_string().as_bytes())?;
+    }
     Ok(dir)
 }
 
@@ -268,6 +274,7 @@ impl Pty {
         cmd.env("SKANDA_CHAT", key);
         cmd.env("SKANDA_SOCKET", socket);
         cmd.env("SKANDA_HOOKS", scripts.join("claude.json"));
+        cmd.env("SKANDA_TOOLS", scripts.join("tools.json"));
         if let Some(program) = PROGRAM.get() {
             cmd.env("SKANDA_CORE", program);
         }
