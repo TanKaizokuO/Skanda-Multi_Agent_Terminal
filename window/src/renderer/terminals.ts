@@ -15,7 +15,9 @@ import type { Method, Requests } from '../shared/protocol'
 import { addImages } from './images'
 import { WHOLE, type Box } from './layout'
 import { copiedText } from './paste'
-import { DARK, FONT, FONT_SIZE, LIGHT, LINE_HEIGHT } from './theme'
+import { family, fontTrouble } from './fonts'
+import { FONT, FONT_SIZE, LINE_HEIGHT, type Palette } from './theme'
+import { chosenPalette, PANE_VARS, paneColors, searchMarks, terminalTheme, type Choice } from './themes'
 
 /** As many again as are on screen, so that going between two folders with panes is instant too. */
 const alive = (onScreen: number) => Math.max(4, onScreen * 2)
@@ -77,6 +79,9 @@ export class Terminals {
   private readonly dark = matchMedia('(prefers-color-scheme: dark)')
   private fonts: Promise<unknown> | null = null
   private fontSize = FONT_SIZE
+  private fontFamily = FONT
+  private choice: Choice = {}
+  private imported: Palette[] = []
 
   constructor(
     private readonly send: Send,
@@ -88,13 +93,49 @@ export class Terminals {
     /** The user went to another terminal on screen, with the mouse. */
     private readonly entered: (chat: number, again?: boolean) => void,
   ) {
-    this.dark.addEventListener('change', () => {
-      for (const { term } of this.pool) term.options.theme = this.theme()
-    })
+    this.dark.addEventListener('change', () => this.paint())
+  }
+
+  private chosen(): Palette | undefined {
+    return chosenPalette(this.dark.matches, this.choice, this.imported)
   }
 
   private theme() {
-    return this.dark.matches ? DARK : LIGHT
+    return terminalTheme(this.dark.matches, this.chosen())
+  }
+
+  setPalettes(choice: Choice, imported: Palette[]): void {
+    this.choice = choice
+    this.imported = imported
+    this.paint()
+  }
+
+  /** Every terminal, and around them and in the file panes the same colours. */
+  private paint(): void {
+    for (const { term } of this.pool) term.options.theme = this.theme()
+    const room = this.host?.parentElement
+    if (!room) return
+    const chosen = this.chosen()
+    const colors = chosen && paneColors(chosen.colors)
+    for (const name of PANE_VARS) {
+      if (colors) room.style.setProperty(name, colors[name]!)
+      else room.style.removeProperty(name)
+    }
+    room.classList.toggle('paletted', !!chosen)
+  }
+
+  /** A font of the computer, or with '' the bundled one, which also stands in for one that is not there. */
+  setFont(name: string): void {
+    const font = name && !fontTrouble(name) ? `${family(name)}, ${FONT}` : FONT
+    if (font === this.fontFamily) return
+    this.fontFamily = font
+    for (const { term } of this.pool) term.options.fontFamily = font
+    this.resize()
+  }
+
+  private marks() {
+    const chosen = this.chosen()
+    return chosen ? searchMarks(chosen.colors) : this.dark.matches ? FOUND.dark : FOUND.light
   }
 
   /** Text must be measured with the real font, or every cell is the wrong size. */
@@ -116,7 +157,7 @@ export class Terminals {
     const search = this.current?.search
     if (!search) return
     if (!text) return search.clearDecorations()
-    const options: ISearchOptions = { incremental: by === 0, decorations: this.dark.matches ? FOUND.dark : FOUND.light }
+    const options: ISearchOptions = { incremental: by === 0, decorations: this.marks() }
     if (by === 1) search.findNext(text, options)
     else search.findPrevious(text, options)
   }
@@ -136,6 +177,7 @@ export class Terminals {
     this.host = host
     this.observer = new ResizeObserver(() => this.soon())
     this.observer.observe(host)
+    this.paint()
     return () => {
       this.observer?.disconnect()
       this.clear()
@@ -263,7 +305,7 @@ export class Terminals {
       cursorStyle: 'bar',
       cursorWidth: 2,
       cursorInactiveStyle: 'outline',
-      fontFamily: FONT,
+      fontFamily: this.fontFamily,
       fontSize: this.fontSize,
       lineHeight: LINE_HEIGHT,
       scrollback: 10000,

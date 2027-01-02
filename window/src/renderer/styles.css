@@ -226,6 +226,8 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 .question .acts { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 #terms { flex: 1; min-height: 0; position: relative; }
 #terms .host { position: absolute; inset: 0; }
+/* A chosen palette: terminals.ts sets the pane's variables here, for the terminals and the files beside them. */
+#terms.paletted { background: var(--pane); color: var(--text); }
 /* --x, --y, --w and --h are its part of the room, from terminals.ts. */
 .term { position: absolute; left: calc(var(--x, 0) * 100% + 20px); top: calc(var(--y, 0) * 100% + 14px); width: calc(var(--w, 1) * 100% - 24px); height: calc(var(--h, 1) * 100% - 24px); }
 .term.paned { left: calc(var(--x) * 100% + 14px); top: calc(var(--y) * 100% + 38px); width: calc(var(--w) * 100% - 18px); height: calc(var(--h) * 100% - 44px); }
@@ -356,7 +358,7 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 .entry input, .entry textarea, .entry select { font: inherit; color: var(--text); background: var(--hover); border: 1px solid var(--edge2); border-radius: 8px; padding: 6px 10px; }
 .entry textarea { font: 12.5px/1.5 var(--mono); resize: vertical; min-height: 60px; }
 .entry select { flex: 1; min-width: 0; }
-.set select { flex: none; max-width: 220px; font: inherit; color: var(--text); background: var(--hover); border: 1px solid var(--edge2); border-radius: 8px; padding: 6px 10px; }
+.set select, .set input { flex: none; max-width: 220px; font: inherit; color: var(--text); background: var(--hover); border: 1px solid var(--edge2); border-radius: 8px; padding: 6px 10px; }
 .set option, .entry option { background: var(--raise); color: var(--text); }
 .entry .where { display: flex; gap: 8px; }
 .entry .where input { flex: 2; min-width: 0; }

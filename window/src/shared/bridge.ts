@@ -1,6 +1,7 @@
 import type { CoreEvent, Method, Requests } from './protocol'
 
 export type Theme = 'system' | 'light' | 'dark'
+export type ThemeFile = { name: string } & ({ text: string } | { error: string })
 
 /** An editor found on this computer. */
 export type Editor = { id: string; name: string }
@@ -40,6 +41,8 @@ export type Bridge = {
   writeClipboard(text: string): void
   openLink(url: string): void
   setTheme(theme: Theme): void
+  /** A theme file the user picks: its base name and text, or why it was not read. Null when none was picked. */
+  importTheme(): Promise<ThemeFile | null>
   setNotifications(on: boolean): void
   /** Opens a folder in the file manager, or in the editor with this id. */
   openFolder(path: string, editor: string | null): Promise<boolean>

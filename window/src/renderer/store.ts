@@ -3,7 +3,8 @@ import { useSyncExternalStore } from 'react'
 import type { Connection, Editor, Theme } from '../shared/bridge'
 import type { Failures, HistoryItem, Pull, Quick, State } from '../shared/protocol'
 import type { Layout } from './layout'
-import { FONT_SIZE } from './theme'
+import { FONT_SIZE, type Palette } from './theme'
+import { readImported, type Choice } from './themes'
 
 export type MenuItem = { label: string; run(): void }
 
@@ -71,6 +72,11 @@ export type View = {
   maximized: boolean
   toast: string | null
   fontSize: number
+  /** The terminal's font by name; '' for the bundled one. */
+  font: string
+  palettes: Choice
+  /** Palettes read from the user's theme files. */
+  themes: Palette[]
   /** Letters the user has changed. */
   keys: Partial<Record<ActionId, string>>
   notifications: boolean
@@ -82,7 +88,7 @@ export type View = {
 }
 
 /** Remembered for the next start. */
-const KEPT = ['sidebarWidth', 'sidebarHidden', 'folded', 'fontSize', 'keys', 'programsCopy', 'layouts'] as const
+const KEPT = ['sidebarWidth', 'sidebarHidden', 'folded', 'fontSize', 'keys', 'programsCopy', 'layouts', 'font', 'palettes', 'themes'] as const
 const saved = readPrefs()
 
 let view: View = {
@@ -111,6 +117,9 @@ let view: View = {
   maximized: false,
   toast: null,
   fontSize: saved.fontSize ?? FONT_SIZE,
+  font: typeof saved.font === 'string' ? saved.font : '',
+  palettes: { light: saved.palettes?.light, dark: saved.palettes?.dark },
+  themes: readImported(saved.themes),
   keys: saved.keys ?? {},
   notifications: true,
   programsCopy: saved.programsCopy ?? true,

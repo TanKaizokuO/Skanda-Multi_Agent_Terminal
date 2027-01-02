@@ -29,6 +29,7 @@ import { editors, openFolder } from './editors'
 import { Flow } from './flow'
 import { getPrefs, isTheme, lastBounds, loadPrefs, savePrefs } from './prefs'
 import { carriers, carryOut } from './tools'
+import { readThemeFile } from './theme-file'
 import { checkRequest } from './validate'
 
 const root = app.getAppPath()
@@ -208,6 +209,16 @@ function registerIpc(): void {
     })
     return picked.canceled ? null : (picked.filePaths[0] ?? null)
   })
+  invoke('import-theme', async () => {
+    const picked = await dialog.showOpenDialog(window!, {
+      title: 'Import a Ghostty or Warp theme',
+      defaultPath: homedir(),
+      // Ghostty's theme files have no extension, so no filter.
+      properties: ['openFile', 'showHiddenFiles'],
+    })
+    const path = picked.canceled ? undefined : picked.filePaths[0]
+    return path ? readThemeFile(path) : null
+  })
   invoke('read-clipboard', () => clipboard.readText())
   on('write-clipboard', (text) => {
     if (typeof text === 'string' && text.length <= 16 << 20) clipboard.writeText(text)
@@ -321,8 +332,10 @@ function lockDown(): void {
     contents.on('will-navigate', (event) => event.preventDefault())
     contents.on('will-attach-webview', (event) => event.preventDefault())
     contents.setWindowOpenHandler(() => ({ action: 'deny' }))
-    contents.session.setPermissionRequestHandler((_wc, _permission, done) => done(false))
-    contents.session.setPermissionCheckHandler(() => false)
+    // Everything is refused but the list of installed fonts, and that only to the app's own page.
+    const fonts = (permission: string, from: string | undefined) => permission === 'local-fonts' && !!from?.startsWith(pageUrl)
+    contents.session.setPermissionRequestHandler((wc, permission, done) => done(fonts(permission, wc?.getURL())))
+    contents.session.setPermissionCheckHandler((wc, permission) => fonts(permission, wc?.getURL()))
   })
 }
 

@@ -1,0 +1,7 @@
+Theme files as their authors publish them, unchanged, for the tests. Their licences are in packaging/palettes
+or, for Warp's collection, Apache 2.0.
+
+catppuccin-mocha, catppuccin-latte   github.com/catppuccin/ghostty themes/*.conf (MIT)
+dracula                              github.com/dracula/ghostty dracula (MIT)
+warp-dracula.yaml                    github.com/warpdotdev/themes standard/dracula.yaml (Apache 2.0)
+warp-solarized_light.yaml            github.com/warpdotdev/themes standard/solarized_light.yaml (Apache 2.0)
