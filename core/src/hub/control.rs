@@ -409,6 +409,7 @@ impl Hub {
 
 /// Whether a process was started in a chat, so that it is an agent or a command
 /// and not a window. One that took care to hide where it comes from is not found.
+#[cfg(not(target_os = "macos"))]
 pub(super) fn from_chat(peer: Option<u32>, socket: &std::path::Path) -> bool {
     let Some(mut pid) = peer.filter(|_| cfg!(target_os = "linux")) else {
         return false;
@@ -430,6 +431,31 @@ pub(super) fn from_chat(peer: Option<u32>, socket: &std::path::Path) -> bool {
             words.nth(1)?.parse().ok()
         });
         pid = parent.unwrap_or(0);
+    }
+    false
+}
+
+/// The same on macOS. What cannot be found out counts as started in a chat.
+#[cfg(target_os = "macos")]
+pub(super) fn from_chat(peer: Option<u32>, socket: &std::path::Path) -> bool {
+    use crate::os::{parent, process_words};
+    let Some(mut pid) = peer else {
+        return true;
+    };
+    let mut ours = b"SKANDA_SOCKET=".to_vec();
+    ours.extend(socket.as_os_str().as_encoded_bytes());
+    let told = process_words(pid);
+    if told.is_none_or(|told| told.split(|b| *b == 0).any(|one| one == ours)) {
+        return true;
+    }
+    while pid > 1 {
+        if pid == std::process::id() {
+            return true;
+        }
+        let Some(next) = parent(pid) else {
+            return true;
+        };
+        pid = next;
     }
     false
 }

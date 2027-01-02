@@ -335,7 +335,11 @@ static TOOLS: [Tool; 21] = [
         group: &COMPUTER,
         by: By::Core,
         reads: false,
-        about: "Press keys together once, such as enter, ctrl+s or alt+f4.",
+        about: if cfg!(target_os = "macos") {
+            "Press keys together once, such as enter, cmd+s or ctrl+option+left."
+        } else {
+            "Press keys together once, such as enter, ctrl+s or alt+f4."
+        },
         input: || {
             json!({ "type": "object", "required": ["keys"], "properties": {
                 "keys": { "type": "string" },

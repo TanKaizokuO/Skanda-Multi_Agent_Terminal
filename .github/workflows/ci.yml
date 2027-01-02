@@ -62,6 +62,10 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --locked
+      # Left out above, as they look at the desktop of whoever runs them and show the mark.
+      - name: Test the desktop of macOS
+        if: runner.os == 'macOS'
+        run: cargo test --locked --bin core --test desktop -- --ignored --nocapture
       - name: Build
         run: cargo build --release --locked
       # Pull requests read the caches of main. Saving their own pushed those out of the 10 GB limit.

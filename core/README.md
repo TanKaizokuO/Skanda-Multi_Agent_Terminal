@@ -50,8 +50,11 @@ the window (`../window/src/main/tools.ts`). Those of the Orchestrator are in
 
 Control of the desktop is in `src/desktop.rs`, with one part for each system:
 `src/desktop/sway.rs` speaks Wayland and Sway's messages, `src/desktop/x11.rs`
-X11. Both are pure Rust and start no other program. Who has control, for how
-long and what was done is in `src/hub/control.rs`.
+X11. Both are pure Rust and start no other program. `src/desktop/mac.rs` is for
+macOS and stays off until someone has tried it there (`../docs/MAC.md`); it
+starts the core once more as `core --mark`, which shows the mark and has the
+stop key. Who has control, for how long and what was done is in
+`src/hub/control.rs`.
 
 ## Test
 
