@@ -31,6 +31,7 @@ import { editors, openFolder } from './editors'
 import { Flow } from './flow'
 import { browserFile, htmlAt, isShown, showHtml, WORKER_POLICY } from './html'
 import { getPrefs, isTheme, lastBounds, loadPrefs, savePrefs } from './prefs'
+import { dropPictures } from './picked'
 import { carriers, carryOut } from './tools'
 import { readThemeFile } from './theme-file'
 import { checkPageAction, checkRequest, isPageId } from './validate'
@@ -461,6 +462,7 @@ app.whenReady().then(async () => {
   registerIpc()
   link.start()
   createWindow()
+  void dropPictures()
   app.on('activate', () => {
     if (!window) createWindow()
   })

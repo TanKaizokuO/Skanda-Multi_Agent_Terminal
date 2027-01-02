@@ -113,6 +113,8 @@ Pictures, PDFs, HTML files and Mermaid diagrams are shown as what they are, with
 network.
 See the page you are building beside the terminal: <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>G</kbd>, then an address such as
 `localhost:3000`. It is for testing pages, not an everyday browser: no downloads, saved passwords or extensions.
+To show an agent what you mean, press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>I</kbd> and click an element of the page. Its
+HTML, styles, selector and picture go into the agent's message, without what is in form fields. Add what you want, then send.
 
 <table>
 <tr>
@@ -201,6 +203,7 @@ Skanda follows your system's dark or light setting. The button at the top right 
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>L</kbd> | Show or hide the files of the folder |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>J</kbd> | Go to the next pane; the way out of a file or a web page |
 | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>G</kbd> | Open a web page beside the terminal, or go to its address |
+| <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>I</kbd> | Pick an element of the web page for an agent |
 | <kbd>Ctrl</kbd> <kbd>S</kbd> | Save the file, in a file pane |
 | <kbd>Ctrl</kbd> <kbd>+</kbd> / <kbd>−</kbd> / <kbd>0</kbd> | Bigger, smaller or usual text |
 | <kbd>Ctrl</kbd> <kbd>,</kbd> | Settings, where the letters of these keys can be changed |

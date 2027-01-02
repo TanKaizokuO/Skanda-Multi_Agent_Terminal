@@ -1,5 +1,5 @@
 /** The keys of docs/LOOK.md. Every other key reaches the shell. */
-import { closeChat, closeFind, closeOverlays, closePane, copySelection, goToward, isSplit, goToWeb, newChat, newHere, nextPane, nudgePane, openFind, openSwitcher, pasteClipboard, reopen, select, setFontSize, splitPane, step, toggleFiles, toggleSidebar } from './actions'
+import { closeChat, closeFind, closeOverlays, closePane, copySelection, goToward, isSplit, goToWeb, newChat, newHere, nextPane, nudgePane, openFind, openSwitcher, pasteClipboard, pickElement, reopen, select, setFontSize, splitPane, step, stopPicking, toggleFiles, toggleSidebar } from './actions'
 import { mates } from './groups'
 import type { Side } from './layout'
 import { get, set, subscribe, useView, type ActionId } from './store'
@@ -21,6 +21,7 @@ export const ACTIONS = [
   { id: 'closePane', name: 'Close the pane, its chat stays open', letter: 'p', run: () => closePane() },
   { id: 'files', name: 'Show the files of this folder', letter: 'l', run: toggleFiles },
   { id: 'web', name: 'Open a web page, or go to its address', letter: 'g', run: goToWeb },
+  { id: 'pick', name: 'Pick an element of the web page for an agent', letter: 'i', run: pickElement },
   // Also the way out of a web page, and of a file, whose editor has the arrows for itself.
   { id: 'nextPane', name: 'Go to the next pane', letter: 'j', run: nextPane },
 ] as const satisfies { id: ActionId; name: string; letter: string; run(): void }[]
@@ -87,7 +88,8 @@ function shortcut(event: KeyboardEvent): (() => void) | null {
   const { dialog, menu, details, core, current, connection, keys, fontSize } = get()
   if (event.key === 'Escape') {
     if (dialog || menu || details) return closeOverlays
-    return (event.target as HTMLElement).closest?.('.find:not(.infile)') ? closeFind : null
+    if ((event.target as HTMLElement).closest?.('.find:not(.infile)')) return closeFind
+    return Object.values(get().pages).some((p) => p.picking) ? stopPicking : null
   }
   if (connection.state !== 'connected' || !core?.mainFolder) return null
   if (event.ctrlKey && event.key === 'Tab') return dialog ? null : () => step(event.shiftKey ? -1 : 1)

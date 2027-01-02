@@ -33,6 +33,7 @@ pnpm scene         # repaints the blurred ridge behind the glass
 - `src/main`: finds, starts and talks to the core; terminal bytes go to the page on a private port.
   `browser.ts` owns the web pages and the agent's tools for them: each is a `WebContentsView` laid over its pane, without
   a preload and with its own storage. `reading.ts` turns one into text, `keys.ts` says which keys it does not get.
+  `element.ts` describes an element the user picked, and `picked.ts` keeps its picture for a day.
 - `src/preload`: the only bridge the sandboxed page has.
 - `src/renderer`: React for everything around the terminals; `terminals.ts` owns xterm, outside React.
   Output of each chat waits for itself (`main/flow.ts`), so one that floods does not hold up the others.

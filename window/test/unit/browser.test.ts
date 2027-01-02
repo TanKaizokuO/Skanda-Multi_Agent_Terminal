@@ -79,9 +79,9 @@ describe('the reading of a page', () => {
 })
 
 it('the page of the app can ask only for what there is', () => {
-  const good = [{ do: 'open', address: 'x' }, { do: 'place', box: null }, { do: 'place', box: { x: 0, y: 1, width: 2, height: 3 } }, { do: 'zoom', by: -1 }, { do: 'hand', chat: 3 }, { do: 'stop' }]
+  const good = [{ do: 'open', address: 'x' }, { do: 'place', box: null }, { do: 'place', box: { x: 0, y: 1, width: 2, height: 3 } }, { do: 'zoom', by: -1 }, { do: 'hand', chat: 3 }, { do: 'pick', on: true }, { do: 'stop' }]
   expect(good.map(checkPageAction)).toEqual(good)
-  const bad = [null, 'stop', {}, { do: 'run' }, { do: 'constructor' }, { do: 'open' }, { do: 'zoom', by: 2 }, { do: 'hand', chat: 'x' }, { do: 'place', box: { x: 0 } }, { do: 'place', box: { x: -1, y: 0, width: 1, height: 1.5 } }]
+  const bad = [null, 'stop', {}, { do: 'run' }, { do: 'constructor' }, { do: 'open' }, { do: 'zoom', by: 2 }, { do: 'hand', chat: 'x' }, { do: 'pick' }, { do: 'pick', on: 1 }, { do: 'place', box: { x: 0 } }, { do: 'place', box: { x: -1, y: 0, width: 1, height: 1.5 } }]
   expect(bad.map(checkPageAction).filter(Boolean)).toEqual([])
   expect([isPageId('a-1'), isPageId('../a'), isPageId('')]).toEqual([true, false, false])
 })
