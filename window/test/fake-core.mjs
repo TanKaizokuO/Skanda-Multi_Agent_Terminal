@@ -25,7 +25,7 @@ chmodSync(dirname(socketPath), 0o700)
 
 const store = join(dataDir, 'fake.json')
 const saved = existsSync(store) ? JSON.parse(readFileSync(store, 'utf8')) : {}
-const state = { mainFolder: saved.mainFolder ?? null, pinned: saved.pinned ?? [], joined: saved.joined ?? [], history: saved.history ?? [] }
+const state = { mainFolder: saved.mainFolder ?? null, pinned: saved.pinned ?? [], joined: saved.joined ?? [], awake: saved.awake ?? 'never', history: saved.history ?? [] }
 const tools = { groups: [{ id: 'chats', name: 'See your chats', about: 'The names, folders and states of all open chats.', on: true }], asks: [], answers: [] }
 const save = () => writeFileSync(store, JSON.stringify(state))
 
@@ -57,7 +57,9 @@ const view = (c) => ({
   id: c.id, order: c.order, key: c.key, title: c.title, titleSet: c.titleSet, folder: c.agent ? c.home : listing(c.cwd), cwd: c.cwd,
   agent: c.agent, status: c.status, untouched: c.untouched, copy: c.copy, load: c.load, createdAt: c.createdAt, lastUsedAt: c.lastUsedAt,
 })
-const fullState = () => ({ mainFolder: state.mainFolder, pinned: state.pinned, joined: state.joined, chats: [...chats.values()].map(view), home: homedir(), tools })
+let awakeProblem = null
+const awake = () => ({ mode: state.awake, problem: awakeProblem })
+const fullState = () => ({ mainFolder: state.mainFolder, pinned: state.pinned, joined: state.joined, chats: [...chats.values()].map(view), home: homedir(), awake: awake(), tools })
 const changed = (c) => emit('chat.updated', { chat: view(c) })
 
 class Refused extends Error {
@@ -193,6 +195,13 @@ const methods = {
     save()
     return fullState()
   },
+  'settings.setAwake': (p) => {
+    state.awake = p.mode
+    awakeProblem = null
+    save()
+    emit('awake.updated', { awake: awake() })
+    return { awake: awake() }
+  },
   'chat.create': (p) => {
     const c = open(p.folder ?? state.mainFolder ?? homedir(), { size: [p.cols, p.rows] })
     changed(c)
@@ -313,6 +322,11 @@ const methods = {
   },
   'test.emit': (p) => {
     emit(p.event, p.data)
+    return {}
+  },
+  'test.awake': (p) => {
+    awakeProblem = p.problem
+    emit('awake.updated', { awake: awake() })
     return {}
   },
   'test.calls': () => calls,

@@ -1628,3 +1628,146 @@ fn an_agent_outside_the_app_gets_no_tools() {
     agent.call(3, "list_chats", json!({}));
     assert!(agent.result(3).1);
 }
+
+/// A stand-in for the program that holds off sleep: it writes down its process
+/// id and what it was asked, and runs the command given to it, as that does.
+#[cfg(unix)]
+fn fake_inhibit(dir: &Dir) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let file = format!("{}/inhibit", dir.folder("bin"));
+    let script = "#!/bin/sh\necho \"$$ $*\" >> \"$0.log\"\nfor last; do :; done\n\"$last\"\n";
+    std::fs::write(&file, script).unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    file
+}
+
+#[cfg(unix)]
+fn start_with_holder(dir: &Dir, program: &str) -> Core {
+    let mut command = command(dir, &shell());
+    command.env("CORE_AWAKE", program);
+    Core::spawn(dir, command)
+}
+
+/// The stand-ins started so far: process id and arguments.
+#[cfg(unix)]
+fn started(program: &str) -> Vec<(u64, String)> {
+    let log = std::fs::read_to_string(format!("{program}.log")).unwrap_or_default();
+    // A line that is still being written is left for the next look.
+    let whole = log.rsplit_once('\n').map_or("", |(whole, _)| whole);
+    let lines = whole.lines().map(|line| line.split_once(' ').unwrap());
+    lines
+        .map(|(pid, args)| (pid.parse().unwrap(), args.to_owned()))
+        .collect()
+}
+
+/// Waits for the `count`th stand-in, and gives its process id.
+#[cfg(unix)]
+fn holder(program: &str, count: usize) -> u64 {
+    let until = std::time::Instant::now() + LIMIT;
+    while started(program).len() < count {
+        assert!(std::time::Instant::now() < until, "nothing holds off sleep");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let all = started(program);
+    assert_eq!(all.len(), count, "{all:?}");
+    let (pid, args) = &all[count - 1];
+    assert!(args.ends_with(" cat"), "{args}");
+    assert!(alive(*pid));
+    *pid
+}
+
+#[cfg(unix)]
+#[test]
+fn the_computer_is_kept_awake_only_while_an_agent_works() {
+    let dir = Dir::new();
+    fake_claude(&dir);
+    let fake = fake_inhibit(&dir);
+    let folder = dir.folder("app");
+    let mut core = start_with_holder(&dir, &fake);
+    let mut w = Window::new(&dir);
+    let state = w.ok("state.get", json!({}));
+    assert_eq!(state["awake"], json!({"mode": "never", "problem": null}));
+    let wrong = w.call("settings.setAwake", json!({"mode": "sometimes"}));
+    assert_eq!(wrong, Err("invalid_params".into()));
+    let chosen = w.ok("settings.setAwake", json!({"mode": "working"}));
+    assert_eq!(
+        chosen,
+        json!({"awake": {"mode": "working", "problem": null}})
+    );
+
+    let chat = w.chat(&folder);
+    w.prompts(chat, 1);
+    w.input(chat, "claude\r");
+    w.saw(chat, "args::");
+    assert!(started(&fake).is_empty(), "no agent works yet");
+    w.input(chat, "UserPromptSubmit 11-aa\r");
+    let first = holder(&fake, 1);
+    // One that waits for an answer does not count.
+    w.input(chat, "PermissionRequest 11-aa Bash\r");
+    gone(first);
+    w.field(chat, "status", json!("needs_you"));
+    w.input(chat, "PostToolUse 11-aa Bash\r");
+    let second = holder(&fake, 2);
+    w.input(chat, "Stop 11-aa\r");
+    gone(second);
+
+    // It is kept with no window, and goes with a core that is killed.
+    w.input(chat, "UserPromptSubmit 11-aa\r");
+    let third = holder(&fake, 3);
+    drop(w);
+    let mut w = Window::new(&dir);
+    w.ok("state.get", json!({}));
+    assert!(alive(third));
+    core.0.kill().unwrap();
+    core.wait();
+    gone(third);
+
+    // The choice is remembered, and "always" needs no agent.
+    let core = start_with_holder(&dir, &fake);
+    let mut w = Window::new(&dir);
+    let state = w.ok("state.get", json!({}));
+    assert_eq!(state["awake"]["mode"], "working");
+    w.ok("settings.setAwake", json!({"mode": "always"}));
+    let fourth = holder(&fake, 4);
+    drop((w, core));
+    gone(fourth);
+    let mut core = start_with_holder(&dir, &fake);
+    let fifth = holder(&fake, 5);
+    let mut w = Window::new(&dir);
+    w.ok("core.shutdown", json!({"force": true}));
+    assert!(core.wait().success());
+    gone(fifth);
+    let _core = start_with_holder(&dir, &fake);
+    let sixth = holder(&fake, 6);
+    let mut w = Window::new(&dir);
+    w.ok("settings.setAwake", json!({"mode": "never"}));
+    gone(sixth);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_computer_that_cannot_be_kept_awake_is_told_once() {
+    // One that is not there, and one that the system refuses. By name only, as it is not in /bin on macOS.
+    for program in ["/nonexistent/inhibit", "false"] {
+        // Each starts from "never": a core that remembers "always" tries by itself, and tells of that too.
+        let dir = Dir::new();
+        let _core = start_with_holder(&dir, program);
+        let mut w = Window::new(&dir);
+        w.ok("settings.setAwake", json!({"mode": "always"}));
+        let told = |w: &Window| {
+            let events = w.events.iter();
+            events
+                .filter(|e| e["event"] == "awake.updated")
+                .filter(|e| e["data"]["awake"]["problem"].is_string())
+                .count()
+        };
+        w.until("the problem", |w| told(w) > 0);
+        // Nothing tries again, and the core carries on.
+        let chat = w.chat(&dir.folder("app"));
+        w.input(chat, "echo here-$((1+1))\r");
+        w.saw(chat, "here-2");
+        assert_eq!(told(&w), 1);
+        let state = w.ok("state.get", json!({}));
+        assert!(state["awake"]["problem"].is_string());
+    }
+}

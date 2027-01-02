@@ -1,6 +1,6 @@
 /** Everything the user can do, and what the window does with what the core says. */
 import type { AppEvent, Connection, Theme } from '../shared/bridge'
-import type { Chat, Join, Method, Requests, State } from '../shared/protocol'
+import type { Awake, Chat, Join, Method, Requests, State } from '../shared/protocol'
 import { mates, moved, neighbour, partOf, recent, reordered, shownIn } from './groups'
 import { cleanPaste, pastedLines, quotePath } from './paste'
 import { baseName } from './paths'
@@ -91,6 +91,7 @@ async function loadState(): Promise<void> {
   const core = await call('state.get', {})
   if (!core) return
   set({ core })
+  if (core.awake) showAwake(core.awake)
   const known = core.chats.some((c) => c.id === get().current)
   const latest = core.chats.toSorted((a, b) => b.lastUsedAt - a.lastUsedAt)[0]
   select(known ? get().current : (latest?.id ?? null))
@@ -147,6 +148,9 @@ function onEvent(event: AppEvent): void {
       break
     case 'history.changed':
       void loadHistory()
+      break
+    case 'awake.updated':
+      showAwake(event.data.awake)
       break
     case 'app.connection':
       connection(event.data)
@@ -455,6 +459,21 @@ export async function chooseMainFolder(path?: string): Promise<void> {
   if (!chosen) return
   const core = await call('settings.setMainFolder', { path: chosen })
   if (core) set({ core })
+}
+
+export async function setAwake(mode: Awake['mode']): Promise<void> {
+  const reply = await call('settings.setAwake', { mode })
+  if (reply) showAwake(reply.awake)
+}
+
+/** A computer that cannot be kept awake is spoken of once; Settings goes on showing it. */
+let toldAwake = false
+function showAwake(awake: Awake): void {
+  const { core } = get()
+  if (core) set({ core: { ...core, awake } })
+  if (!awake.problem || toldAwake) return
+  toldAwake = true
+  toast(sentence(`Skanda cannot keep the computer awake: ${awake.problem}`))
 }
 
 export function setTheme(theme: Theme): void {

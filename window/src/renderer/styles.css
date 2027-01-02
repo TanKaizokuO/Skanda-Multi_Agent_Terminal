@@ -302,6 +302,8 @@ kbd { font: 500 12px/1.5 var(--ui); border: 1px solid var(--edge2); border-botto
 .set small { display: block; font-size: 12.5px; font-weight: 400; color: var(--faint); overflow: hidden; text-overflow: ellipsis; }
 .set small.long { white-space: normal; }
 .set .btn { flex: none; }
+.set .btn:disabled { opacity: .45; pointer-events: none; }
+.set.stack { flex-direction: column; align-items: flex-start; gap: 8px; }
 .set.key { min-height: 34px; padding: 4px 0; font-weight: 400; color: var(--muted); }
 .picks { display: flex; gap: 5px; flex: none; }
 .picks .size { min-width: 46px; font-variant-numeric: tabular-nums; }

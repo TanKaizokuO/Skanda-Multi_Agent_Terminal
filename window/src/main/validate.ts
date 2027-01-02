@@ -23,6 +23,7 @@ const chat = { chat: id }
 const SHAPES: Record<Method, Record<string, Check>> = {
   'state.get': {},
   'settings.setMainFolder': { path },
+  'settings.setAwake': { mode: (v) => v === 'never' || v === 'working' || v === 'always' },
   'chat.create': { folder: optional(path), ...size },
   'folder.open': { path, ...size },
   'chat.attach': { ...chat, ...size },
